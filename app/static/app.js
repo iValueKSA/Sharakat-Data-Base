@@ -454,6 +454,7 @@ async function loadOpportunities() {
         $("sectorFilter").add(groupedSector); $("sectorFilter").value = aggregatedOtherSectorValue;
       }
       if (params.has("lifecycle")) $("lifecycleFilter").value = params.get("lifecycle");
+      if (params.has("booklet") && [...$("bookletFilter").options].some(option => option.value === params.get("booklet"))) $("bookletFilter").value = params.get("booklet");
       if (params.has("q")) $("searchInput").value = params.get("q");
       state.opportunityFiltersInitialized = true;
     }
@@ -461,7 +462,7 @@ async function loadOpportunities() {
     const sectorValue = $("sectorFilter").value === aggregatedOtherSectorValue ? "" : $("sectorFilter").value;
     const params = new URLSearchParams(location.search); state.sortBy = params.get("sort_by") || ""; state.sortOrder = params.get("sort_order") === "asc" ? "asc" : "desc";
     document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button=>{const active=button.dataset.sortKey===state.sortBy;button.textContent=button.dataset.sortLabel+(active?` ${state.sortOrder==="asc"?"↑":"↓"}`:"");button.toggleAttribute("aria-sort",active);if(active)button.setAttribute("aria-sort",state.sortOrder==="asc"?"ascending":"descending");});
-    const query = new URLSearchParams({ q: $("searchInput").value, sector: sectorValue, activity: $("activityFilter").value, sub_activity: $("subActivityFilter").value, subsector: $("subsectorFilter").value, status: $("statusFilter").value, owner: $("ownerFilter").value, source: $("sourceFilter").value, location: $("locationFilter").value, opportunity_type: $("typeFilter").value, investment_model: $("investmentModelFilter").value, asset_facility_type: $("assetFacilityTypeFilter").value, lifecycle: $("lifecycleFilter").value, limit: String(pageSize), offset: String(state.opportunityPage * pageSize) });
+    const query = new URLSearchParams({ q: $("searchInput").value, sector: sectorValue, activity: $("activityFilter").value, sub_activity: $("subActivityFilter").value, subsector: $("subsectorFilter").value, status: $("statusFilter").value, owner: $("ownerFilter").value, source: $("sourceFilter").value, location: $("locationFilter").value, opportunity_type: $("typeFilter").value, investment_model: $("investmentModelFilter").value, asset_facility_type: $("assetFacilityTypeFilter").value, lifecycle: $("lifecycleFilter").value, booklet: $("bookletFilter").value, limit: String(pageSize), offset: String(state.opportunityPage * pageSize) });
     if (state.sortBy) { query.set("sort_by", state.sortBy); query.set("sort_order", state.sortOrder); }
     if (state.tableGeo?.enabled) for (const [key, value] of Object.entries(state.tableGeo.read())) if (value) query.set(key, value);
     const urlParams = new URLSearchParams(location.search); for (const key of ["deadline_after","deadline_before","deadline_status","created_after","created_before","period","map_ids","sector_values"]) if (urlParams.has(key)) query.set(key,urlParams.get(key));
@@ -481,7 +482,7 @@ async function loadOpportunities() {
       return `<article class="opportunity-card" role="listitem" data-opportunity-card="${safe(item.id)}">
         <div class="opportunity-sector-icon" aria-hidden="true">${sectorIconMarkup(item.sector)}</div>
         <div class="opportunity-card-main">
-          <header class="opportunity-card-heading"><div class="opportunity-card-title" data-column="opportunity"><h3>${title}</h3><small>${safe(item.reference || item.canonical_id || "—")}</small>${geographyStatusMarkup(item)}</div><span class="tag opportunity-sector-tag" data-column="sector">${safe(sector)}</span></header>
+          <header class="opportunity-card-heading"><div class="opportunity-card-title" data-column="opportunity"><h3>${title}</h3><small>${safe(item.reference || item.canonical_id || "—")}</small>${geographyStatusMarkup(item)}${bookletBadgeMarkup(item.booklet)}</div><span class="tag opportunity-sector-tag" data-column="sector">${safe(sector)}</span></header>
           <div class="opportunity-card-fields">
             ${field("owner","الجهة المالكة",safe(item.owner || "—"))}
             ${field("activity","النشاط",safe(item.activity || "غير محدد"))}
@@ -496,7 +497,7 @@ async function loadOpportunities() {
         <div class="opportunity-card-action" data-column="action"><button type="button" class="row-action" data-detail="${safe(item.id)}" aria-label="عرض تفاصيل: ${title}">عرض التفاصيل <span aria-hidden="true">↗</span></button></div>
       </article>`;
     }).join(""); bindDetailButtons();
-    $("activeFilters").innerHTML = [$("searchInput").value && `بحث: ${safe($("searchInput").value)}`, state.tableGeo?.enabled && state.tableGeo.selectedLabel?.() && `المنطقة: ${safe(state.tableGeo.selectedLabel())}`, state.tableGeo?.enabled && state.tableGeo.selectedGovernorateLabel?.() && `المحافظة: ${safe(state.tableGeo.selectedGovernorateLabel())}`, groupedSectorActive ? "القطاع: أخرى (تشمل بقية القطاعات)" : $("sectorFilter").value && safe($("sectorFilter").selectedOptions[0]?.textContent), $("activityFilter").value && safe($("activityFilter").selectedOptions[0]?.textContent), $("subActivityFilter").value && safe($("subActivityFilter").selectedOptions[0]?.textContent), $("subsectorFilter").value && safe($("subsectorFilter").selectedOptions[0]?.textContent), $("statusFilter").value && safe($("statusFilter").selectedOptions[0]?.textContent), $("lifecycleFilter").value && safe($("lifecycleFilter").selectedOptions[0]?.textContent), $("ownerFilter").value && safe($("ownerFilter").selectedOptions[0]?.textContent), $("sourceFilter").value && safe($("sourceFilter").selectedOptions[0]?.textContent), $("locationFilter").value && safe($("locationFilter").selectedOptions[0]?.textContent), $("typeFilter").value && safe($("typeFilter").selectedOptions[0]?.textContent), $("investmentModelFilter").value && safe($("investmentModelFilter").selectedOptions[0]?.textContent), $("assetFacilityTypeFilter").value && safe($("assetFacilityTypeFilter").selectedOptions[0]?.textContent), urlParams.get("period") && `الفترة: ${safe(urlParams.get("period"))}`, urlParams.get("deadline_after") && `موعد من ${safe(urlParams.get("deadline_after"))}`, urlParams.get("deadline_before") && `موعد حتى ${safe(urlParams.get("deadline_before"))}`, urlParams.get("deadline_status") === "without_reliable_deadline" && "الموعد: بدون موعد محدد"].filter(Boolean).map(value => `<span class="filter-chip">${value}</span>`).join("");
+    $("activeFilters").innerHTML = [$("searchInput").value && `بحث: ${safe($("searchInput").value)}`, state.tableGeo?.enabled && state.tableGeo.selectedLabel?.() && `المنطقة: ${safe(state.tableGeo.selectedLabel())}`, state.tableGeo?.enabled && state.tableGeo.selectedGovernorateLabel?.() && `المحافظة: ${safe(state.tableGeo.selectedGovernorateLabel())}`, groupedSectorActive ? "القطاع: أخرى (تشمل بقية القطاعات)" : $("sectorFilter").value && safe($("sectorFilter").selectedOptions[0]?.textContent), $("activityFilter").value && safe($("activityFilter").selectedOptions[0]?.textContent), $("subActivityFilter").value && safe($("subActivityFilter").selectedOptions[0]?.textContent), $("subsectorFilter").value && safe($("subsectorFilter").selectedOptions[0]?.textContent), $("statusFilter").value && safe($("statusFilter").selectedOptions[0]?.textContent), $("lifecycleFilter").value && safe($("lifecycleFilter").selectedOptions[0]?.textContent), $("bookletFilter").value && safe($("bookletFilter").selectedOptions[0]?.textContent), $("ownerFilter").value && safe($("ownerFilter").selectedOptions[0]?.textContent), $("sourceFilter").value && safe($("sourceFilter").selectedOptions[0]?.textContent), $("locationFilter").value && safe($("locationFilter").selectedOptions[0]?.textContent), $("typeFilter").value && safe($("typeFilter").selectedOptions[0]?.textContent), $("investmentModelFilter").value && safe($("investmentModelFilter").selectedOptions[0]?.textContent), $("assetFacilityTypeFilter").value && safe($("assetFacilityTypeFilter").selectedOptions[0]?.textContent), urlParams.get("period") && `الفترة: ${safe(urlParams.get("period"))}`, urlParams.get("deadline_after") && `موعد من ${safe(urlParams.get("deadline_after"))}`, urlParams.get("deadline_before") && `موعد حتى ${safe(urlParams.get("deadline_before"))}`, urlParams.get("deadline_status") === "without_reliable_deadline" && "الموعد: بدون موعد محدد"].filter(Boolean).map(value => `<span class="filter-chip">${value}</span>`).join("");
   } catch (error) { toast(error.message); }
 }
 
@@ -837,6 +838,43 @@ function safeExternalHref(value) {
 function documentCategoryLabel(category) {
   return ({ TERMS_AND_CONDITIONS_BOOKLET: "كراسة الشروط والمواصفات", TENDER_SPECIFICATIONS: "مواصفات المنافسة", DRAFT_CONTRACT: "مسودة عقد", SITE_MAP: "خريطة الموقع", TECHNICAL_ATTACHMENT: "مرفق فني", INVESTMENT_BROCHURE: "كتيب استثماري", GENERAL_ATTACHMENT: "مرفق عام", UNKNOWN_DOCUMENT_TYPE: "نوع المستند غير محدد" })[category] || "نوع المستند غير محدد";
 }
+function bookletBadgeMarkup(booklet) {
+  const level = booklet?.level;
+  if (level === "DIRECT_DOWNLOAD") return `<span class="booklet-badge booklet-badge-direct" title="كراسة الشروط والمواصفات متاحة للتحميل من المصدر الرسمي">كراسة متاحة للتحميل</span>`;
+  if (level === "PURCHASE_REQUIRED") return `<span class="booklet-badge booklet-badge-purchase" title="يلزم شراء كراسة الشروط والمواصفات من المصدر الرسمي">كراسة للشراء</span>`;
+  return "";
+}
+function documentFileFacts(document) {
+  const type = String(document.file_content_type || "").toLowerCase();
+  const label = type.includes("pdf") ? "PDF" : type.includes("officedocument") ? "Office" : type.includes("msword") ? "Word" : "";
+  const bytes = Number(document.file_size_bytes);
+  const size = Number.isFinite(bytes) && bytes > 0 ? (bytes >= 1048576 ? `${(bytes / 1048576).toLocaleString("en-US", { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(bytes / 1024)).toLocaleString("en-US")} KB`) : "";
+  return [label && `نوع الملف: <b dir="ltr">${safe(label)}</b>`, size && `الحجم: <b dir="ltr">${safe(size)}</b>`].filter(Boolean).join(" · ");
+}
+function renderBookletDocument(document, externalLink) {
+  const level = document.investor_access_level;
+  const source = safe(document.source_name || "المصدر الرسمي");
+  const verified = document.last_verified_at ? `آخر تحقق: ${safe(date(document.last_verified_at))}` : "آخر تحقق: غير متاح";
+  const attribution = `<small class="document-source-attribution">المصدر: ${source}</small>`;
+  const price = document.booklet_price_amount !== null && document.booklet_price_amount !== undefined && document.currency
+    ? `<p class="document-price"><small>سعر الكراسة</small><b dir="ltr">${safe(Number(document.booklet_price_amount).toLocaleString("en-US"))} ${safe(document.currency)}</b></p>` : "";
+  let body = "", action = "", badge = "";
+  if (level === "DIRECT_DOWNLOAD") {
+    badge = `<span class="document-level-badge document-level-direct">تحميل مباشر</span>`;
+    const facts = documentFileFacts(document);
+    body = facts ? `<p class="document-file-facts">${facts}</p>` : "";
+    action = externalLink(document.link_url, "تحميل الكراسة", "primary");
+  } else if (level === "PURCHASE_REQUIRED") {
+    badge = `<span class="document-level-badge document-level-purchase">تتطلب الشراء</span>`;
+    body = `<p class="document-participation" role="note">يلزم شراء الكراسة للتقديم على المنافسة</p>${price}`;
+    action = externalLink(document.official_purchase_url || document.link_url, "شراء الكراسة من المصدر الرسمي", "primary");
+  } else {
+    badge = `<span class="document-level-badge document-level-page">صفحة رسمية</span>`;
+    body = `<p class="document-access-note" role="note">رابط تحميل الكراسة غير متاح حاليًا</p>`;
+    action = externalLink(document.link_url, "عرض الفرصة لدى المصدر الرسمي", "primary");
+  }
+  return `<article class="opportunity-document-card booklet-card" data-booklet-level="${safe(level)}"><div class="document-card-heading"><div><b>${safe(document.title || "كراسة الشروط والمواصفات")}</b><small>كراسة الشروط والمواصفات · ${source}</small></div>${badge}</div>${body}${attribution}<small class="document-verification">${verified}</small>${action ? `<div class="document-actions">${action}</div>` : ""}</article>`;
+}
 function renderOpportunityDocuments(item) {
   const documents = Array.isArray(item.documents) ? item.documents : [];
   const externalLink = (url, label, kind = "quiet") => {
@@ -844,7 +882,14 @@ function renderOpportunityDocuments(item) {
     return href ? `<a class="document-action document-action-${kind}" href="${safe(href)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">${safe(label)}</a>` : "";
   };
   if (!documents.length) return "";
-  const cards = documents.map(document => {
+  const booklets = documents.filter(document => document.document_category === "TERMS_AND_CONDITIONS_BOOKLET" && ["DIRECT_DOWNLOAD", "PURCHASE_REQUIRED", "OFFICIAL_PAGE_ONLY"].includes(document.investor_access_level));
+  const others = documents.filter(document => !booklets.includes(document));
+  const cards = booklets.map(document => renderBookletDocument(document, externalLink)).join("") + legacyDocumentCards(others, externalLink);
+  return `<section class="opportunity-documents" aria-labelledby="opportunityDocumentsTitle"><header><div><span class="section-kicker">المستندات والمصادر</span><h3 id="opportunityDocumentsTitle">مستندات الفرصة الاستثمارية</h3></div></header><div class="opportunity-document-list">${cards}</div></section>`;
+}
+function legacyDocumentCards(documents, externalLink) {
+  if (!documents.length) return "";
+  return documents.map(document => {
     const title = safe(document.title || "مستند رسمي");
     const source = safe(document.source_name || "المصدر الرسمي");
     const category = documentCategoryLabel(document.document_category);
@@ -882,7 +927,6 @@ function renderOpportunityDocuments(item) {
     const lastVerified = document.last_verified_at ? `آخر تحقق: ${safe(date(document.last_verified_at))}` : "حالة التحقق: موثق في السجل";
     return `<article class="opportunity-document-card"><div class="document-card-heading"><div><b>${title}</b><small>${safe(category)} · ${source}</small></div><span class="document-verified-badge">موثق</span></div>${price}${directDownloadNote}${participation}<small class="document-verification">${lastVerified}</small>${actions.length ? `<div class="document-actions">${actions.join("")}</div>` : ""}</article>`;
   }).join("");
-  return `<section class="opportunity-documents" aria-labelledby="opportunityDocumentsTitle"><header><div><span class="section-kicker">المستندات والمصادر</span><h3 id="opportunityDocumentsTitle">مستندات الفرصة الاستثمارية</h3></div></header><div class="opportunity-document-list">${cards}</div></section>`;
 }
 async function showDetail(id) {
   try {
@@ -909,7 +953,7 @@ document.addEventListener("keydown", event => {
 $("searchInput").oninput = () => { state.opportunityPage = 0; clearTimeout(state.searchTimer); state.searchTimer = setTimeout(() => { updateOpportunityUrl(); loadOpportunities(); }, 250); };
 function updateOpportunityUrl() {
   const params = new URLSearchParams(); params.set("view", "opportunities");
-  for (const [key,id] of [["sector","sectorFilter"],["activity","activityFilter"],["sub_activity","subActivityFilter"],["subsector","subsectorFilter"],["status","statusFilter"],["lifecycle","lifecycleFilter"],["owner","ownerFilter"],["source","sourceFilter"],["location","locationFilter"],["opportunity_type","typeFilter"],["investment_model","investmentModelFilter"],["asset_facility_type","assetFacilityTypeFilter"]]) {
+  for (const [key,id] of [["sector","sectorFilter"],["activity","activityFilter"],["sub_activity","subActivityFilter"],["subsector","subsectorFilter"],["status","statusFilter"],["lifecycle","lifecycleFilter"],["booklet","bookletFilter"],["owner","ownerFilter"],["source","sourceFilter"],["location","locationFilter"],["opportunity_type","typeFilter"],["investment_model","investmentModelFilter"],["asset_facility_type","assetFacilityTypeFilter"]]) {
     const value = $(id).value;
     if (key === "sector" && value === aggregatedOtherSectorValue) {
       const grouped = new URLSearchParams(location.search).get("sector_values"); if (grouped) params.set("sector_values", grouped);
@@ -922,7 +966,7 @@ function updateOpportunityUrl() {
   const q = $("searchInput").value; if (q) params.set("q",q);
   history.replaceState(null,"",`${location.pathname}?${params.toString()}`);
 }
-["sectorFilter","activityFilter","subActivityFilter","subsectorFilter","statusFilter","lifecycleFilter","ownerFilter","sourceFilter","locationFilter","typeFilter","investmentModelFilter","assetFacilityTypeFilter"].forEach(id => $(id).addEventListener("change", () => { state.opportunityPage = 0; updateOpportunityUrl(); loadOpportunities(); }));
+["sectorFilter","activityFilter","subActivityFilter","subsectorFilter","statusFilter","lifecycleFilter","bookletFilter","ownerFilter","sourceFilter","locationFilter","typeFilter","investmentModelFilter","assetFacilityTypeFilter"].forEach(id => $(id).addEventListener("change", () => { state.opportunityPage = 0; updateOpportunityUrl(); loadOpportunities(); }));
 document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button => button.addEventListener("click", () => {
   const key=button.dataset.sortKey;
   state.sortOrder=state.sortBy===key?(state.sortOrder==="asc"?"desc":"asc"):"asc";
@@ -934,7 +978,7 @@ document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button 
 }));
 $("previousPage").onclick = () => { if (state.opportunityPage > 0) { state.opportunityPage--; loadOpportunities(); } };
 $("nextPage").onclick = () => { state.opportunityPage++; loadOpportunities(); };
-$("resetFilters").onclick = async () => { $("searchInput").value = ""; for (const id of ["sectorFilter","activityFilter","subActivityFilter","subsectorFilter","statusFilter","lifecycleFilter","ownerFilter","sourceFilter","locationFilter","typeFilter","investmentModelFilter","assetFacilityTypeFilter"]) $(id).value = ""; if (state.tableGeo?.enabled) await state.tableGeo.reset(); state.sortBy="";state.sortOrder="desc";document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button=>button.textContent=button.dataset.sortLabel);document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button=>button.removeAttribute("aria-sort"));state.opportunityPage = 0; state.opportunityFiltersInitialized = true; history.replaceState(null,"",`${location.pathname}?view=opportunities`); loadOpportunities(); };
+$("resetFilters").onclick = async () => { $("searchInput").value = ""; for (const id of ["sectorFilter","activityFilter","subActivityFilter","subsectorFilter","statusFilter","lifecycleFilter","bookletFilter","ownerFilter","sourceFilter","locationFilter","typeFilter","investmentModelFilter","assetFacilityTypeFilter"]) $(id).value = ""; if (state.tableGeo?.enabled) await state.tableGeo.reset(); state.sortBy="";state.sortOrder="desc";document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button=>button.textContent=button.dataset.sortLabel);document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button=>button.removeAttribute("aria-sort"));state.opportunityPage = 0; state.opportunityFiltersInitialized = true; history.replaceState(null,"",`${location.pathname}?view=opportunities`); loadOpportunities(); };
 $("alertStatus").onchange = loadAlerts; $("adminRefresh").onclick = loadAdmin;
 $("dqRunNow").onclick = async () => { const button=$("dqRunNow");button.disabled=true;button.textContent="جارٍ الفحص…";try{await api("/api/admin/data-quality/run?scope=full",{method:"POST"});toast("اكتمل فحص جودة البيانات");await loadAdmin();}catch(error){toast(error.message);}finally{button.disabled=false;button.textContent="تشغيل فحص كامل";} };
 document.querySelectorAll("[data-operation]").forEach(button => button.onclick = async () => { const action = button.dataset.operation; if (!window.confirm(action === "pause-schedules" ? "إيقاف جداول المزامنة لجميع المصادر؟" : "استئناف جداول المزامنة لجميع المصادر؟")) return; try { await api(`/api/admin/operations/${action}`, { method: "POST" }); toast("تم تحديث حالة الجداول"); loadAdmin(); } catch (error) { toast(error.message); } });

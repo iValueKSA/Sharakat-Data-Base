@@ -139,9 +139,19 @@ def test_0027_upgrade_preserves_legacy_rows_enforces_gates_and_downgrades():
 
         command.upgrade(config, "head")
         with engine.begin() as db:
-            assert db.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0028_document_collection_engine"
-            assert {"document_collection_runs","document_collection_candidates","document_verification_events"}.issubset(
+            assert db.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0029_booklet_coverage_phase1"
+            assert {"document_collection_runs","document_collection_candidates","document_verification_events",
+                    "opportunity_document_verifications"}.issubset(
                 set(db.execute(text("SELECT tablename FROM pg_tables WHERE schemaname='public'")).scalars()))
+            assert db.execute(text("SELECT count(*) FROM opportunity_documents")).scalar_one() == 3
+            # 0029 is additive: legacy rows keep NULL investor level and are not rewritten.
+            assert db.execute(text("SELECT count(*) FROM opportunity_documents WHERE investor_access_level IS NOT NULL")).scalar_one() == 0
+        command.downgrade(config, "0028_document_collection_engine")
+        with engine.begin() as db:
+            assert "investor_access_level" not in set(db.execute(text(
+                "SELECT column_name FROM information_schema.columns WHERE table_name='opportunity_documents'")).scalars())
+            assert "opportunity_document_verifications" not in set(db.execute(text(
+                "SELECT tablename FROM pg_tables WHERE schemaname='public'")).scalars())
             assert db.execute(text("SELECT count(*) FROM opportunity_documents")).scalar_one() == 3
         command.downgrade(config, "0026_source_identity_aliases")
         with engine.begin() as db:
@@ -150,7 +160,7 @@ def test_0027_upgrade_preserves_legacy_rows_enforces_gates_and_downgrades():
             assert db.execute(text("SELECT count(*) FROM opportunity_documents")).scalar_one() == 3
         command.upgrade(config, "head")
         with engine.begin() as db:
-            assert db.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0028_document_collection_engine"
+            assert db.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0029_booklet_coverage_phase1"
             assert db.execute(text("SELECT count(*) FROM opportunity_documents")).scalar_one() == 3
             assert db.execute(text("SELECT count(*) FROM document_collection_candidates")).scalar_one() == 0
     finally:

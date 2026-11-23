@@ -138,3 +138,16 @@ def test_page_requires_exact_provider_reference_in_url_and_body(monkeypatch):
         allowed_hosts=ALLOWED,expected_kind="PAGE",expected_provider_id="01-26-TEST-10001")
     assert result.outcome=="CONFIRMED_OFFICIAL_PAGE"
 
+
+
+def test_arabic_filenames_are_percent_encoded_and_file_size_is_recorded(monkeypatch):
+    recorded=[]
+    original=FakeConnection.request
+    def request(self,method,path,headers):
+        recorded.append(path); return original(self,method,path,headers)
+    monkeypatch.setattr(FakeConnection,"request",request)
+    safe=verifier(monkeypatch,[FakeResponse(206,{"Content-Type":"application/pdf","Content-Range":"bytes 0-8191/524288"},b"%PDF-1.7")])
+    result=safe.verify(f"https://{HOST}/opportunity/attachment/01-26-1/259981585/كراسة الشروط و المواصفات /pdf",allowed_hosts=ALLOWED)
+    assert result.outcome=="CONFIRMED_DOCUMENT" and result.evidence["file_size_bytes"]==524288
+    assert recorded and recorded[0].isascii() and "%D9%83" in recorded[0]
+    assert safe.http_attempts==1

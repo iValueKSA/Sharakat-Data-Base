@@ -74,7 +74,25 @@ class FurasDocumentAdapter:
         return "UNKNOWN_DOCUMENT_TYPE", "UNKNOWN_DOCUMENT_TYPE", False
 
     @staticmethod
-    def _source_price(context: SourceOpportunityContext, page_text: str) -> tuple[Decimal | None, Decimal | None, str | None, dict]:
+    def _structured_query(soup, provider_id: str) -> dict | None:
+        """The official page's own Drupal settings JSON, only when it names this exact opportunity."""
+        for script in soup.find_all("script", attrs={"type": "application/json"}):
+            text = script.get_text()
+            if '"currentPath"' not in text:
+                continue
+            try:
+                data = json.loads(text)
+            except ValueError:
+                continue
+            path = data.get("path") if isinstance(data, dict) else None
+            if isinstance(path, dict) and path.get("currentPath") == f"opportunity/{provider_id}":
+                query = path.get("currentQuery")
+                return query if isinstance(query, dict) else {}
+        return None
+
+    @staticmethod
+    def _source_price(context: SourceOpportunityContext, page_text: str,
+                      structured: dict | None = None) -> tuple[Decimal | None, Decimal | None, str | None, dict]:
         values = [v for v in _walk_values(context.raw_data, "RFPPRICE")]
         if not values:
             return None, None, None, {"raw_amount": None, "verification": "NO_RFPPRICE_FIELD"}
@@ -83,19 +101,63 @@ class FurasDocumentAdapter:
         if raw is None:
             return None, None, None, {**evidence, "verification": "INVALID_OR_NEGATIVE_AMOUNT"}
         label_match = re.search(r"سعر\s+الكراسة", page_text)
-        if not label_match:
+        structured_price = _decimal((structured or {}).get("opportunity_booklet_price"))
+        if not label_match and structured_price is None:
             return raw, None, None, {**evidence, "verification": "LABEL_NOT_CONFIRMED"}
-        nearby = page_text[label_match.start():label_match.start() + 180]
-        page_amount = next((_decimal(m.group(1)) for m in _AMOUNT.finditer(nearby)), None)
-        if page_amount is None or page_amount != raw:
-            return raw, None, None, {**evidence, "verification": "PAGE_LABEL_AMOUNT_MISMATCH", "page_excerpt": nearby[:180]}
-        currency_match = re.search(r"\b(SAR|ر\.س|ريال(?:\s+سعودي)?)\b", nearby, re.I)
-        currency = "SAR" if currency_match and currency_match.group(1).upper() == "SAR" else None
+        # The booklet-price label may precede or follow its amount ("1000 سعر الكراسة").
+        after = page_text[label_match.start():label_match.start() + 180] if label_match else ""
+        before = page_text[max(0, label_match.start() - 40):label_match.start()] if label_match else ""
+        nearby = before + after
+        after_amount = next((_decimal(m.group(1)) for m in _AMOUNT.finditer(after)), None)
+        before_amounts = [_decimal(m.group(1)) for m in _AMOUNT.finditer(before)]
+        before_amount = before_amounts[-1] if before_amounts else None
+        if raw in {after_amount, before_amount}:
+            method = "PAGE_BOOKLET_PRICE_LABEL"
+            page_amount = raw
+        elif structured_price is not None and structured_price == raw:
+            # A source-specific structured field named for the booklet price
+            # (opportunity_booklet_price) on the exact official page.
+            method = "STRUCTURED_BOOKLET_PRICE_FIELD"
+            page_amount = raw
+        else:
+            return raw, None, None, {**evidence, "verification": "PAGE_LABEL_AMOUNT_MISMATCH", "page_excerpt": nearby[:220]}
+        currency_match = re.search(r"(?<!\w)(SAR|ر\.س|ريال\s+سعودي|ريال)(?!\w)", nearby, re.I)
+        # Only an explicit Saudi-riyal marker verifies the currency; a bare "ريال" does not.
+        explicit = currency_match.group(1) if currency_match else ""
+        currency = "SAR" if explicit.upper() == "SAR" or explicit == "ر.س" or re.fullmatch(r"ريال\s+سعودي", explicit) else None
         return raw, page_amount, currency, {
-            **evidence, "verification": "FIELD_MATCHED_TO_BOOKLET_PRICE_LABEL",
+            **evidence, "verification": "FIELD_MATCHED_TO_BOOKLET_PRICE_LABEL", "match_method": method,
             "page_label": "سعر الكراسة", "page_amount": str(page_amount),
             "currency_evidence": currency_match.group(0) if currency_match else None,
         }
+
+    @staticmethod
+    def _booklet_section_nodes(root) -> list:
+        """Structural booklet markers: headings/labels naming the booklet, never link text."""
+        nodes = []
+        for node in root.select("h1,h2,h3,h4,h5,h6,dt,th,label,legend,caption,strong,b"):
+            if node.find_parent("a") is not None:
+                continue
+            if re.search(r"كراسة\s+(?:الشروط|المواصفات)", _normalized_text(node.get_text(" ", strip=True))):
+                nodes.append(node)
+        return nodes
+
+    @staticmethod
+    def _type_evidence(context: SourceOpportunityContext, page_text: str, section_nodes: list,
+                       structured: dict | None = None) -> list[str]:
+        evidence = []
+        # Placeholder amounts (e.g. 0.02 on temporary rentals) are not booklet evidence.
+        rfp = next((_decimal(v) for v in _walk_values(context.raw_data, "RFPPRICE")), None)
+        if rfp is not None and rfp >= 1:
+            evidence.append("SOURCE_FIELD:RFPPRICE")
+        page_price = _decimal((structured or {}).get("opportunity_booklet_price"))
+        if page_price is not None and page_price >= 1:
+            evidence.append("SOURCE_FIELD:opportunity_booklet_price")
+        if section_nodes:
+            evidence.append("PAGE_SECTION:كراسة الشروط والمواصفات")
+        if re.search(r"سعر\s+الكراسة", page_text):
+            evidence.append("PAGE_LABEL:سعر الكراسة")
+        return evidence
 
     def discover(self, context: SourceOpportunityContext, page: PageCapture) -> list[DocumentObservation]:
         if context.source_key != self.source_key:
@@ -110,10 +172,13 @@ class FurasDocumentAdapter:
         soup = BeautifulSoup(page.body, "html.parser")
         root = soup.select_one("main") or soup.select_one("[role=main]") or soup.body or soup
         page_text = _normalized_text(root.get_text(" ", strip=True))
-        if context.provider_opportunity_id not in page_text:
+        # Furas renders details client-side; the page's own settings JSON names the
+        # exact opportunity (path.currentPath) when the visible text does not.
+        structured = self._structured_query(soup, context.provider_opportunity_id)
+        if context.provider_opportunity_id not in page_text and structured is None:
             raise ValueError("Official page body does not corroborate the exact provider ID")
 
-        raw_amount, verified_amount, verified_currency, price_evidence = self._source_price(context, page_text)
+        raw_amount, verified_amount, verified_currency, price_evidence = self._source_price(context, page_text, structured)
         purchase_anchor = next((a for a in root.select("a[href]")
                                 if re.search(r"شراء\s+الكراسة", _normalized_text(a.get_text(" ", strip=True)))), None)
         purchase_required = bool(purchase_anchor or re.search(r"شراء\s+الكراسة", page_text))
@@ -122,6 +187,8 @@ class FurasDocumentAdapter:
         raw_lifecycle = {key: list(_walk_values(context.raw_data, key))[:3]
                          for key in ("OPPORTUNITYACTIVESTATUS", "LASTRFPSELLDATE", "LASTBIDATE", "ENDDATE")}
         page_hash = hashlib.sha256(page.body).hexdigest()
+        section_nodes = self._booklet_section_nodes(root)
+        type_evidence = self._type_evidence(context, page_text, section_nodes, structured)
         observations: list[DocumentObservation] = []
         seen_identity: set[str] = set()
 
@@ -130,6 +197,13 @@ class FurasDocumentAdapter:
             label = _normalized_text(anchor.get_text(" ", strip=True))
             href = urljoin(page.final_url, anchor.get("href", ""))
             category, original_type, opportunity_specific = self._category(label, href)
+            filename_hint = None
+            if category == "TERMS_AND_CONDITIONS_BOOKLET" and self._category(label)[0] != "TERMS_AND_CONDITIONS_BOOKLET":
+                # Only the URL/filename names a booklet (the link text is e.g. "تحميل"): a
+                # filename is not type evidence. Keep it as an unclassified attachment for
+                # review; the booklet itself is evidenced at page level (label/field/section).
+                category, original_type = "UNKNOWN_DOCUMENT_TYPE", "UNKNOWN_DOCUMENT_TYPE"
+                filename_hint = "TERMS_AND_CONDITIONS_BOOKLET"
             attachment_match = _ATTACHMENT_PATH.search(unquote(urlsplit(href).path))
             if attachment_match and attachment_match.group(1) != context.provider_opportunity_id:
                 raise ValueError("Cross-opportunity attachment does not belong to the exact SourceOpportunity")
@@ -165,6 +239,11 @@ class FurasDocumentAdapter:
             if source_doc_id in seen_identity:
                 continue
             seen_identity.add(source_doc_id)
+            # The link sits inside a structurally marked booklet section (not just a
+            # booklet-like label or filename on the link itself).
+            in_booklet_section = any(node is not anchor and (node in block.descendants or node.parent is block.parent)
+                                     for node in section_nodes)
+            anchor_type_evidence = list(type_evidence) + (["ANCHOR_IN_BOOKLET_SECTION"] if in_booklet_section else [])
             observations.append(DocumentObservation(
                 source_document_id=source_doc_id, original_title=label[:500],
                 document_type=original_type, document_category=category,
@@ -176,6 +255,8 @@ class FurasDocumentAdapter:
                 verified_amount=verified_amount if category == "TERMS_AND_CONDITIONS_BOOKLET" else None,
                 verified_currency=verified_currency if category == "TERMS_AND_CONDITIONS_BOOKLET" else None,
                 evidence={"page_sha256": page_hash, "page_excerpt": block_text,
+                          "booklet_type_evidence": anchor_type_evidence if category == "TERMS_AND_CONDITIONS_BOOKLET" else [],
+                          "filename_type_hint": filename_hint,
                           "purchase_action_observed": purchase_required,
                           "purchase_action_url": purchase_url, "price": price_evidence,
                           "source_raw_status": context.raw_status,"raw_lifecycle_fields": raw_lifecycle,
@@ -201,6 +282,7 @@ class FurasDocumentAdapter:
                 link_verification_status="VERIFIED_SOURCE_PAGE",
                 raw_amount=raw_amount, verified_amount=verified_amount, verified_currency=verified_currency,
                 evidence={"page_sha256": page_hash, "booklet_section_observed": True,
+                          "booklet_type_evidence": list(type_evidence),
                           "purchase_action_observed": purchase_required,
                           "purchase_action_url": purchase_url, "price": price_evidence,
                           "lifecycle_countdown_excerpt": lifecycle_match.group(1) if lifecycle_match else None,

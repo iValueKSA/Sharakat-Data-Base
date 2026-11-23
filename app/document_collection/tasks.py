@@ -117,6 +117,35 @@ def retry_verification(self, candidate_id: int, resume_run_id: int | None = None
     return _retry_if_needed(self, result, [candidate_id, result["run_id"]])
 
 
+@celery_app.task(name="app.document_collection.tasks.refresh_published_documents", acks_late=True)
+def refresh_published_documents(source_key: str = "furas", limit: int = 200, deadline_seconds: float = 900.0):
+    """Re-verify published booklets and pending candidates. Scheduled only when
+    DOCUMENT_REFRESH_SCHEDULE_ENABLED=true; also needs the scheduled-collection flag."""
+    from sqlalchemy import select
+    from ..models import OpportunityDocument
+    from .config import refresh_schedule_enabled
+    from .runner import run
+    flags = feature_flags()
+    if not (refresh_schedule_enabled() and flags.scheduled_collection and flags.manual_tasks_allowed()):
+        return {"status": "DISABLED", "reason": "DOCUMENT_REFRESH_SCHEDULE_ENABLED, DOCUMENT_COLLECTION_SCHEDULED_ENABLED "
+                                                "and the manual collection flags must all be true"}
+    with SessionLocal() as db:
+        published = select(OpportunityDocument.source_opportunity_id).where(
+            OpportunityDocument.publication_status == "APPROVED", OpportunityDocument.source_opportunity_id.is_not(None))
+        pending = select(DocumentCandidate.source_opportunity_id).where(DocumentCandidate.review_status == "PENDING")
+        ids = sorted({value for value in db.scalars(published).all()} | {value for value in db.scalars(pending).all()})[:max(1, int(limit))]
+    if not ids:
+        return {"status": "NOTHING_TO_REFRESH"}
+    from .runner import select_targets
+    with SessionLocal() as db:
+        eligible = select_targets(db, source_key, limit=None, offset=0, ids=None)
+    targets = [value for value in ids if value in set(eligible)]
+    result = run(source_key=source_key, targets=targets, dry_run=False, deadline_seconds=deadline_seconds,
+                 request_timeout=8.0, rate_interval=2.0)
+    result.pop("rows", None)
+    return result
+
+
 @celery_app.task(name="app.document_collection.tasks.summarize_run", acks_late=True)
 def summarize_run_task(run_id: int):
     if not _enabled():

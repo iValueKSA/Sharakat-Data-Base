@@ -88,3 +88,9 @@ celery_app.conf.update(
                    "hourly-status-lifecycle-reconcile":{"task":"app.tasks.reconcile_status_lifecycle","schedule":3600.0,"options":{"queue":"maintenance"}},
                    "daily-postgres-backup":{"task":"app.tasks.run_database_backup","schedule":86400.0,"options":{"queue":"maintenance"}}},
 )
+from .document_collection.config import refresh_schedule_enabled as _document_refresh_schedule_enabled
+if not _transfer_test_mode and _document_refresh_schedule_enabled():
+    # Registered ONLY when DOCUMENT_REFRESH_SCHEDULE_ENABLED=true (default false): the
+    # default beat schedule is unchanged. The task re-checks every collection flag too.
+    celery_app.conf.beat_schedule["daily-document-refresh"]={"task":"app.document_collection.tasks.refresh_published_documents",
+        "schedule":86400.0,"options":{"queue":"document_collection"}}

@@ -478,3 +478,15 @@ tbody tr:hover { background: rgba(129,140,248,.085); }
 .document-action:hover{border-color:var(--ui-cyan);background:rgba(34,211,238,.08)}
 .document-action-primary{border-color:rgba(129,140,248,.35);background:rgba(129,140,248,.13);color:#c7d2fe}
 @media(max-width:620px){.opportunity-documents{padding:13px}.document-actions{display:grid;grid-template-columns:1fr}.document-action{width:100%}.document-card-heading{gap:8px}}
+/* Booklet access levels (detail) and list badges: same palette, AA-contrast text on dark. */
+.document-level-badge{flex:none;padding:4px 9px;border:1px solid var(--ui-line);border-radius:999px;font-size:9px;white-space:nowrap}
+.document-level-direct{border-color:rgba(52,211,153,.4);color:var(--ui-emerald)}
+.document-level-purchase{border-color:rgba(251,191,36,.4);color:var(--ui-amber)}
+.document-level-page{border-color:rgba(34,211,238,.4);color:var(--ui-cyan)}
+.document-file-facts{margin:10px 0 0;color:var(--ui-muted);font-size:11px}
+.document-file-facts b{color:var(--ui-text);font-weight:600}
+.document-source-attribution{display:block;margin-top:8px;color:var(--ui-muted);font-size:10px}
+.booklet-badge{display:inline-flex;align-items:center;width:max-content;max-width:100%;margin-top:6px;padding:2px 8px;border:1px solid var(--ui-line);border-radius:999px;font-size:10px;line-height:1.6;white-space:nowrap}
+.booklet-badge-direct{border-color:rgba(52,211,153,.4);background:rgba(52,211,153,.08);color:var(--ui-emerald)}
+.booklet-badge-purchase{border-color:rgba(251,191,36,.4);background:rgba(251,191,36,.08);color:var(--ui-amber)}
+@media(max-width:620px){.booklet-badge{font-size:9px}.document-level-badge{white-space:normal}}

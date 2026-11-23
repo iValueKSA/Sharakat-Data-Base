@@ -25,6 +25,9 @@ EXPECTED_HOST = "doccollection-pilot-pg16-20261118"
 EXPECTED_DATABASE = "document_collection_phase2_test"
 
 
+SYNTHETIC_PUBLISHED_PROVIDER = "01-26-SYNTH-PUB-1"
+
+
 @pytest.fixture(scope="module")
 def pg_factory():
     raw = os.getenv("DOCUMENT_COLLECTION_CONCURRENCY_DATABASE_URL")
@@ -35,10 +38,50 @@ def pg_factory():
         raise RuntimeError("Refusing concurrency integration test outside the exact disposable database")
     engine = create_engine(raw, pool_size=8, max_overflow=0, pool_pre_ping=True)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
+    # Self-contained: the guarded disposable database is rebuilt and seeded with
+    # synthetic fixtures only (no production snapshot, no snapshot date).
+    from sqlalchemy import text
+    from app.models import Base
+    with engine.begin() as connection:
+        connection.execute(text("DROP SCHEMA public CASCADE"))
+        connection.execute(text("CREATE SCHEMA public"))
+    Base.metadata.create_all(engine)
+    _seed_synthetic_baseline(factory)
     try:
         yield factory
     finally:
         engine.dispose()
+
+
+def _seed_synthetic_baseline(factory):
+    """One furas source and one synthetic PUBLISHED booklet (the role Document 1 used to play)."""
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    with factory.begin() as db:
+        source = Source(source_key="furas", source_name_ar="فرص", organization_name="وزارة البلديات والإسكان",
+                        base_url="https://furas.momah.gov.sa", opportunities_url="https://furas.momah.gov.sa/ar/list-opportunities",
+                        source_type="official", enabled=True, technical_health="HEALTHY", coverage_status="UNKNOWN_COVERAGE")
+        db.add(source)
+    record_id, master_id = _new_source_record(factory, SYNTHETIC_PUBLISHED_PROVIDER)
+    with factory.begin() as db:
+        record = db.get(SourceOpportunity, record_id)
+        db.add(OpportunityDocument(
+            opportunity_id=master_id, source_id=record.source_id, source_opportunity_id=record_id,
+            title="كراسة الشروط والمواصفات", url=record.source_url, document_type="TERMS_AND_SPECIFICATIONS_BOOKLET",
+            document_category="TERMS_AND_CONDITIONS_BOOKLET", first_seen_at=now, source_opportunity_url=record.source_url,
+            access_status="PUBLIC_SOURCE_PAGE", rights_status="SOURCE_PAGE_LINK_ONLY", authentication_required=False,
+            payment_required_for_document=None, participation_requirement="PURCHASE_REQUIRED_FOR_PARTICIPATION",
+            link_verification_status="VERIFIED_SOURCE_PAGE", last_verified_at=now,
+            source_provenance_json={"direct_download_status": "UNAVAILABLE", "synthetic_fixture": True},
+            document_version=1, deduplication_key="s" * 64, publication_status="APPROVED", created_at=now, updated_at=now))
+
+
+def _synthetic_published(factory):
+    with factory() as db:
+        record = db.scalar(select(SourceOpportunity).where(
+            SourceOpportunity.source_opportunity_id == SYNTHETIC_PUBLISHED_PROVIDER))
+        document = db.scalar(select(OpportunityDocument).where(OpportunityDocument.source_opportunity_id == record.id))
+        return record, document
 
 
 class FixtureVerifier:
@@ -185,14 +228,16 @@ def test_postgres_staging_interruption_resumes_without_partial_candidate_or_lost
 
 
 def test_postgres_refresh_versions_candidate_and_rediscovery_preserves_published_document(pg_factory):
-    provider_id = "01-26-017001-42008"
+    provider_id = SYNTHETIC_PUBLISHED_PROVIDER
+    source_record, seeded_published = _synthetic_published(pg_factory)
+    published_id = seeded_published.id
     with pg_factory() as db:
         source_record = db.scalar(select(SourceOpportunity).where(
             SourceOpportunity.source_opportunity_id == provider_id))
         assert source_record is not None
         source_record_id = source_record.id
         master_id = source_record.master_opportunity_id
-        published = db.scalar(select(OpportunityDocument).where(OpportunityDocument.id == 1))
+        published = db.scalar(select(OpportunityDocument).where(OpportunityDocument.id == published_id))
         assert published is not None and published.source_opportunity_id == source_record_id
         before_hash = _document_hash(published)
     base = FixtureVerifier(provider_id, multiple=True)
@@ -211,7 +256,7 @@ def test_postgres_refresh_versions_candidate_and_rediscovery_preserves_published
     second = collect_allowlisted([source_record_id], session_factory=pg_factory, verifier=changed)
     assert first["duplicates_prevented"] == 1 and second["duplicates_prevented"] == 1
     with pg_factory() as db:
-        published = db.get(OpportunityDocument, 1)
+        published = db.get(OpportunityDocument, published_id)
         assert _document_hash(published) == before_hash
         assert db.scalar(select(func.count()).select_from(OpportunityDocument)) == 1
         updated = db.get(DocumentCandidate, candidate_id)
@@ -231,8 +276,17 @@ def test_concurrent_candidate_approval_is_idempotent_and_never_publishes(pg_fact
         candidate = db.scalar(select(DocumentCandidate).where(
             DocumentCandidate.verification_status == "READY_FOR_APPROVAL",
             DocumentCandidate.review_status == "PENDING").order_by(DocumentCandidate.id).limit(1))
-        if candidate is None:
-            pytest.skip("The verified snapshot must contain a pending ready candidate for approval concurrency")
+        candidate_id = candidate.id if candidate is not None else None
+    if candidate_id is None:
+        # Self-contained: stage our own ready candidate from the synthetic fixture page.
+        provider_id = f"02-26-APPROVE-{uuid.uuid4().hex[:12]}"
+        source_record_id, _master_id = _new_source_record(pg_factory, provider_id)
+        collect_allowlisted([source_record_id], session_factory=pg_factory, verifier=FixtureVerifier(provider_id))
+    with pg_factory() as db:
+        candidate = db.scalar(select(DocumentCandidate).where(
+            DocumentCandidate.verification_status == "READY_FOR_APPROVAL",
+            DocumentCandidate.review_status == "PENDING").order_by(DocumentCandidate.id).limit(1))
+        assert candidate is not None, "the synthetic fixture must yield a ready candidate"
         candidate_id = candidate.id
         prior_audits = db.scalar(select(func.count()).select_from(AuditEvent).where(
             AuditEvent.event_type == "DOCUMENT_CANDIDATE_REVIEW_APPROVED",

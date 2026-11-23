@@ -441,6 +441,22 @@ def cmd_backup(args) -> int:
     return 0
 
 
+def cmd_collect_documents(args) -> int:
+    """Run the in-process document collection runner with the platform's environment.
+
+    Needs only PostgreSQL (dev mode is enough): no worker, no beat. Arguments after
+    `collect-documents` are passed to `python -m app.document_collection.runner`.
+    """
+    import subprocess
+    layout = resolve_layout()
+    settings = load(layout)
+    if not _supervisor_running(layout):
+        raise SystemExit("Start the platform first (Start Platform (Dev).bat is enough).")
+    env = app_environment(settings)
+    return subprocess.run([services.PYTHON, "-m", "app.document_collection.runner", *args.runner_args],
+                          env=env, cwd=PROJECT_ROOT).returncode
+
+
 def cmd_restore(args) -> int:
     layout = resolve_layout()
     settings = load(layout)
@@ -751,12 +767,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--database-url", help="Use an existing PostgreSQL 16+ (postgresql://user:pass@host:5432/db)")
     p.add_argument("--redis-url", help="Use an existing Redis (redis://:pass@host:6379/0 or rediss://...)")
     p.set_defaults(func=cmd_server)
+    p = sub.add_parser("collect-documents", help="Run the in-process document collection runner (see --help after it)")
+    p.add_argument("runner_args", nargs=argparse.REMAINDER); p.set_defaults(func=cmd_collect_documents)
     p = sub.add_parser("supervise")   # internal: used by start and service managers
     p.add_argument("--dev", action="store_true"); p.set_defaults(func=cmd_supervise)
     return parser
 
 
 def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["collect-documents"]:
+        # argparse.REMAINDER drops leading "--option" arguments; pass them through verbatim.
+        return cmd_collect_documents(argparse.Namespace(runner_args=argv[1:]))
     args = build_parser().parse_args(argv)
     try:
         return args.func(args) or 0

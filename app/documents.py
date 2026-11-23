@@ -143,7 +143,41 @@ def validate_document_candidate(candidate: dict, source_opportunity, source) -> 
     return {**candidate, "validation_status": "VALIDATED_NO_WRITE"}
 
 
-def document_json(document, source_opportunity, source) -> dict | None:
+INVESTOR_LEVEL_LABELS_AR = {
+    "DIRECT_DOWNLOAD": "تحميل مباشر",
+    "PURCHASE_REQUIRED": "تتطلب الشراء",
+    "OFFICIAL_PAGE_ONLY": "صفحة رسمية",
+}
+BOOKLET_FILTERS = {"any": None, "direct": "DIRECT_DOWNLOAD", "purchase": "PURCHASE_REQUIRED", "page": "OFFICIAL_PAGE_ONLY"}
+
+
+def investor_level(document) -> str | None:
+    """Stored level when set at publication; legacy rows derive it from their stored fields."""
+    if getattr(document, "investor_access_level", None):
+        return document.investor_access_level
+    from .document_collection.access import derive_investor_access_level
+    level, _reasons = derive_investor_access_level(document, None, require_evidence=False)
+    return level
+
+
+def investor_level_sql():
+    """SQL mirror of investor_level() for filtering published booklets."""
+    from sqlalchemy import and_, case, or_
+    from .models import OpportunityDocument as D
+    page_link = and_(D.rights_status == "SOURCE_PAGE_LINK_ONLY", D.link_verification_status == "VERIFIED_SOURCE_PAGE")
+    return case(
+        (D.investor_access_level.is_not(None), D.investor_access_level),
+        (and_(D.rights_status == "DIRECT_LINK_APPROVED", D.access_status == "PUBLIC_DIRECT_DOWNLOAD",
+              D.link_verification_status == "VERIFIED_PUBLIC", D.authentication_required.is_(False),
+              D.payment_required_for_document.is_(False)), "DIRECT_DOWNLOAD"),
+        (and_(page_link, or_(D.participation_requirement == "PURCHASE_REQUIRED_FOR_PARTICIPATION",
+                             and_(D.access_status == "PAYMENT_REQUIRED_FOR_DOCUMENT",
+                                  D.payment_required_for_document.is_(True)))), "PURCHASE_REQUIRED"),
+        (and_(page_link, D.access_status.in_(("PUBLIC_SOURCE_PAGE", "PAYMENT_REQUIRED_FOR_DOCUMENT"))), "OFFICIAL_PAGE_ONLY"),
+        else_=None)
+
+
+def document_json(document, source_opportunity, source, verification=None) -> dict | None:
     """Serialize only a verified, approved, source-bound external destination."""
     if document.publication_status != "APPROVED":
         return None
@@ -189,6 +223,15 @@ def document_json(document, source_opportunity, source) -> dict | None:
     direct_download_status = provenance.get("direct_download_status")
     if direct_download_status not in {"AVAILABLE_VERIFIED", "UNAVAILABLE", "UNVERIFIED"}:
         direct_download_status = None
+    level = investor_level(document)
+    # Newest successful verification: the published row's own date, or the refresh
+    # state kept beside it (refresh never rewrites the published row).
+    from datetime import timezone as _tz
+    verified_dates = [value if value.tzinfo else value.replace(tzinfo=_tz.utc)
+                      for value in (document.last_verified_at, getattr(verification, "last_verified_at", None))
+                      if value is not None]
+    last_verified = max(verified_dates) if verified_dates else None
+    is_direct = level == "DIRECT_DOWNLOAD"
     return {
         "id": document.id,
         "source_id": source.id,
@@ -211,7 +254,11 @@ def document_json(document, source_opportunity, source) -> dict | None:
         "currency": document.currency if price is not None else None,
         "direct_download_status": direct_download_status,
         "link_verification_status": document.link_verification_status,
-        "last_verified_at": document.last_verified_at.isoformat() if document.last_verified_at else None,
+        "investor_access_level": level,
+        "investor_access_label": INVESTOR_LEVEL_LABELS_AR.get(level),
+        "file_content_type": getattr(document, "file_content_type", None) if is_direct else None,
+        "file_size_bytes": getattr(document, "file_size_bytes", None) if is_direct else None,
+        "last_verified_at": last_verified.isoformat() if last_verified else None,
         "document_version": document.document_version,
         "publication_status": document.publication_status,
     }

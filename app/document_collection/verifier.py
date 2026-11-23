@@ -8,7 +8,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from urllib.parse import parse_qsl, urljoin, urlsplit
+from urllib.parse import parse_qsl, quote, urljoin, urlsplit
 
 from .contracts import PageCapture
 
@@ -108,6 +108,12 @@ class SafeURLVerifier:
         self.request_interval_seconds = min(max(float(request_interval_seconds), 0.0), 5.0)
         self.resolver = resolver or socket.getaddrinfo
         self.circuits = _CircuitBreakers()
+        self._count_lock = threading.Lock()
+        self.http_attempts = 0          # every HTTP request sent, redirects included
+
+    def _count_attempt(self) -> None:
+        with self._count_lock:
+            self.http_attempts += 1
 
     @staticmethod
     def _host_allowed(host: str, allowed_hosts: tuple[str, ...] | list[str]) -> bool:
@@ -192,10 +198,13 @@ class SafeURLVerifier:
             _RATE_GATE.wait(host, self.request_interval_seconds)
             connection = _PinnedHTTPSConnection(host, parts.port or 443, pinned_ip, self.timeout_seconds)
             connection.phase = "HTTP_REQUEST"
-            path = parts.path or "/"
+            # Official URLs may carry raw Arabic filenames; HTTP request targets must be
+            # ASCII, so percent-encode (already-encoded sequences are kept as they are).
+            path = quote(parts.path or "/", safe="/%:@!$&'()*+,;=-._~")
             if parts.query:
-                path += "?" + parts.query
+                path += "?" + quote(parts.query, safe="=&%:@!$'()*+,;/?-._~")
             try:
+                self._count_attempt()
                 connection.request("GET", path, headers={
                     "Host": host,
                     "User-Agent": "SharakatDocumentMetadataCollector/1.0 (+public read-only; no downloads stored)",
@@ -259,8 +268,17 @@ class SafeURLVerifier:
                 if self._payment_redirect(current):
                     return PageCapture(status, current, content_type, body, chain, "PAYMENT_REDIRECT", {})
                 if expected_kind == "DOCUMENT":
+                    size = _file_size(status, response.getheader("Content-Range"), response.getheader("Content-Length"))
+                    file_facts = {"status_code": status, "file_size_bytes": size, "content_type": content_type}
                     if body.startswith(b"%PDF-"):
-                        return PageCapture(status, current, content_type, body, chain, "CONFIRMED_DOCUMENT", {"signature": "%PDF-"})
+                        return PageCapture(status, current, content_type, body, chain, "CONFIRMED_DOCUMENT",
+                                           {"signature": "%PDF-", **file_facts})
+                    if body.startswith(b"PK\x03\x04") and "officedocument" in content_type:
+                        return PageCapture(status, current, content_type, body, chain, "CONFIRMED_DOCUMENT",
+                                           {"signature": "PK-OOXML", **file_facts})
+                    if body.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") and "msword" in content_type:
+                        return PageCapture(status, current, content_type, body, chain, "CONFIRMED_DOCUMENT",
+                                           {"signature": "OLE2", **file_facts})
                     if "text/html" in content_type or body.lstrip().lower().startswith((b"<!doctype html", b"<html")):
                         text = body.decode("utf-8", errors="replace")
                         if self._listing_redirect(current) or "list-opportunities" in text.casefold():
@@ -288,6 +306,18 @@ class SafeURLVerifier:
             finally:
                 connection.close()
         return PageCapture(0, current, "", b"", chain, "REDIRECT_LIMIT", {})
+
+
+def _file_size(status: int, content_range: str | None, content_length: str | None) -> int | None:
+    """Total file size from a ranged (206) or full (200) response; None when not stated."""
+    import re
+    if content_range:
+        match = re.match(r"\s*bytes\s+\d+-\d+/(\d+)\s*$", content_range, re.I)
+        if match:
+            return int(match.group(1))
+    if status == 200 and content_length and content_length.strip().isdigit():
+        return int(content_length.strip())
+    return None
 
 
 def _provider_id_from_url(url: str) -> str | None:

@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint, text
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 class Base(DeclarativeBase): pass
@@ -541,6 +541,8 @@ class OpportunityDocument(Base):
         CheckConstraint("document_category IS NULL OR document_category IN ('TERMS_AND_CONDITIONS_BOOKLET','TENDER_SPECIFICATIONS','DRAFT_CONTRACT','SITE_MAP','TECHNICAL_ATTACHMENT','INVESTMENT_BROCHURE','GENERAL_ATTACHMENT','UNKNOWN_DOCUMENT_TYPE')", name="ck_opportunity_document_category"),
         CheckConstraint("publication_status <> 'APPROVED' OR (source_opportunity_id IS NOT NULL AND source_opportunity_url IS NOT NULL AND rights_status IN ('DIRECT_LINK_APPROVED','SOURCE_PAGE_LINK_ONLY') AND access_status NOT IN ('RESTRICTED','UNAVAILABLE','UNKNOWN') AND (access_status <> 'LOGIN_REQUIRED' OR authentication_required IS TRUE) AND (access_status <> 'PAYMENT_REQUIRED_FOR_DOCUMENT' OR payment_required_for_document IS TRUE) AND ((rights_status = 'DIRECT_LINK_APPROVED' AND access_status = 'PUBLIC_DIRECT_DOWNLOAD' AND link_verification_status = 'VERIFIED_PUBLIC' AND authentication_required IS FALSE AND payment_required_for_document IS FALSE) OR (rights_status = 'SOURCE_PAGE_LINK_ONLY' AND link_verification_status = 'VERIFIED_SOURCE_PAGE')))", name="ck_opportunity_document_approved_gate"),
         CheckConstraint("booklet_price_amount IS NULL OR currency IS NOT NULL", name="ck_opportunity_document_price_currency_pair"),
+        CheckConstraint("investor_access_level IS NULL OR investor_access_level IN ('DIRECT_DOWNLOAD','PURCHASE_REQUIRED','OFFICIAL_PAGE_ONLY')", name="ck_opportunity_document_investor_access_level"),
+        CheckConstraint("file_size_bytes IS NULL OR file_size_bytes >= 0", name="ck_opportunity_document_file_size_nonnegative"),
         Index("uq_opportunity_document_source_dedupe_version", "source_opportunity_id", "deduplication_key", "document_version", unique=True,
               postgresql_where=text("source_opportunity_id IS NOT NULL AND deduplication_key IS NOT NULL"),
               sqlite_where=text("source_opportunity_id IS NOT NULL AND deduplication_key IS NOT NULL")),
@@ -572,8 +574,37 @@ class OpportunityDocument(Base):
     deduplication_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
     supersedes_document_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     publication_status: Mapped[str] = mapped_column(String(20), nullable=False, default="DRAFT")
+    # Booklet coverage phase 1 (migration 0029). Set once at publication; automation
+    # never rewrites a published row (refresh state lives in OpportunityDocumentVerification).
+    investor_access_level: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    file_content_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    file_size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    published_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    source_candidate_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+
+class OpportunityDocumentVerification(Base):
+    """Refresh state for a published document, kept apart so re-verification never
+    modifies the published row itself (no automatic overwrite or unpublish)."""
+    __tablename__ = "opportunity_document_verifications"
+    __table_args__ = (
+        CheckConstraint("verification_state IN ('ACTIVE','CHANGED_PENDING_REVIEW','TEMPORARILY_UNREACHABLE','SUSPECTED_WITHDRAWN')", name="ck_document_verification_state"),
+        CheckConstraint("definitive_failure_count >= 0", name="ck_document_verification_failures_nonnegative"),
+    )
+    document_id: Mapped[int] = mapped_column(ForeignKey("opportunity_documents.id", ondelete="RESTRICT"), primary_key=True)
+    last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_verification_result: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    verification_state: Mapped[str] = mapped_column(String(30), nullable=False, default="ACTIVE")
+    definitive_failure_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    first_definitive_failure_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_observed_payload_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    pending_review_candidate_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
 
 class DocumentCollectionRun(Base):
     """Durable, resumable execution record for the isolated document collector."""
@@ -649,6 +680,9 @@ class DocumentCandidate(Base):
     last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     failure_count: Mapped[int] = mapped_column(Integer, default=0)
+    # Booklet coverage phase 1 (migration 0029): machine-readable review routing.
+    review_reason_codes: Mapped[list] = mapped_column(JSON, default=list)
+    auto_publish_status: Mapped[str | None] = mapped_column(String(30), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 

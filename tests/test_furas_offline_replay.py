@@ -136,6 +136,46 @@ def test_write_ledger_captures_bulk_sql_deletes():
         engine.dispose()
 
 
+def _seed_known_record_from_capture(engine,factory,records,capture_identifier,capture_run_id,capture_hashes,safe_record):
+    """Self-contained fixture: rebuild the guarded disposable DB and create ONE known,
+    Master-linked Furas record from the saved capture itself (no production snapshot,
+    no snapshot date). Runs only after validate_isolated_database_url() passed."""
+    from sqlalchemy import text
+    from app.models import Base, Source
+    with engine.begin() as connection:
+        connection.execute(text("DROP SCHEMA public CASCADE"))
+        connection.execute(text("CREATE SCHEMA public"))
+    Base.metadata.create_all(engine)
+    with factory.begin() as db:
+        db.add(Source(source_key="furas",source_name_ar="فرص",organization_name="وزارة البلديات والإسكان",
+            base_url="https://furas.momah.gov.sa",opportunities_url="https://furas.momah.gov.sa/ar/list-opportunities",
+            source_type="official",enabled=True,technical_health="HEALTHY",coverage_status="UNKNOWN_COVERAGE"))
+    from sqlalchemy import select
+    from app.models import SourceOpportunity
+    # Deterministic order; seed the first in-scope (Al-Ahsa source-filtered) capture
+    # record, which ingestion links to a Master exactly like the platform's known records.
+    in_scope=[item for item in records if getattr(item,"location_source_filtered",False)]
+    for candidate in sorted(in_scope,key=lambda item:str(item.external_id))[:25]:
+        raw=copy.deepcopy(candidate)
+        raw.raw=dict(raw.raw or {})
+        raw.raw["checkpoint_provenance"]={"scan_run_id":capture_run_id,"enumeration_scope":"SAUDI_NATIONAL_V1",
+            "scope_fingerprint":raw.raw.get("scope_fingerprint") or "offline-replay",
+            "source_object_id":(raw.raw.get("attributes") or {}).get("OBJECTID")}
+        raw.raw["capture_identifier"]=capture_identifier
+        raw.raw["capture_record_sha256"]=capture_hashes.get(str(raw.external_id))
+        with patch("app.geography_flags.flag_enabled",side_effect=lambda name:False), \
+                patch("app.status_lifecycle.local_today",return_value=date(2026,11,5)):
+            with factory() as db:
+                source=db.scalar(select(Source).where(Source.source_key=="furas"))
+                safe_record(db,source,raw,defaultdict(int),allow_master_creation=True)
+                db.commit()
+        with factory() as db:
+            seeded=db.scalar(select(SourceOpportunity).where(SourceOpportunity.source_opportunity_id==str(raw.external_id)))
+            if seeded is not None and seeded.master_opportunity_id is not None:
+                return
+    raise AssertionError("no capture record could be seeded as a Master-linked known record")
+
+
 def test_concurrent_replay_of_same_known_furas_record_is_write_idempotent():
     url=os.getenv("FURAS_OFFLINE_REPLAY_DATABASE_URL")
     if not url:
@@ -157,6 +197,7 @@ def test_concurrent_replay_of_same_known_furas_record_is_write_idempotent():
     engine=create_engine(url,pool_size=5,max_overflow=0)
     factory=sessionmaker(bind=engine,expire_on_commit=False)
     try:
+        _seed_known_record_from_capture(engine,factory,records,capture_identifier,capture_run_id,capture_hashes,_safe_record)
         with factory() as db:
             source=db.scalar(select(Source).where(Source.source_key=="furas"))
             existing_rows=db.scalars(select(SourceOpportunity).where(SourceOpportunity.source_id==source.id,

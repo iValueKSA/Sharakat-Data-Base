@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal
@@ -16,7 +17,7 @@ from ..database import SessionLocal
 from ..documents import DocumentCandidateError, validate_document_candidate
 from ..models import (AuditEvent, DocumentCandidate, DocumentCollectionRun,
                       DocumentVerificationEvent, Opportunity, OpportunityDocument,
-                      Source, SourceOpportunity)
+                      OpportunityDocumentVerification, Source, SourceOpportunity)
 from . import ENGINE_VERSION
 from .contracts import DocumentObservation, SourceOpportunityContext
 from .registry import adapter_for
@@ -158,11 +159,64 @@ def _verification_event(db, *, run_id: int | None, candidate_id: int | None,
         parser_version=parser_version, collector_version=ENGINE_VERSION, created_at=_utcnow()))
 
 
+def _verification_row(db, document_id: int) -> OpportunityDocumentVerification:
+    row = db.get(OpportunityDocumentVerification, document_id)
+    if row is None:
+        row = OpportunityDocumentVerification(document_id=document_id, verification_state="ACTIVE",
+                                              definitive_failure_count=0, updated_at=_utcnow())
+        db.add(row)
+    return row
+
+
+def _track_published_failures(db, *, run_id: int, context: SourceOpportunityContext, outcome: str,
+                              evidence: dict, now: datetime) -> None:
+    """Record refresh failures for published documents WITHOUT unpublishing or downgrading.
+
+    A timeout or other temporary failure only records the attempt. Only repeated
+    definitive evidence (official 404/410 on the approved host) across at least
+    MAX_WITHDRAWAL_CONFIRMATIONS attempts spanning MIN_WITHDRAWAL_AGE marks the
+    document SUSPECTED_WITHDRAWN, which is a review signal, never an unpublish.
+    """
+    documents = db.scalars(select(OpportunityDocument).where(
+        OpportunityDocument.source_opportunity_id == context.source_record_id,
+        OpportunityDocument.publication_status == "APPROVED")).all()
+    for document in documents:
+        state = _verification_row(db, document.id)
+        state.last_attempt_at = now
+        state.last_verification_result = outcome
+        state.updated_at = now
+        if outcome != "NOT_FOUND":
+            continue
+        state.definitive_failure_count = (state.definitive_failure_count or 0) + 1
+        if state.first_definitive_failure_at is None:
+            state.first_definitive_failure_at = now
+        first_failure = state.first_definitive_failure_at
+        if first_failure.tzinfo is None:          # SQLite returns naive UTC timestamps
+            first_failure = first_failure.replace(tzinfo=timezone.utc)
+        if (state.verification_state != "SUSPECTED_WITHDRAWN"
+                and state.definitive_failure_count >= MAX_WITHDRAWAL_CONFIRMATIONS
+                and now - first_failure >= MIN_WITHDRAWAL_AGE):
+            state.verification_state = "SUSPECTED_WITHDRAWN"
+            _verification_event(db, run_id=run_id, candidate_id=None, context=context,
+                                event_type="PUBLISHED_DOCUMENT_SUSPECTED_WITHDRAWN", outcome="REVIEW_REQUIRED",
+                                evidence={**evidence, "document_id": document.id, "reason_codes": ["SUSPECTED_WITHDRAWN"],
+                                          "definitive_failure_count": state.definitive_failure_count,
+                                          "first_definitive_failure_at": first_failure.isoformat()},
+                                parser_version="furas-docs-1.0.0")
+            db.add(AuditEvent(user_id=None, event_type="DOCUMENT_SUSPECTED_WITHDRAWN",
+                              entity_type="opportunity_document", entity_id=str(document.id), before_json=None,
+                              after_json={"verification_state": "SUSPECTED_WITHDRAWN", "publication_status": document.publication_status},
+                              request_metadata={"actor": "document_collection_engine", "run_id": run_id,
+                                                "reason_codes": ["SUSPECTED_WITHDRAWN"], "automatic_unpublish": False},
+                              created_at=now))
+
+
 def _set_failure_for_prior_candidates(session_factory, *, run_id: int, context: SourceOpportunityContext,
                                       outcome: str, evidence: dict) -> int:
     updated = 0
     now = _utcnow()
     with session_factory() as db, db.begin():
+        _track_published_failures(db, run_id=run_id, context=context, outcome=outcome, evidence=evidence, now=now)
         _verification_event(db, run_id=run_id, candidate_id=None, context=context,
                             event_type="SOURCE_PAGE_RECHECK", outcome=outcome,
                             evidence=evidence, parser_version="furas-docs-1.0.0")
@@ -176,9 +230,12 @@ def _set_failure_for_prior_candidates(session_factory, *, run_id: int, context: 
             if outcome in {"NOT_FOUND", "TEMPORARY_FAILURE", "CIRCUIT_OPEN"}:
                 candidate.failure_count += 1
             if outcome == "NOT_FOUND":
+                last_verified = candidate.last_verified_at
+                if last_verified is not None and last_verified.tzinfo is None:   # SQLite: naive UTC
+                    last_verified = last_verified.replace(tzinfo=timezone.utc)
                 candidate.verification_status = (
                     "WITHDRAWAL_PROPOSED" if candidate.failure_count >= MAX_WITHDRAWAL_CONFIRMATIONS
-                    and candidate.last_verified_at and now - candidate.last_verified_at >= MIN_WITHDRAWAL_AGE
+                    and last_verified and now - last_verified >= MIN_WITHDRAWAL_AGE
                     else "NEEDS_REVIEW")
             elif outcome in {"TEMPORARY_FAILURE", "CIRCUIT_OPEN"}:
                 # Retain all last-known verified fields; freshness and failure are separate.
@@ -248,14 +305,42 @@ def _persist_observation(session_factory, *, run_id: int, context: SourceOpportu
                 OpportunityDocument.publication_status == "APPROVED",
                 OpportunityDocument.document_category == observation.document_category,
                 OpportunityDocument.source_opportunity_url == context.source_opportunity_url).limit(1))
+    published_changed = False
     if published:
         with session_factory() as db, db.begin():
+            # Refresh state lives in its own table: the published row is never rewritten.
+            state = _verification_row(db, published.id)
+            baseline = state.last_observed_payload_sha256 or (published.source_provenance_json or {}).get("source_payload_sha256")
+            published_changed = bool(baseline) and baseline != payload_hash
+            state.last_attempt_at = now
+            state.last_verified_at = observation.verified_at
+            state.definitive_failure_count = 0
+            state.first_definitive_failure_at = None
+            state.updated_at = now
+            if not published_changed:
+                if not baseline:
+                    state.last_observed_payload_sha256 = payload_hash      # legacy row: first observation is the baseline
+                state.last_verification_result = "VERIFIED_UNCHANGED"
+                if state.verification_state in {"TEMPORARILY_UNREACHABLE", "SUSPECTED_WITHDRAWN"}:
+                    state.verification_state = "ACTIVE"
+            else:
+                state.last_verification_result = "CHANGED_PENDING_REVIEW"
+                state.verification_state = "CHANGED_PENDING_REVIEW"
             _verification_event(db, run_id=run_id, candidate_id=None, context=context,
-                                event_type="EXISTING_PUBLISHED_DOCUMENT_PRESERVED", outcome="DUPLICATE_PREVENTED",
+                                event_type="PUBLISHED_DOCUMENT_CHANGE_DETECTED" if published_changed
+                                else "EXISTING_PUBLISHED_DOCUMENT_PRESERVED",
+                                outcome="REVIEW_REQUIRED" if published_changed else "DUPLICATE_PREVENTED",
                                 evidence={"document_id": published.id, "identity_key": identity_key,
-                                          "observed_payload_sha256": payload_hash},
-                                after_hash=payload_hash, parser_version=observation.provenance.get("parser_version", "unknown"))
-        return None, "DUPLICATE_PREVENTED_PUBLISHED_RECORD"
+                                          "observed_payload_sha256": payload_hash, "baseline_payload_sha256": baseline,
+                                          "reason_codes": ["PUBLISHED_DOCUMENT_CHANGED"] if published_changed else []},
+                                before_hash=baseline, after_hash=payload_hash,
+                                parser_version=observation.provenance.get("parser_version", "unknown"))
+        if not published_changed:
+            return None, "DUPLICATE_PREVENTED_PUBLISHED_RECORD"
+        # A change to a published document never overwrites it: the observation is
+        # staged as a new candidate version that can only be resolved by review.
+        missing.append("PUBLISHED_DOCUMENT_CHANGED")
+        observation.evidence["published_change_document_id"] = published.id
 
     with session_factory() as db, db.begin():
         versions = db.scalars(select(DocumentCandidate).where(
@@ -364,6 +449,24 @@ def _persist_observation(session_factory, *, run_id: int, context: SourceOpportu
                                             "source_opportunity_id": context.source_record_id,
                                             "master_opportunity_id": master.id}, created_at=now))
         return candidate_id, outcome
+
+
+def _route_published_change_to_review(session_factory, *, candidate_id: int, document_id: int) -> None:
+    """Tag the staged change of a published document for review (never auto-applied)."""
+    with session_factory() as db, db.begin():
+        candidate = db.get(DocumentCandidate, candidate_id)
+        if candidate is None:
+            return
+        codes = list(candidate.review_reason_codes or [])
+        if "PUBLISHED_DOCUMENT_CHANGED" not in codes:
+            codes.append("PUBLISHED_DOCUMENT_CHANGED")
+        candidate.review_reason_codes = codes
+        candidate.auto_publish_status = "HELD_FOR_REVIEW"
+        if candidate.verification_status == "READY_FOR_APPROVAL":
+            candidate.verification_status = "CHANGED"
+        state = _verification_row(db, document_id)
+        state.pending_review_candidate_id = candidate.id
+        state.updated_at = _utcnow()
 
 
 def _process_one(session_factory, *, run_id: int, source_opportunity_id: int,
@@ -479,11 +582,17 @@ def _process_one(session_factory, *, run_id: int, source_opportunity_id: int,
                 observation.evidence["purchase_action_url"] = observation.official_purchase_url
             observation.official_purchase_url = None
             observation.purchase_url_verified = None
-        results.append(_persist_observation(session_factory, run_id=run_id, context=context,
+        persisted = _persist_observation(session_factory, run_id=run_id, context=context,
             source=source, master=master, observation=observation, selected_url=selected_url,
             access_status=access_status, rights_status=rights_status, link_status=link_status,
             participation=participation, purchase_url_verified=purchase_verified,
-            verification_evidence=verification_evidence))
+            verification_evidence=verification_evidence)
+        changed_document_id = observation.evidence.get("published_change_document_id")
+        if changed_document_id and persisted[0]:
+            _route_published_change_to_review(session_factory, candidate_id=persisted[0],
+                                              document_id=int(changed_document_id))
+            persisted = (persisted[0], "PUBLISHED_CHANGE_STAGED_FOR_REVIEW")
+        results.append(persisted)
     return {"source_opportunity_id": source_opportunity_id, "provider_opportunity_id": context.provider_opportunity_id,
             "status": "COMPLETED", "candidate_ids": [candidate_id for candidate_id, _ in results if candidate_id],
             "results": [{"candidate_id": candidate_id, "outcome": outcome} for candidate_id, outcome in results],
@@ -492,8 +601,15 @@ def _process_one(session_factory, *, run_id: int, source_opportunity_id: int,
 
 def collect_allowlisted(source_opportunity_ids: list[int], *, session_factory=SessionLocal,
                         verifier: SafeURLVerifier | None = None, resume_run_id: int | None = None,
-                        max_items: int = MAX_ALLOWLIST_SIZE) -> dict:
-    """Collect only exact existing SourceOpportunity IDs; there is no enumeration path."""
+                        max_items: int = MAX_ALLOWLIST_SIZE, deadline: float | None = None,
+                        on_record: Callable[[int, dict], None] | None = None) -> dict:
+    """Collect only exact existing SourceOpportunity IDs; there is no enumeration path.
+
+    deadline is a time.monotonic() value. It bounds the whole run without Celery
+    time limits (Windows thread pool): no new record starts after it, the run ends
+    PARTIAL with the remaining IDs in its checkpoint, and resume_run_id continues it.
+    on_record(source_opportunity_id, record_result) runs after each record commits.
+    """
     if not isinstance(source_opportunity_ids, list) or not source_opportunity_ids:
         raise ValueError("A non-empty explicit SourceOpportunity allowlist is required")
     if len(source_opportunity_ids) > min(max_items, MAX_ALLOWLIST_SIZE):
@@ -538,9 +654,13 @@ def collect_allowlisted(source_opportunity_ids: list[int], *, session_factory=Se
             checkpoint = run.checkpoint_json or {}
             completed_ids = set(checkpoint.get("processed_ids", [])) - set(checkpoint.get("failed_ids", []))
             record_results = dict(checkpoint.get("record_results") or {})
+        deadline_reached = False
         for source_record_id in ids:
             if source_record_id in completed_ids:
                 continue
+            if deadline is not None and time.monotonic() >= deadline:
+                deadline_reached = True
+                break
             try:
                 record = _process_one(session_factory, run_id=run_id,
                                       source_opportunity_id=source_record_id, verifier=verifier)
@@ -573,14 +693,21 @@ def collect_allowlisted(source_opportunity_ids: list[int], *, session_factory=Se
                 run.processed_count = len(checkpoint["processed_ids"])
                 run.summary_json = {**(run.summary_json or {}),
                                     "last_record": record_results[str(source_record_id)]}
+            if on_record is not None:
+                on_record(source_record_id, record_results[str(source_record_id)])
         with session_factory() as db, db.begin():
             run = db.get(DocumentCollectionRun, run_id)
             checkpoint = dict(run.checkpoint_json or {})
             records = list((checkpoint.get("record_results") or {}).values())
             failures = [record for record in records if record.get("status") != "COMPLETED"]
+            unprocessed = [item for item in ids if item not in set(checkpoint.get("processed_ids", []))]
             run.finished_at = _utcnow()
-            run.status = "COMPLETED" if not failures else ("PARTIAL" if records else "FAILED")
-            run.error_summary = f"{len(failures)} record(s) need retry or review" if failures else None
+            if deadline_reached and unprocessed:
+                run.status = "PARTIAL"
+                run.error_summary = f"RUN_DEADLINE_REACHED: {len(unprocessed)} record(s) not started; resume run {run_id}"
+            else:
+                run.status = "COMPLETED" if not failures else ("PARTIAL" if records else "FAILED")
+                run.error_summary = f"{len(failures)} record(s) need retry or review" if failures else None
             candidates = db.scalars(select(DocumentCandidate).where(DocumentCandidate.run_id == run_id)).all()
             run.discovered_count = sum(int(r.get("discovered", 0)) for r in records)
             run.verified_count = sum(c.verification_status in {"READY_FOR_APPROVAL", "ACCESS_VERIFIED"} for c in candidates)
@@ -598,7 +725,8 @@ def collect_allowlisted(source_opportunity_ids: list[int], *, session_factory=Se
                       "verified": run.verified_count, "ready_for_approval": run.ready_count,
                       "review_required": run.review_count, "duplicates_prevented": run.duplicate_count,
                       "temporary_failures": run.temporary_failure_count,
-                      "records": records, "failures": failures}
+                      "records": records, "failures": failures,
+                      "deadline_reached": deadline_reached and bool(unprocessed), "unprocessed_ids": unprocessed}
         return result
 
 

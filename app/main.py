@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import select, func, or_, and_, case, exists, text, inspect as sa_inspect
+from sqlalchemy import select, func, or_, and_, case, exists, text, cast, String, inspect as sa_inspect
 from sqlalchemy.orm import selectinload
 from .database import init_db, SessionLocal, engine
 from .models import Source, Opportunity, OpportunityDocument, SourceOpportunity, SourceObservation, OpportunityLocation, QualificationReview, ChangeHistory, SyncJob, SourceError, DuplicateCandidate, OpportunityConflict, FieldProvenance, SystemEvent, MergeAudit, LocationReview, TaxonomyMapping, SourceContentItem, SourceLimitation, ModonLocation, NcpProjectEvent, User, UserSession, AlertEvent, SystemSetting, AuditEvent, AssetFacilityType, OpportunityAssetFacilityType, SourceOpportunityDatasetMembership, GeographicReferenceDataset, GeographicReferenceUnit, SourceGeographicCoverage
@@ -34,7 +34,8 @@ from .status_lifecycle import local_today
 from .rcu_review_safety import rcu_conflict_source_value_is_promotable
 from .deadline_distribution import ACTIVE_OPPORTUNITY_STATUSES, DEADLINE_BUCKETS, classify_deadline_population
 from .source_links import resolve_preferred_source_link, resolve_source_link
-from .documents import document_json, official_source_pages
+from .documents import BOOKLET_FILTERS, document_json, investor_level_sql, official_source_pages
+from .models import OpportunityDocumentVerification
 from .models import DocumentCandidate, DocumentCollectionRun, DocumentVerificationEvent
 from .document_collection.config import feature_flags as document_collection_feature_flags
 from .document_collection.engine import approve_candidate as approve_staged_document_candidate, reject_candidate as reject_staged_document_candidate
@@ -906,7 +907,8 @@ def _document_candidate_response(candidate:DocumentCandidate, source:Source|None
         "missing_evidence":candidate.missing_evidence_json,"source_payload_sha256":candidate.source_payload_sha256,
         "parser_version":candidate.parser_version,"collector_version":candidate.collector_version,
         "last_verified_at":dt(candidate.last_verified_at),"last_seen_at":dt(candidate.last_seen_at),
-        "failure_count":candidate.failure_count}
+        "failure_count":candidate.failure_count,
+        "review_reason_codes":list(candidate.review_reason_codes or []),"auto_publish_status":candidate.auto_publish_status}
 
 
 @app.get("/api/admin/document-collection/capabilities")
@@ -924,7 +926,7 @@ def document_collection_capabilities(x_admin_token:str|None=Header(default=None)
 
 @app.get("/api/admin/document-collection/candidates")
 def document_collection_candidates(verification_status:str|None=None,review_status:str|None=None,
-                                  source_key:str|None=None,limit:int=Query(50,ge=1,le=200),
+                                  source_key:str|None=None,reason_code:str|None=None,limit:int=Query(50,ge=1,le=200),
                                   offset:int=Query(0,ge=0),x_admin_token:str|None=Header(default=None)):
     admin_auth(x_admin_token)
     allowed_verification={"DISCOVERED","EXTRACTED","IDENTITY_VERIFIED","ACCESS_VERIFIED","NEEDS_REVIEW",
@@ -938,6 +940,11 @@ def document_collection_candidates(verification_status:str|None=None,review_stat
         if verification_status:query=query.where(DocumentCandidate.verification_status==verification_status)
         if review_status:query=query.where(DocumentCandidate.review_status==review_status)
         if source_key:query=query.where(Source.source_key==source_key)
+        if reason_code:
+            from .document_collection.publication import REASON_CODES
+            if reason_code not in REASON_CODES:raise HTTPException(422,"Unsupported review reason code")
+            # JSON array membership, portable across PostgreSQL and SQLite.
+            query=query.where(func.coalesce(cast(DocumentCandidate.review_reason_codes,String),"").like(f'%"{reason_code}"%'))
         total=db.scalar(select(func.count()).select_from(query.order_by(None).subquery())) or 0
         candidates=db.scalars(query.order_by(DocumentCandidate.updated_at.desc(),DocumentCandidate.id.desc()).offset(offset).limit(limit)).all()
         items=[_document_candidate_response(candidate,db.get(Source,candidate.source_id),
@@ -995,6 +1002,21 @@ def reject_document_collection_candidate(candidate_id:int,payload:DocumentCandid
             actor_role=(identity or {}).get("role","admin_token"),reason=payload.reason)
     except LookupError as exc:raise HTTPException(404,str(exc)) from exc
     except ValueError as exc:raise HTTPException(409,str(exc)) from exc
+
+@app.post("/api/admin/documents/{document_id}/unpublish")
+def unpublish_opportunity_document(document_id:int,payload:DocumentCandidateReviewPayload,
+                                   x_admin_token:str|None=Header(default=None)):
+    """Reverse a publication (manual or automatic). Admin only; audited; never deletes."""
+    identity=review_write_auth(x_admin_token)
+    role=(identity or {}).get("role","admin_token")
+    if role not in ("admin","admin_token"):raise HTTPException(403,"Insufficient permissions")
+    from .document_collection.publication import unpublish_document
+    try:
+        return unpublish_document(document_id,actor_id=(identity or {}).get("id"),actor_role=role,reason=payload.reason,
+                                  session_factory=SessionLocal)
+    except PermissionError as exc:raise HTTPException(403,str(exc)) from exc
+    except LookupError as exc:raise HTTPException(404,str(exc)) from exc
+    except ValueError as exc:raise HTTPException(422,str(exc)) from exc
 
 def _review_audit(db, *, decision:str, entity_type:str, entity_id:int, note:str,
                   before:dict, after:dict, evidence:dict, identity:dict|None):
@@ -1607,7 +1629,9 @@ def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activit
             "completeness":completeness,"area_by_sector":area_by_sector,"latest_source_update":last_update.isoformat() if last_update else None}
 
 @app.get("/api/opportunities")
-def opportunities(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str="",sort_by:str="",sort_order:str="desc",limit:int=Query(50,ge=1,le=500),offset:int=Query(0,ge=0)):
+def opportunities(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str="",sort_by:str="",sort_order:str="desc",booklet:str="",limit:int=Query(50,ge=1,le=500),offset:int=Query(0,ge=0)):
+    if booklet and booklet not in BOOKLET_FILTERS:
+        raise HTTPException(422,"قيمة مرشح الكراسة غير صالحة")
     with SessionLocal() as db:
         query=select(Opportunity).where(Opportunity.merged_into_id.is_(None)).options(selectinload(Opportunity.source_records).selectinload(SourceOpportunity.source),selectinload(Opportunity.asset_facility_type_assignments).selectinload(OpportunityAssetFacilityType.asset_type))
         count_query=select(func.count(func.distinct(Opportunity.id))).select_from(Opportunity).where(Opportunity.merged_into_id.is_(None))
@@ -1621,6 +1645,8 @@ def opportunities(q:str="",sector:str="",sector_values:str="",activity:str="",su
             except ValueError: raise HTTPException(422,"معرّفات الخريطة غير صالحة")
             if not selected_map_ids: raise HTTPException(422,"معرّفات الخريطة غير صالحة")
             filters.append(Opportunity.id.in_(selected_map_ids))
+        if booklet:
+            filters.append(Opportunity.id.in_(_published_booklet_opportunities(BOOKLET_FILTERS[booklet])))
         for condition in filters[1:]: query=query.where(condition);count_query=count_query.where(condition)
         if created_after:
             try: boundary=datetime.fromisoformat(created_after).replace(tzinfo=timezone.utc)
@@ -1651,7 +1677,39 @@ def opportunities(q:str="",sector:str="",sector_values:str="",activity:str="",su
         row_ids=[row.id for row in rows]
         pending=_pending_location_reviews_by_master(db,row_ids)
         source_locations=_source_location_values_by_master(db,row_ids)
-        return {"items":[opp_json(row,_opportunity_geography(db,row,pending,source_locations)) for row in rows],"total":count,"limit":limit,"offset":offset}
+        booklets=_booklet_summary_by_master(db,row_ids)
+        items=[]
+        for row in rows:
+            item=opp_json(row,_opportunity_geography(db,row,pending,source_locations))
+            item["booklet"]=booklets.get(row.id)
+            items.append(item)
+        return {"items":items,"total":count,"limit":limit,"offset":offset}
+
+def _published_booklet_rows():
+    """Published booklets bound to their exact source record and current Master (as the detail view requires)."""
+    return (select(OpportunityDocument.opportunity_id.label("opportunity_id"), investor_level_sql().label("level"))
+            .join(SourceOpportunity, and_(OpportunityDocument.source_opportunity_id==SourceOpportunity.id,
+                                          OpportunityDocument.source_id==SourceOpportunity.source_id,
+                                          SourceOpportunity.master_opportunity_id==OpportunityDocument.opportunity_id))
+            .where(OpportunityDocument.publication_status=="APPROVED",
+                   OpportunityDocument.document_category=="TERMS_AND_CONDITIONS_BOOKLET"))
+
+def _published_booklet_opportunities(level:str|None):
+    booklets=_published_booklet_rows().subquery()
+    query=select(booklets.c.opportunity_id).where(booklets.c.level.is_not(None))
+    return query.where(booklets.c.level==level) if level else query
+
+def _booklet_summary_by_master(db,master_ids:list[int])->dict[int,dict]:
+    """Best investor-facing booklet level per Master, for the list badge."""
+    if not master_ids: return {}
+    from .document_collection.access import LEVEL_RANK
+    summary={}
+    for opportunity_id,level in db.execute(_published_booklet_rows().where(OpportunityDocument.opportunity_id.in_(master_ids))).all():
+        if level is None: continue
+        current=summary.get(opportunity_id)
+        if current is None or LEVEL_RANK[level]>LEVEL_RANK[current["level"]]:
+            summary[opportunity_id]={"level":level}
+    return summary
 
 @app.get("/api/data-dashboard/geography")
 def data_dashboard_geography(q:str="",period:str="all",status:str="",sector:str="",activity:str="",sub_activity:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str=""):
@@ -2017,12 +2075,14 @@ def _verified_opportunity_documents(db, opportunity):
     ).all()
     documents = []
     seen_document_identities = set()
+    verifications = {row.document_id: row for row in db.scalars(select(OpportunityDocumentVerification).where(
+        OpportunityDocumentVerification.document_id.in_([document.id for document, _so, _s in rows]))).all()} if rows else {}
     for document, source_opportunity, source in rows:
         identity = (source_opportunity.id, document.deduplication_key) if document.deduplication_key else ("row", document.id)
         if identity in seen_document_identities:
             continue
         seen_document_identities.add(identity)
-        serialized = document_json(document, source_opportunity, source)
+        serialized = document_json(document, source_opportunity, source, verifications.get(document.id))
         if serialized:
             documents.append(serialized)
     return documents
