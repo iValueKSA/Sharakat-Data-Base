@@ -8,12 +8,47 @@ fallback terminate/kill path.
 from __future__ import annotations
 
 import os
+import re
 import signal
 import subprocess
 import time
 from pathlib import Path
 
 from .home import IS_WINDOWS
+
+REDACTED = "[REDACTED]"
+# Flags whose *next* argument is a secret (Redis/Garnet/valkey CLIs, generic tools).
+SECRET_FLAGS = frozenset({"--password", "--requirepass", "--masterauth", "--pass", "-a", "--auth-password"})
+# "--password=value" style, "password=value" in connection strings, and user:secret@ in URLs.
+_SECRET_ASSIGNMENT = re.compile(r"(?i)((?:--)?(?:password|requirepass|masterauth|pass|pwd|secret|token)=)[^\s&;]+")
+_URL_CREDENTIALS = re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^/\s:@]*:)[^@\s/]+(@)")
+
+
+def redact_text(text: str) -> str:
+    """Mask secrets embedded in a single string (URLs with credentials, key=value pairs)."""
+    text = _URL_CREDENTIALS.sub(rf"\g<1>{REDACTED}\g<2>", text)
+    return _SECRET_ASSIGNMENT.sub(rf"\g<1>{REDACTED}", text)
+
+
+def redact_args(args) -> str:
+    """Render a command line for logs with every secret masked.
+
+    Log files are readable by anyone who can read the runtime home, and
+    support bundles get shared, so a command line is never logged verbatim.
+    """
+    rendered: list[str] = []
+    mask_next = False
+    for arg in map(str, args):
+        if mask_next:
+            rendered.append(REDACTED)
+            mask_next = False
+            continue
+        if arg.lower() in SECRET_FLAGS:
+            mask_next = True
+            rendered.append(arg)
+            continue
+        rendered.append(redact_text(arg))
+    return " ".join(rendered)
 
 if IS_WINDOWS:
     CREATE_NEW_PROCESS_GROUP = 0x00000200
@@ -35,7 +70,7 @@ def popen_kwargs(detached: bool = False) -> dict:
 def spawn(args: list[str], log_path: Path, env: dict, cwd: Path, detached: bool = False) -> subprocess.Popen:
     log_path.parent.mkdir(parents=True, exist_ok=True)
     log = log_path.open("ab", buffering=0)
-    log.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} starting: {' '.join(map(str, args))}\n".encode())
+    log.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} starting: {redact_args(args)}\n".encode())
     kwargs = popen_kwargs(detached)
     try:
         return subprocess.Popen([str(a) for a in args], stdout=log, stderr=subprocess.STDOUT,
@@ -145,7 +180,7 @@ def run_logged(args: list, log_path: Path, env: dict | None = None, timeout: flo
     """
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("ab") as log:
-        log.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} {' '.join(map(str, args))}\n".encode())
+        log.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} {redact_args(args)}\n".encode())
         log.flush()
         return subprocess.run([str(a) for a in args], env=env, stdout=log, stderr=subprocess.STDOUT,
                               stdin=subprocess.DEVNULL, timeout=timeout,
@@ -168,7 +203,7 @@ def run(args: list, env: dict | None = None, cwd: Path | None = None, timeout: f
     if log_path:
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("a", encoding="utf-8") as log:
-            log.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} {' '.join(map(str, args))} -> {result.returncode}\n")
+            log.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} {redact_args(args)} -> {result.returncode}\n")
             log.write(result.stdout or "")
             log.write(result.stderr or "")
     return result

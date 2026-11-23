@@ -69,6 +69,7 @@ files; on Linux/macOS use `bash sharakat.sh <command>`.
 | Command | Purpose |
 |---|---|
 | `start` / `stop` / `restart` | Start, or stop gracefully. `stop` lets running jobs finish for up to 2 minutes. Data is kept. |
+| `start --dev` / `restart --dev` (**Start Platform (Dev).bat**) | Dev mode: PostgreSQL, Redis/Garnet and the API only. No Celery worker, no scheduler (beat), no migrations, so nothing syncs, collects or writes in the background. `/health/ready` reports `worker: disabled_dev_mode` with `mode: dev`. `status` shows the mode; `stop` works for both modes. |
 | `status` (`--json`) | Components and `/health/ready` |
 | `verify` | Read-only checks: health, worker ping, migrations at head, admin account, data-quality gates, DB/Redis not exposed on the network. Report saved in `logs/`. |
 | `doctor` | Machine prerequisites, free ports, installed binaries |
@@ -94,6 +95,11 @@ Edit `<home>/config/platform.env`, then restart. Keys:
   `SOURCE_JOB_*`, `DOCUMENT_COLLECTION_*`, `FURAS_NATIONAL_*` and the others listed in `sharakat_runtime/config.py`
 
 Never commit or share `platform.env`.
+
+On Windows the Garnet password is not passed on the command line. The runtime writes it to
+`<home>/config/garnet-auth.conf` (owner-only ACL) on every start and runs Garnet with `--config-import-path`.
+To rotate `REDIS_PASSWORD`: stop the platform, change it in `platform.env`, start again. Command lines written to
+the logs (`===== ... starting:`) have secrets masked as `[REDACTED]`.
 
 ## Moving from the Docker installation
 

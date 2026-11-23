@@ -4,6 +4,11 @@ Replaces Compose's depends_on/healthcheck ordering and `restart: unless-stopped`
 
     PostgreSQL ready -> Redis ready -> migrations -> API + worker + beat -> /health/ready
 
+Dev mode (`start --dev`) starts only PostgreSQL, Redis/Garnet and the API: no
+Celery worker, no beat, no migrations, so nothing collects, schedules or writes
+in the background. The API is told the worker is intentionally disabled, and
+/health/ready reports that explicitly.
+
 `stop` is requested by creating run/stop.request (works identically on every
 OS, without signals or consoles), which the supervisor polls.
 """
@@ -24,6 +29,16 @@ from .net import local_open
 RESTART_LIMIT = 5            # crashes within RESTART_WINDOW before giving up on a component
 RESTART_WINDOW = 600
 WORKER_DRAIN_SECONDS = 120   # Compose stop_grace_period: 2m
+MODE_DEFAULT = "default"
+MODE_DEV = "dev"
+# Read by app/main.py /health/ready; only ever set by the runtime in dev mode.
+WORKER_DISABLED_ENV = "SHARAKAT_WORKER_DISABLED"
+WORKER_DISABLED_DEV = "dev-mode"
+
+
+def app_children(mode: str) -> tuple[str, ...]:
+    """Application processes the supervisor owns in each mode."""
+    return ("api",) if mode == MODE_DEV else ("api", "worker", "scheduler")
 
 
 def _now() -> str:
@@ -41,10 +56,13 @@ class Child:
 
 
 class Supervisor:
-    def __init__(self, layout: Layout):
+    def __init__(self, layout: Layout, mode: str = MODE_DEFAULT):
+        if mode not in (MODE_DEFAULT, MODE_DEV):
+            raise ValueError(f"unknown supervisor mode: {mode}")
         self.layout = layout
+        self.mode = mode
         self.settings: Settings = load(layout)
-        self.state = {"status": "starting", "started_at": _now(), "components": {}, "message": ""}
+        self.state = {"status": "starting", "mode": mode, "started_at": _now(), "components": {}, "message": ""}
         self.children: dict[str, Child] = {}
         self.pg_bin = None
         self.redis_engine = None
@@ -127,7 +145,12 @@ class Supervisor:
             self._set(redis="external (reachable)")
 
         env = app_environment(settings, extra_path=[p for p in (self.pg_bin,) if p])   # pg_dump for backups
-        if settings.flag("AUTO_MIGRATE"):
+        dev = self.mode == MODE_DEV
+        if dev:
+            env[WORKER_DISABLED_ENV] = WORKER_DISABLED_DEV
+            # Dev mode never writes to the application database on its own.
+            self._set(migrations="skipped (dev mode)", worker="disabled (dev mode)", scheduler="disabled (dev mode)")
+        elif settings.flag("AUTO_MIGRATE"):
             self._set(message="Applying database migrations", migrations="running")
             result = procs.run(services.alembic_command(), env=env, cwd=PROJECT_ROOT, timeout=3600,
                                log_path=self.layout.logs_dir / "migrations.log")
@@ -137,18 +160,18 @@ class Supervisor:
         else:
             self._set(migrations="skipped (AUTO_MIGRATE=false)")
 
-        services.beat_pidfile(settings).unlink(missing_ok=True)   # we own beat; a stale file only blocks it
-        for name, args in (("api", services.api_command(settings)),
-                           ("worker", services.worker_command(settings)),
-                           ("scheduler", services.beat_command(settings))):
-            child = Child(name, args, env)
+        commands = {"api": services.api_command, "worker": services.worker_command, "scheduler": services.beat_command}
+        if not dev:
+            services.beat_pidfile(settings).unlink(missing_ok=True)   # we own beat; a stale file only blocks it
+        for name in app_children(self.mode):
+            child = Child(name, commands[name](settings), env)
             self.children[name] = child
             self._spawn(child)
             self._set(**{name: "starting"})
 
         self._set(message="Waiting for the platform to become ready")
         self._wait_http("/health/ready", timeout=180)
-        for name in ("api", "worker", "scheduler"):
+        for name in app_children(self.mode):
             self._set(**{name: "running"})
 
     def _spawn(self, child: Child) -> None:
@@ -243,5 +266,5 @@ class Supervisor:
             pass
 
 
-def main(layout: Layout) -> int:
-    return Supervisor(layout).run()
+def main(layout: Layout, mode: str = MODE_DEFAULT) -> int:
+    return Supervisor(layout, mode).run()

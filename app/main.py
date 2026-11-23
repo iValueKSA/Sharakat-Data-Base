@@ -790,6 +790,18 @@ async def safe_validation_error(request:Request,exc:RequestValidationError):
         return JSONResponse({"detail":"بيانات تغيير كلمة المرور غير مكتملة أو غير صالحة"},status_code=422)
     return await request_validation_exception_handler(request,exc)
 
+# Frontend revalidation, as the removed nginx did with `location / { expires -1; ... }`:
+# nginx turns a negative `expires` into "Expires: <now - 1s>" plus "Cache-Control: no-cache",
+# and only adds them to these response codes. Without them browsers may keep serving a
+# previous UI from heuristic caching after a frontend-only update.
+NGINX_EXPIRES_STATUSES=frozenset({200,201,204,206,301,302,303,304,307,308})
+def is_frontend_path(path:str)->bool:
+    return path=="/" or path=="/index.html" or path.startswith("/static/")
+def frontend_no_cache_headers(now:datetime|None=None)->dict[str,str]:
+    from email.utils import format_datetime
+    moment=(now or datetime.now(timezone.utc))-timedelta(seconds=1)
+    return {"Expires":format_datetime(moment.astimezone(timezone.utc),usegmt=True),"Cache-Control":"no-cache"}
+
 @app.middleware("http")
 async def security_and_correlation(request:Request,call_next):
     global _request_count,_request_errors,_request_seconds
@@ -819,6 +831,8 @@ async def security_and_correlation(request:Request,call_next):
         response.headers["X-Frame-Options"]="DENY"
         response.headers["Content-Security-Policy"]="default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
         if os.getenv("ENVIRONMENT",os.getenv("ENV","development")).lower() in ("production","staging"): response.headers["Strict-Transport-Security"]="max-age=31536000; includeSubDomains"
+        if is_frontend_path(request.url.path) and status in NGINX_EXPIRES_STATUSES:
+            response.headers.update(frontend_no_cache_headers())
         if request.url.path.startswith("/api/admin/") and request.method in ("POST","PATCH","PUT","DELETE") and status<400:
             try:
                 with SessionLocal() as db:
@@ -1260,8 +1274,17 @@ def health_ready():
             checks["redis"]="ok"
             checks["worker"]="ok" if next(client.scan_iter(match="worker:heartbeat:*",count=1),None) else "error"
         except Exception: checks["redis"]="error"
+    payload={}
+    # The native runtime's dev mode (start --dev) runs no Celery worker on purpose and
+    # says so through this variable. Report that explicitly instead of failing on the
+    # missing heartbeat. Never honoured in staging/production, where a worker is required.
+    environment=os.getenv("ENVIRONMENT",os.getenv("ENV","development")).lower()
+    if os.getenv("SHARAKAT_WORKER_DISABLED")=="dev-mode" and environment not in ("production","staging"):
+        checks["worker"]="disabled_dev_mode"
+        payload["mode"]="dev"
+        payload["note"]="Celery worker and scheduler are intentionally not running (dev mode)."
     ready=checks["database"]=="ok" and checks["redis"]!="error" and checks["worker"] not in ("error",)
-    return Response(content=json.dumps({"status":"ready" if ready else "not_ready","checks":checks}),media_type="application/json",status_code=200 if ready else 503)
+    return Response(content=json.dumps({"status":"ready" if ready else "not_ready","checks":checks,**payload}),media_type="application/json",status_code=200 if ready else 503)
 
 @app.get("/metrics")
 def metrics():

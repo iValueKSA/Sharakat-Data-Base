@@ -43,8 +43,10 @@ class Engine:
         if self.kind == "redis":
             return [str(self.executable), "--bind", "127.0.0.1", "--port", port, "--protected-mode", "yes",
                     "--requirepass", password, "--appendonly", "yes", "--dir", str(data_dir), "--daemonize", "no"]
-        args = [str(self.executable), "--bind", "127.0.0.1", "--port", port,
-                "--auth", "Password", "--password", password,
+        # The password lives in an owner-only config file, never on the command
+        # line (visible to every local process listing) or in logs.
+        args = [str(self.executable), "--config-import-path", str(write_garnet_auth_config(settings)),
+                "--bind", "127.0.0.1", "--port", port,
                 "--lua",                                   # the app's lock release uses EVAL
                 "--aof", "--recover",
                 # AOF and checkpoints live under checkpointdir. (--logdir is only
@@ -54,6 +56,32 @@ class Engine:
         if extra:
             args += shlex.split(extra, posix=not IS_WINDOWS)
         return args
+
+
+GARNET_AUTH_CONFIG = "garnet-auth.conf"
+
+
+def garnet_auth_config_path(settings: Settings) -> Path:
+    return settings.layout.config_dir / GARNET_AUTH_CONFIG
+
+
+def write_garnet_auth_config(settings: Settings) -> Path:
+    """(Re)write the Garnet config file holding the password, readable by the owner only.
+
+    Rewritten on every start from platform.env, so rotating REDIS_PASSWORD in
+    platform.env and restarting is enough to keep the two in step.
+    """
+    import json
+    from .home import restrict_to_owner
+    path = garnet_auth_config_path(settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps({"AuthenticationMode": "Password",
+                                     "Password": settings.get("REDIS_PASSWORD")}), encoding="utf-8")
+    restrict_to_owner(temporary)
+    temporary.replace(path)
+    restrict_to_owner(path)
+    return path
 
 
 def _native_redis() -> Path | None:

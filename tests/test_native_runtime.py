@@ -379,3 +379,130 @@ def test_external_database_and_redis_are_used_as_given(tmp_path):
 def test_server_mode_rejects_localhost_public_urls(tmp_path):
     problems = config.validate_server_settings(_server(tmp_path, SERVER_MODE="internal", PUBLIC_URL="http://localhost:8080"))
     assert any("localhost" in problem for problem in problems)
+
+
+# ---------------------------------------------------------------- dev mode
+def test_dev_mode_runs_only_the_api_and_default_mode_is_unchanged():
+    from sharakat_runtime import supervisor
+    assert supervisor.app_children(supervisor.MODE_DEFAULT) == ("api", "worker", "scheduler")
+    assert supervisor.app_children(supervisor.MODE_DEV) == ("api",)
+
+
+def test_dev_mode_flags_parse_for_start_restart_and_supervise():
+    from sharakat_runtime import cli
+    parser = cli.build_parser()
+    assert parser.parse_args(["start", "--dev"]).dev is True
+    assert parser.parse_args(["start"]).dev is False
+    assert parser.parse_args(["restart", "--dev"]).dev is True
+    assert parser.parse_args(["supervise", "--dev"]).dev is True
+    assert parser.parse_args(["supervise"]).dev is False
+
+
+def test_dev_mode_never_spawns_worker_beat_or_migrations(tmp_path, monkeypatch):
+    from sharakat_runtime import postgres, redis_server, supervisor
+    settings, _ = config.load_or_create(_layout(tmp_path))
+    spawned, ran = [], []
+    monkeypatch.setattr(postgres, "locate", lambda s: tmp_path)
+    for name in ("init_cluster", "start", "ensure_database"):
+        monkeypatch.setattr(postgres, name, lambda *a, **k: None)
+    monkeypatch.setattr(redis_server, "resolve", lambda *a, **k: redis_server.Engine("redis", Path("redis-server"), {}))
+    monkeypatch.setattr(redis_server, "port_in_use", lambda port: False)
+    monkeypatch.setattr(redis_server, "ping", lambda s: True)
+    monkeypatch.setattr(procs, "run", lambda args, **k: ran.append(args))
+    sup = supervisor.Supervisor(settings.layout, supervisor.MODE_DEV)
+    monkeypatch.setattr(sup, "_spawn", lambda child: spawned.append((child.name, child.env)))
+    monkeypatch.setattr(sup, "_wait_http", lambda path, timeout: None)
+    sup._start_all()
+    assert [name for name, _ in spawned] == ["api"]
+    assert spawned[0][1][supervisor.WORKER_DISABLED_ENV] == supervisor.WORKER_DISABLED_DEV
+    assert ran == []                                   # no alembic: dev mode never migrates
+    state = json.loads(settings.layout.state_file.read_text(encoding="utf-8"))
+    assert state["mode"] == "dev"
+    assert state["components"]["worker"] == "disabled (dev mode)"
+    assert state["components"]["scheduler"] == "disabled (dev mode)"
+    assert state["components"]["migrations"] == "skipped (dev mode)"
+
+
+def test_default_mode_still_spawns_api_worker_and_beat_without_the_dev_marker(tmp_path, monkeypatch):
+    from sharakat_runtime import postgres, redis_server, supervisor
+    settings, _ = config.load_or_create(_layout(tmp_path))
+    settings.values["AUTO_MIGRATE"] = "false"
+    spawned = []
+    monkeypatch.setattr(postgres, "locate", lambda s: tmp_path)
+    for name in ("init_cluster", "start", "ensure_database"):
+        monkeypatch.setattr(postgres, name, lambda *a, **k: None)
+    monkeypatch.setattr(redis_server, "resolve", lambda *a, **k: redis_server.Engine("redis", Path("redis-server"), {}))
+    monkeypatch.setattr(redis_server, "port_in_use", lambda port: False)
+    monkeypatch.setattr(redis_server, "ping", lambda s: True)
+    sup = supervisor.Supervisor(settings.layout)
+    sup.settings = settings
+    monkeypatch.setattr(sup, "_spawn", lambda child: spawned.append((child.name, child.env)))
+    monkeypatch.setattr(sup, "_wait_http", lambda path, timeout: None)
+    sup._start_all()
+    assert [name for name, _ in spawned] == ["api", "worker", "scheduler"]
+    assert all(supervisor.WORKER_DISABLED_ENV not in env for _, env in spawned)
+    assert json.loads(settings.layout.state_file.read_text(encoding="utf-8"))["mode"] == "default"
+
+
+def test_readiness_reports_the_worker_as_intentionally_disabled_only_in_dev_mode(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+    client = TestClient(main.app)
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    monkeypatch.delenv("SHARAKAT_WORKER_DISABLED", raising=False)
+    monkeypatch.setenv("ENVIRONMENT", "local_user")
+    default = client.get("/health/ready").json()
+    assert default["checks"]["worker"] == "not_configured" and "mode" not in default
+    monkeypatch.setenv("SHARAKAT_WORKER_DISABLED", "dev-mode")
+    dev = client.get("/health/ready")
+    assert dev.status_code == 200
+    assert dev.json()["checks"]["worker"] == "disabled_dev_mode" and dev.json()["mode"] == "dev"
+    monkeypatch.setenv("ENVIRONMENT", "production")      # never honoured where a worker is required
+    assert client.get("/health/ready").json()["checks"]["worker"] != "disabled_dev_mode"
+
+
+def test_dev_launcher_starts_dev_mode_and_default_launcher_is_unchanged():
+    dev = (ROOT / "Start Platform (Dev).bat").read_text(encoding="ascii")
+    assert "bootstrap.ps1\" start --dev" in dev
+    default = (ROOT / "Start Platform.bat").read_text(encoding="ascii")
+    assert "bootstrap.ps1\" start\n" in default.replace("\r\n", "\n") and "--dev" not in default
+
+
+# ---------------------------------------------------------------- secrets on command lines and in logs
+def test_redact_args_masks_flag_values_urls_and_assignments():
+    rendered = procs.redact_args(["garnet", "--password", "s3cr3t-value", "--requirepass", "other-secret",
+                                  "redis://:urlsecret@127.0.0.1:63790/0",
+                                  "postgresql://app:dbsecret@127.0.0.1:54329/db", "--token=tok3n", "PASSWORD=envsecret",
+                                  "--port", "63790"])
+    for secret in ("s3cr3t-value", "other-secret", "urlsecret", "dbsecret", "tok3n", "envsecret"):
+        assert secret not in rendered
+    assert "--port 63790" in rendered and rendered.count(procs.REDACTED) == 6
+
+
+def test_spawn_and_run_logs_never_contain_secrets(tmp_path):
+    log = tmp_path / "child.log"
+    proc = procs.spawn([sys.executable, "-c", "pass", "--password", "spawn-secret-1"], log, dict(os.environ), tmp_path)
+    proc.wait(30)
+    procs.run([sys.executable, "-c", "pass", "--requirepass", "run-secret-2"], log_path=log)
+    procs.run_logged([sys.executable, "-c", "pass", "redis://:logged-secret-3@h:1/0"], log, timeout=30)
+    text = log.read_text(encoding="utf-8", errors="replace")
+    assert "starting:" in text
+    for secret in ("spawn-secret-1", "run-secret-2", "logged-secret-3"):
+        assert secret not in text
+
+
+def test_garnet_password_is_in_an_owner_only_config_file_not_on_the_command_line(tmp_path):
+    from sharakat_runtime import redis_server
+    settings, _ = config.load_or_create(_layout(tmp_path))
+    password = settings.get("REDIS_PASSWORD")
+    args = redis_server.Engine("garnet", Path("GarnetServer.exe"), {}).command(settings)
+    assert password not in " ".join(args) and "--password" not in args and "--auth" not in args
+    conf = Path(args[args.index("--config-import-path") + 1])
+    assert conf == redis_server.garnet_auth_config_path(settings) and conf.parent == settings.layout.config_dir
+    assert json.loads(conf.read_text(encoding="utf-8")) == {"AuthenticationMode": "Password", "Password": password}
+    if os.name != "nt":
+        assert conf.stat().st_mode & 0o777 == 0o600
+    # Rotation: the file follows platform.env on the next start.
+    settings.values["REDIS_PASSWORD"] = "rotated-value"
+    redis_server.Engine("garnet", Path("GarnetServer.exe"), {}).command(settings)
+    assert json.loads(conf.read_text(encoding="utf-8"))["Password"] == "rotated-value"

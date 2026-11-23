@@ -269,14 +269,23 @@ def cmd_start(args) -> int:
         return cmd_install(argparse.Namespace(restore=None, import_sqlite=False, fresh=False, no_start=False,
                                               no_browser=getattr(args, "no_browser", False)))
     settings = load(layout)
+    dev = bool(getattr(args, "dev", False))
     if _supervisor_running(layout):
-        say("The platform is already running.")
+        running_mode = _read_state(layout).get("mode", "default")
+        say(f"The platform is already running ({running_mode} mode).")
+        if running_mode != ("dev" if dev else "default"):
+            say("  To switch modes, stop it first.")
     else:
         layout.state_file.unlink(missing_ok=True)
         layout.stop_request.unlink(missing_ok=True)
-        procs.spawn([services.PYTHON, "-m", "sharakat_runtime", "supervise"], layout.logs_dir / "supervisor.out.log",
+        supervise = [services.PYTHON, "-m", "sharakat_runtime", "supervise"] + (["--dev"] if dev else [])
+        procs.spawn(supervise, layout.logs_dir / "supervisor.out.log",
                     dict(__import__("os").environ), PROJECT_ROOT, detached=True)
-        say("Starting the platform (first start can take a minute)...")
+        if dev:
+            say("Starting the platform in DEV mode: PostgreSQL, Redis and the API only.")
+            say("  No worker, no scheduler, no migrations: nothing syncs, collects or runs in the background.")
+        else:
+            say("Starting the platform (first start can take a minute)...")
         deadline = time.monotonic() + 600
         shown = ""
         while time.monotonic() < deadline:
@@ -357,7 +366,8 @@ def cmd_status(args) -> int:
     if args.json:
         print(json.dumps({"supervisor_running": running, "state": state, "ready": ready}, indent=2, ensure_ascii=False))
         return 0 if running else 3
-    say(f"Platform: {'RUNNING' if running else 'STOPPED'} ({state.get('status', 'unknown')})")
+    say(f"Platform: {'RUNNING' if running else 'STOPPED'} ({state.get('status', 'unknown')}; "
+        f"{state.get('mode', 'default')} mode)")
     if settings is not None:
         say(f"  address: {settings.ui_url}  (mode: {settings.server_mode or 'workstation'})")
     for name, value in state.get("components", {}).items():
@@ -683,8 +693,8 @@ def cmd_open(args) -> int:
 
 
 def cmd_supervise(args) -> int:
-    from .supervisor import main
-    return main(resolve_layout())
+    from .supervisor import MODE_DEFAULT, MODE_DEV, main
+    return main(resolve_layout(), MODE_DEV if getattr(args, "dev", False) else MODE_DEFAULT)
 
 
 def cmd_service(args) -> int:
@@ -705,9 +715,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-start", action="store_true")
     p.add_argument("--no-browser", action="store_true")
     p.set_defaults(func=cmd_install)
-    p = sub.add_parser("start"); p.add_argument("--no-browser", action="store_true"); p.set_defaults(func=cmd_start)
+    dev_help = "Dev mode: start only PostgreSQL, Redis and the API (no worker, no scheduler, no migrations)"
+    p = sub.add_parser("start"); p.add_argument("--no-browser", action="store_true")
+    p.add_argument("--dev", action="store_true", help=dev_help); p.set_defaults(func=cmd_start)
     sub.add_parser("stop").set_defaults(func=cmd_stop)
-    p = sub.add_parser("restart"); p.add_argument("--no-browser", action="store_true"); p.set_defaults(func=cmd_restart)
+    p = sub.add_parser("restart"); p.add_argument("--no-browser", action="store_true")
+    p.add_argument("--dev", action="store_true", help=dev_help); p.set_defaults(func=cmd_restart)
     p = sub.add_parser("status"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_status)
     sub.add_parser("doctor", help="Check this computer and the installation").set_defaults(func=cmd_doctor)
     sub.add_parser("backup", help="Take a PostgreSQL backup now").set_defaults(func=cmd_backup)
@@ -738,7 +751,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--database-url", help="Use an existing PostgreSQL 16+ (postgresql://user:pass@host:5432/db)")
     p.add_argument("--redis-url", help="Use an existing Redis (redis://:pass@host:6379/0 or rediss://...)")
     p.set_defaults(func=cmd_server)
-    sub.add_parser("supervise").set_defaults(func=cmd_supervise)   # internal: used by start and service managers
+    p = sub.add_parser("supervise")   # internal: used by start and service managers
+    p.add_argument("--dev", action="store_true"); p.set_defaults(func=cmd_supervise)
     return parser
 
 
