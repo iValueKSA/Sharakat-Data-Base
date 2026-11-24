@@ -160,6 +160,16 @@ def investor_level(document) -> str | None:
     return level
 
 
+def not_superseded_sql():
+    """Exclude a published row that an approved upgrade has superseded (the row itself is kept)."""
+    from sqlalchemy import exists, select
+    from sqlalchemy.orm import aliased
+    from .models import OpportunityDocument as D
+    successor = aliased(D)
+    return ~exists(select(successor.id).where(successor.supersedes_document_id == D.id,
+                                              successor.publication_status == "APPROVED"))
+
+
 def investor_level_sql():
     """SQL mirror of investor_level() for filtering published booklets."""
     from sqlalchemy import and_, case, or_

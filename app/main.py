@@ -34,7 +34,7 @@ from .status_lifecycle import local_today
 from .rcu_review_safety import rcu_conflict_source_value_is_promotable
 from .deadline_distribution import ACTIVE_OPPORTUNITY_STATUSES, DEADLINE_BUCKETS, classify_deadline_population
 from .source_links import resolve_preferred_source_link, resolve_source_link
-from .documents import BOOKLET_FILTERS, document_json, investor_level_sql, official_source_pages
+from .documents import BOOKLET_FILTERS, document_json, investor_level_sql, not_superseded_sql, official_source_pages
 from .models import OpportunityDocumentVerification
 from .models import DocumentCandidate, DocumentCollectionRun, DocumentVerificationEvent
 from .document_collection.config import feature_flags as document_collection_feature_flags
@@ -1692,7 +1692,8 @@ def _published_booklet_rows():
                                           OpportunityDocument.source_id==SourceOpportunity.source_id,
                                           SourceOpportunity.master_opportunity_id==OpportunityDocument.opportunity_id))
             .where(OpportunityDocument.publication_status=="APPROVED",
-                   OpportunityDocument.document_category=="TERMS_AND_CONDITIONS_BOOKLET"))
+                   OpportunityDocument.document_category=="TERMS_AND_CONDITIONS_BOOKLET",
+                   not_superseded_sql()))
 
 def _published_booklet_opportunities(level:str|None):
     booklets=_published_booklet_rows().subquery()
@@ -2069,6 +2070,7 @@ def _verified_opportunity_documents(db, opportunity):
             OpportunityDocument.opportunity_id == opportunity.id,
             SourceOpportunity.master_opportunity_id == opportunity.id,
             OpportunityDocument.publication_status == "APPROVED",
+            not_superseded_sql(),
         )
         .order_by(Source.source_key, SourceOpportunity.id, OpportunityDocument.deduplication_key,
                   OpportunityDocument.document_version.desc(), OpportunityDocument.id.desc())

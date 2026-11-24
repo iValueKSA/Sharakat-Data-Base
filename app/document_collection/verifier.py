@@ -13,6 +13,12 @@ from urllib.parse import parse_qsl, quote, urljoin, urlsplit
 from .contracts import PageCapture
 
 
+DEFAULT_TIMEOUT_SECONDS = 30.0
+MAX_TIMEOUT_SECONDS = 60.0
+MAX_DOCUMENT_BYTES = 15 * 1024 * 1024
+_TIMEOUT_CLASSES = frozenset({"TimeoutError", "timeout"})
+
+
 class UnsafeDestination(ValueError):
     pass
 
@@ -99,12 +105,16 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
 
 class SafeURLVerifier:
     """Bounded HTTPS GET verifier with exact host policy and DNS-pinned connections."""
-    def __init__(self, *, timeout_seconds: float = 8.0, max_redirects: int = 4,
-                 max_page_bytes: int = 2_000_000, request_interval_seconds: float = 0.75,
-                 resolver=None):
-        self.timeout_seconds = min(max(float(timeout_seconds), 1.0), 20.0)
+    def __init__(self, *, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS, max_redirects: int = 4,
+                 max_page_bytes: int = 2_000_000, max_document_bytes: int = MAX_DOCUMENT_BYTES,
+                 request_interval_seconds: float = 0.75, max_timeout_retries: int = 2,
+                 retry_backoff_seconds: float = 2.0, resolver=None):
+        self.timeout_seconds = min(max(float(timeout_seconds), 1.0), MAX_TIMEOUT_SECONDS)
         self.max_redirects = min(max(int(max_redirects), 0), 6)
         self.max_page_bytes = min(max(int(max_page_bytes), 4096), 4_000_000)
+        self.max_document_bytes = min(max(int(max_document_bytes), 4096), MAX_DOCUMENT_BYTES)
+        self.max_timeout_retries = min(max(int(max_timeout_retries), 0), 2)
+        self.retry_backoff_seconds = min(max(float(retry_backoff_seconds), 0.0), 30.0)
         self.request_interval_seconds = min(max(float(request_interval_seconds), 0.0), 5.0)
         self.resolver = resolver or socket.getaddrinfo
         self.circuits = _CircuitBreakers()
@@ -179,9 +189,22 @@ class SafeURLVerifier:
 
     def verify(self, url: str, *, allowed_hosts: tuple[str, ...] | list[str],
                expected_kind: str = "DOCUMENT", expected_provider_id: str | None = None) -> PageCapture:
+        attempt = 0
+        while True:
+            capture = self._verify_once(url, allowed_hosts=allowed_hosts, expected_kind=expected_kind,
+                                        expected_provider_id=expected_provider_id)
+            timed_out = (capture.outcome == "TEMPORARY_FAILURE"
+                         and capture.evidence.get("error_class") in _TIMEOUT_CLASSES)
+            if not timed_out or attempt >= self.max_timeout_retries:
+                return capture
+            attempt += 1
+            time.sleep(self.retry_backoff_seconds * (2 ** (attempt - 1)))
+
+    def _verify_once(self, url: str, *, allowed_hosts: tuple[str, ...] | list[str],
+                     expected_kind: str, expected_provider_id: str | None) -> PageCapture:
         current = url
         chain: list[str] = []
-        body_limit = self.max_page_bytes if expected_kind == "PAGE" else 8192
+        body_limit = self.max_page_bytes if expected_kind == "PAGE" else self.max_document_bytes
         for redirect_count in range(self.max_redirects + 1):
             try:
                 parts, host, pinned_ip = self._validate_and_pin(current, allowed_hosts)
@@ -210,7 +233,6 @@ class SafeURLVerifier:
                     "User-Agent": "SharakatDocumentMetadataCollector/1.0 (+public read-only; no downloads stored)",
                     "Accept": "text/html,application/pdf,application/octet-stream;q=0.8,*/*;q=0.1",
                     "Accept-Encoding": "identity",
-                    "Range": "bytes=0-8191" if expected_kind == "DOCUMENT" else f"bytes=0-{body_limit - 1}",
                     "Connection": "close",
                 })
                 connection.phase = "HTTP_RESPONSE_HEADERS"

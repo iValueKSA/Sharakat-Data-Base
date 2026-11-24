@@ -141,7 +141,7 @@ def refresh_published_documents(source_key: str = "furas", limit: int = 200, dea
         eligible = select_targets(db, source_key, limit=None, offset=0, ids=None)
     targets = [value for value in ids if value in set(eligible)]
     result = run(source_key=source_key, targets=targets, dry_run=False, deadline_seconds=deadline_seconds,
-                 request_timeout=8.0, rate_interval=2.0)
+                 request_timeout=30.0, rate_interval=2.0)
     result.pop("rows", None)
     return result
 

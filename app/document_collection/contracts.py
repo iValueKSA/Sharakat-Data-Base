@@ -60,6 +60,10 @@ class DocumentObservation:
         return result
 
 
+class IdentityNotCorroborated(ValueError):
+    """The official page does not name the exact SourceOpportunity it was fetched for."""
+
+
 @dataclass
 class PageCapture:
     status_code: int

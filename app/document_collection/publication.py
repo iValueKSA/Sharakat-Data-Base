@@ -33,6 +33,8 @@ from .registry import adapter_for
 
 SYSTEM_ACTOR = "system:document-auto-publisher"
 BOOKLET = "TERMS_AND_CONDITIONS_BOOKLET"
+DRAFT_CONTRACT = "DRAFT_CONTRACT"
+AUTO_CATEGORIES = (BOOKLET, DRAFT_CONTRACT)
 STRUCTURAL_TYPE_EVIDENCE_PREFIXES = ("SOURCE_FIELD:", "PAGE_SECTION:", "PAGE_LABEL:")
 GATES = ("G1_SOURCE_RECORD", "G2_BOOKLET_TYPE", "G3_URL", "G4_ACCESS", "G5_RIGHTS", "G6_DEDUPE", "G7_POLICY")
 
@@ -51,7 +53,11 @@ REASON_CODES = {
     "RIGHTS_NOT_LINK_ALLOWED", "MVP_PUBLICATION_GATE_BLOCKED",
     "ALREADY_REVIEWED", "ALREADY_PUBLISHED_FOR_SOURCE_RECORD", "DEDUPE_KEY_EXISTS", "DUPLICATE_BOOKLET_CANDIDATE",
     "AUTO_PUBLISH_DISABLED", "SOURCE_NOT_ALLOWLISTED", "RUN_CAP_REACHED",
-    "PUBLISHED_DOCUMENT_CHANGED", "SUSPECTED_WITHDRAWN",
+    "PUBLISHED_DOCUMENT_CHANGED", "SUSPECTED_WITHDRAWN", "SUPERSEDED_BY_DIRECT_BOOKLET",
+    "DIRECT_ROUTE_NOT_OPPORTUNITY_SCOPED", "PDF_FIRST_PAGE_CHECK_MISSING", "PDF_PHRASE_NOT_FOUND",
+    "PDF_TEXT_NOT_EXTRACTABLE", "PDF_ENCRYPTED", "PDF_MALFORMED", "PDF_TOO_LARGE", "PDF_PARSE_TIMEOUT",
+    "PDF_PARSER_UNAVAILABLE", "CONTRACT_REQUIRES_DIRECT_DOWNLOAD", "CONTRACT_TYPE_NOT_ROUTE_VERIFIED",
+    "IDENTITY_MISMATCH_ON_REFRESH",
 }
 
 
@@ -79,6 +85,10 @@ class GateResult:
 def _add(gates: dict, gate: str, reasons: list[str], codes: list[str]) -> None:
     gates[gate] = {"passed": not codes, "reasons": codes}
     reasons.extend(code for code in codes if code not in reasons)
+
+
+def _is_page_fallback(candidate: DocumentCandidate) -> bool:
+    return bool((candidate.provenance_json or {}).get("page_fallback"))
 
 
 def _structural_booklet_evidence(evidence: dict) -> list[str]:
@@ -139,12 +149,15 @@ def evaluate_candidate(db, candidate: DocumentCandidate, policy: AutoPublishPoli
 
     # G2 booklet type from structured evidence.
     g2: list[str] = []
-    if candidate.document_category != BOOKLET:
+    if candidate.document_category == DRAFT_CONTRACT:
+        if level != DIRECT_DOWNLOAD:
+            g2.append("CONTRACT_REQUIRES_DIRECT_DOWNLOAD")
+        if not evidence.get("contract_type_evidence"):
+            g2.append("CONTRACT_TYPE_NOT_ROUTE_VERIFIED")
+    elif candidate.document_category != BOOKLET:
         g2.append("NOT_A_BOOKLET")
     elif not _structural_booklet_evidence(evidence):
         g2.append("BOOKLET_TYPE_NOT_STRUCTURALLY_VERIFIED")
-    elif level == DIRECT_DOWNLOAD and "ANCHOR_IN_BOOKLET_SECTION" not in (evidence.get("booklet_type_evidence") or []):
-        g2.append("BOOKLET_LINK_NOT_IN_BOOKLET_SECTION")
     _add(gates, "G2_BOOKLET_TYPE", reasons, g2)
 
     # G3 URL safety on the exact source host allowlist, redirects included.
@@ -208,22 +221,34 @@ def evaluate_candidate(db, candidate: DocumentCandidate, policy: AutoPublishPoli
     if candidate.review_status != "PENDING":
         g6.append("ALREADY_REVIEWED")
     if record is not None:
-        if db.scalar(select(OpportunityDocument.id).where(
+        published = db.execute(select(OpportunityDocument.id).where(
                 OpportunityDocument.source_opportunity_id == record.id,
-                OpportunityDocument.document_category == BOOKLET,
-                OpportunityDocument.publication_status == "APPROVED").limit(1)) is not None:
+                OpportunityDocument.document_category == candidate.document_category,
+                OpportunityDocument.publication_status == "APPROVED")).scalars().all()
+        supersedes = evidence.get("supersedes_document_id")
+        upgrade = (supersedes is not None and list(published) == [supersedes] and level == DIRECT_DOWNLOAD)
+        if published and not upgrade:
             g6.append("ALREADY_PUBLISHED_FOR_SOURCE_RECORD")
         if db.scalar(select(OpportunityDocument.id).where(
                 OpportunityDocument.source_opportunity_id == record.id,
-                OpportunityDocument.deduplication_key == candidate.identity_key).limit(1)) is not None:
+                OpportunityDocument.deduplication_key == candidate.identity_key,
+                OpportunityDocument.id != (supersedes or 0)).limit(1)) is not None:
             g6.append("DEDUPE_KEY_EXISTS")
-        if db.scalar(select(DocumentCandidate.id).where(
+        competitors = db.scalars(select(DocumentCandidate).where(
                 DocumentCandidate.source_opportunity_id == record.id,
-                DocumentCandidate.document_category == BOOKLET,
+                DocumentCandidate.document_category == candidate.document_category,
                 DocumentCandidate.review_status != "REJECTED",
-                DocumentCandidate.identity_key != candidate.identity_key).limit(1)) is not None:
-            g6.append("DUPLICATE_BOOKLET_CANDIDATE")
-    _add(gates, "G6_DEDUPE", reasons, g6)
+                DocumentCandidate.identity_key != candidate.identity_key)).all()
+        candidate_is_fallback = _is_page_fallback(candidate)
+        for competitor in competitors:
+            if candidate_is_fallback and level != DIRECT_DOWNLOAD and not _is_page_fallback(competitor):
+                g6.append("SUPERSEDED_BY_DIRECT_BOOKLET")
+            elif level == DIRECT_DOWNLOAD and _is_page_fallback(competitor):
+                continue
+            else:
+                g6.append("DUPLICATE_BOOKLET_CANDIDATE")
+                break
+    _add(gates, "G6_DEDUPE", reasons, list(dict.fromkeys(g6)))
 
     # G7 policy: kill switch, allowlist, cap.
     g7: list[str] = []
@@ -263,8 +288,8 @@ def process_candidate(candidate_id: int, *, session_factory=SessionLocal, budget
         db.scalar(select(SourceOpportunity.id).where(SourceOpportunity.id == candidate.source_opportunity_id).with_for_update())
         if candidate.review_status == "APPROVED" and candidate.auto_publish_status == "PUBLISHED":
             return {"candidate_id": candidate.id, "outcome": "ALREADY_PUBLISHED", "reasons": [], "level": None}
-        if candidate.document_category != BOOKLET:
-            return {"candidate_id": candidate.id, "outcome": "NOT_BOOKLET", "reasons": ["NOT_A_BOOKLET"], "level": None}
+        if candidate.document_category not in AUTO_CATEGORIES:
+            return {"candidate_id": candidate.id, "outcome": "NOT_AUTO_PUBLISHABLE", "reasons": ["NOT_A_BOOKLET"], "level": None}
         current_policy = policy or auto_publish_policy()          # kill switch read per decision
         result = evaluate_candidate(db, candidate, current_policy, budget)
         gate_summary = {name: result.gates.get(name, {}) for name in GATES}
@@ -287,10 +312,13 @@ def process_candidate(candidate_id: int, *, session_factory=SessionLocal, budget
         _complete, _missing, facts = direct_download_evidence(evidence)
         is_direct = result.level == DIRECT_DOWNLOAD
         now = _utcnow()
+        superseded = db.get(OpportunityDocument, evidence["supersedes_document_id"]) if evidence.get("supersedes_document_id") else None
+        version = (superseded.document_version + 1) if superseded is not None else 1
         document = OpportunityDocument(
             opportunity_id=record.master_opportunity_id, source_id=record.source_id, source_opportunity_id=record.id,
             title=(candidate.original_title or "كراسة الشروط والمواصفات")[:500], url=candidate.url,
-            document_type=candidate.document_type, document_category=BOOKLET, first_seen_at=candidate.created_at or now,
+            document_type=candidate.document_type, document_category=candidate.document_category,
+            first_seen_at=candidate.created_at or now,
             source_opportunity_url=record.source_url, access_status=candidate.access_status,
             rights_status=candidate.rights_status, authentication_required=candidate.authentication_required,
             payment_required_for_document=candidate.payment_required_for_document,
@@ -308,10 +336,11 @@ def process_candidate(candidate_id: int, *, session_factory=SessionLocal, budget
                 "raw_price": {"amount": str(candidate.raw_amount) if candidate.raw_amount is not None else None,
                               "currency": candidate.raw_currency},
                 "parser_version": candidate.parser_version, "collector_version": candidate.collector_version},
-            document_version=1, deduplication_key=candidate.identity_key, publication_status="APPROVED",
+            document_version=version, deduplication_key=candidate.identity_key, publication_status="APPROVED",
             investor_access_level=result.level, file_content_type=facts["content_type"] if is_direct else None,
             file_size_bytes=facts["file_size_bytes"] if is_direct else None, published_by=SYSTEM_ACTOR,
-            source_candidate_id=candidate.id, created_at=now, updated_at=now)
+            source_candidate_id=candidate.id, supersedes_document_id=evidence.get("supersedes_document_id"),
+            created_at=now, updated_at=now)
         db.add(document)
         db.flush()
         db.add(OpportunityDocumentVerification(

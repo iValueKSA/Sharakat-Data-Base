@@ -49,6 +49,18 @@ def page_html(provider: str, *, section=True, purchase=True, anchor=True, price=
             f"<section>{heading}{price_html}{inside}{buy}</section>{outside}</main></body></html>").encode("utf-8")
 
 
+PHRASE_FOUND = {"status": "PHRASE_FOUND", "method": "pypdf-7.1.1-first-2-pages", "matched_phrase": "كراسة الشروط والمواصفات",
+                "page_count": 3, "pages_checked": 2, "sha256": "0" * 64, "size_bytes": 10, "checked_at": "2026-11-23T00:00:00+00:00"}
+SCOPED = "SAME_PROVIDER_OPPORTUNITY_ATTACHMENT"
+
+
+@pytest.fixture(autouse=True)
+def first_page_phrase_found(monkeypatch):
+    """The PDF text check needs real Arabic PDFs; these tests stub its verdict. Real parsing is covered separately."""
+    from app.document_collection import engine as engine_module
+    monkeypatch.setattr(engine_module, "check_first_pages", lambda data, *, phrases: dict(PHRASE_FOUND))
+
+
 class Verifier:
     """Deterministic stand-in for SafeURLVerifier (no network)."""
 
@@ -138,7 +150,8 @@ def test_direct_download_requires_complete_file_evidence():
               "link_verification_status": "VERIFIED_PUBLIC", "authentication_required": False,
               "payment_required_for_document": False, "participation_requirement": "UNKNOWN"}
     good = {"direct_link": {"outcome": "CONFIRMED_DOCUMENT", "signature": "%PDF-", "content_type": "application/pdf",
-                            "status_code": 206, "file_size_bytes": 1024, "final_url": f"{HOST}/a.pdf"}}
+                            "status_code": 206, "file_size_bytes": 1024, "final_url": f"{HOST}/a.pdf",
+                            "route_scope": SCOPED, "first_page_check": dict(PHRASE_FOUND)}}
     assert access.derive_investor_access_level(fields, good) == ("DIRECT_DOWNLOAD", [])
     no_size = {"direct_link": {**good["direct_link"], "file_size_bytes": None}}
     level, reasons = access.derive_investor_access_level(fields, no_size)
@@ -216,27 +229,46 @@ def client_rendered_page(provider: str, *, booklet_price=1000, purchase=True, bo
             f"</body></html>").encode("utf-8")
 
 
-def test_live_furas_page_shape_yields_purchase_level_not_a_filename_booklet(db):
+def test_live_furas_page_shape_route_scoped_attachment_is_a_booklet_with_purchase_flag(db):
     provider = "01-26-LIVE-1"
     record_id, master_id = add_record(db, provider, raw={"feature": {"RFPPRICE": 1000}})
     result = collect(db, record_id, Verifier(client_rendered_page(provider)))
     assert result["status"] == "COMPLETED"                 # identity corroborated by the settings JSON
     with db() as session:
         candidates = session.scalars(select(DocumentCandidate).where(DocumentCandidate.source_opportunity_id == record_id)).all()
-    by_category = {candidate.document_category: candidate for candidate in candidates}
-    attachment = by_category["UNKNOWN_DOCUMENT_TYPE"]       # filename alone never makes it the booklet
-    assert attachment.evidence_json["filename_type_hint"] == "TERMS_AND_CONDITIONS_BOOKLET"
-    booklet = by_category["TERMS_AND_CONDITIONS_BOOKLET"]
-    assert booklet.url == booklet.source_opportunity_url and booklet.participation_requirement == "PURCHASE_REQUIRED_FOR_PARTICIPATION"
+    booklet = next(candidate for candidate in candidates if candidate.document_category == "TERMS_AND_CONDITIONS_BOOKLET")
+    assert booklet.url.startswith(f"{HOST}/opportunity/attachment/{provider}/")
+    assert booklet.evidence_json["filename_type_hint"] == "TERMS_AND_CONDITIONS_BOOKLET"
+    assert booklet.participation_requirement == "PURCHASE_REQUIRED_FOR_PARTICIPATION"
     assert {"SOURCE_FIELD:RFPPRICE", "SOURCE_FIELD:opportunity_booklet_price", "PAGE_LABEL:سعر الكراسة"} <= set(
         booklet.evidence_json["booklet_type_evidence"])
+    assert booklet.evidence_json["direct_link"]["route_scope"] == SCOPED
     assert booklet.verified_amount == Decimal("1000") and booklet.verified_currency is None   # no explicit currency
     decision = process_candidate(booklet.id, session_factory=db, policy=ON)
-    assert decision["outcome"] == "PUBLISHED" and decision["level"] == "PURCHASE_REQUIRED"
+    assert decision["outcome"] == "PUBLISHED" and decision["level"] == "DIRECT_DOWNLOAD"
     assert decision["price_status"] == "CURRENCY_NOT_VERIFIED"
     with db() as session:
         document = session.get(OpportunityDocument, decision["document_id"])
+        assert document.participation_requirement == "PURCHASE_REQUIRED_FOR_PARTICIPATION"
         assert document.booklet_price_amount is None and document.currency is None and document.opportunity_id == master_id
+
+
+def test_scanned_or_phrase_missing_direct_booklet_is_held_never_direct(db, monkeypatch):
+    from app.document_collection import engine as engine_module
+    provider = "01-26-LIVE-SCAN"
+    for status in ("PDF_TEXT_NOT_EXTRACTABLE", "PDF_PHRASE_NOT_FOUND"):
+        monkeypatch.setattr(engine_module, "check_first_pages",
+                            lambda data, *, phrases, status=status: {"status": status, "sha256": "0" * 64, "size_bytes": 1,
+                                                                    "method": "pypdf-7.1.1-first-2-pages"})
+        record_id, _master = add_record(db, f"{provider}-{status[:6]}", raw={"feature": {"RFPPRICE": 1000}})
+        collect(db, record_id, Verifier(client_rendered_page(f"{provider}-{status[:6]}")))
+        with db() as session:
+            booklet = session.scalar(select(DocumentCandidate).where(
+                DocumentCandidate.source_opportunity_id == record_id,
+                DocumentCandidate.document_category == "TERMS_AND_CONDITIONS_BOOKLET"))
+        decision = process_candidate(booklet.id, session_factory=db, policy=ON)
+        assert decision["outcome"] == "HELD_FOR_REVIEW" and decision["level"] is None
+        assert status in decision["reasons"]
 
 
 def test_page_without_identity_in_text_or_settings_is_rejected(db):
@@ -244,7 +276,7 @@ def test_page_without_identity_in_text_or_settings_is_rejected(db):
     record_id, _master = add_record(db, provider)
     body = client_rendered_page("01-26-SOMEONE-ELSE")      # settings JSON names another opportunity
     result = collect(db, record_id, Verifier(body))
-    assert result["records"][0]["status"] == "PROCESSING_ERROR"
+    assert result["records"][0]["status"] == "IDENTITY_MISMATCH_ON_REFRESH"
 
 
 def test_placeholder_booklet_prices_are_not_booklet_evidence(db):
@@ -407,14 +439,18 @@ def test_booklet_type_needs_structured_evidence_not_link_text(db):
     assert "BOOKLET_TYPE_NOT_STRUCTURALLY_VERIFIED" in reasons
 
 
-def test_direct_link_outside_the_booklet_section_is_held(db):
+def test_direct_link_outside_the_booklet_section_is_publishable_only_with_composite_evidence(db, monkeypatch):
+    from app.document_collection import engine as engine_module
     provider = "01-26-SEC-1"
     body = page_html(provider, anchor_in_section=False)
     _r, _m, candidate = stage(db, provider, verifier=Verifier(body))
     if candidate is None or candidate.document_category != "TERMS_AND_CONDITIONS_BOOKLET":
         pytest.skip("generic attachment outside the section is not classified as a booklet at all")
-    reasons = process_candidate(candidate.id, session_factory=db, policy=ON)["reasons"]
-    assert decision_has_any(reasons, {"BOOKLET_LINK_NOT_IN_BOOKLET_SECTION", "DUPLICATE_BOOKLET_CANDIDATE"})
+    assert process_candidate(candidate.id, session_factory=db, policy=ON)["outcome"] == "PUBLISHED"
+    monkeypatch.setattr(engine_module, "check_first_pages", lambda data, *, phrases: {"status": "PDF_PHRASE_NOT_FOUND"})
+    _r2, _m2, other = stage(db, "01-26-SEC-2", verifier=Verifier(page_html("01-26-SEC-2", anchor_in_section=False)))
+    decision = process_candidate(other.id, session_factory=db, policy=ON)
+    assert decision["outcome"] == "HELD_FOR_REVIEW" and "PDF_PHRASE_NOT_FOUND" in decision["reasons"]
 
 
 def decision_has_any(reasons, expected):

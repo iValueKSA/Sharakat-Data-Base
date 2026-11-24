@@ -257,7 +257,7 @@ def main(argv=None) -> int:
     parser.add_argument("--resume", help="Resume an earlier runner session by id")
     parser.add_argument("--dry-run", action="store_true", help="Stage and evaluate gates only; never publish")
     parser.add_argument("--deadline-seconds", type=float, default=1800.0, help="Total run deadline (default 1800)")
-    parser.add_argument("--request-timeout", type=float, default=8.0, help="Per-request timeout seconds (1..20)")
+    parser.add_argument("--request-timeout", type=float, default=30.0, help="Per-request timeout seconds (1..60)")
     parser.add_argument("--rate-interval", type=float, default=2.0, help="Minimum seconds between requests per host")
     parser.add_argument("--csv", help="Write a per-opportunity CSV to this path")
     parser.add_argument("--quiet", action="store_true")

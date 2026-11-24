@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 from typing import Callable
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
@@ -19,7 +20,10 @@ from ..models import (AuditEvent, DocumentCandidate, DocumentCollectionRun,
                       DocumentVerificationEvent, Opportunity, OpportunityDocument,
                       OpportunityDocumentVerification, Source, SourceOpportunity)
 from . import ENGINE_VERSION
-from .contracts import DocumentObservation, SourceOpportunityContext
+from .access import DIRECT_DOWNLOAD, LEVEL_RANK, SAME_OPPORTUNITY_ROUTE
+from .contracts import DocumentObservation, IdentityNotCorroborated, SourceOpportunityContext
+from .pdf_text import BOOKLET_PHRASES, CONTRACT_PHRASES, check_first_pages
+from .publication import AUTO_CATEGORIES, BOOKLET, DRAFT_CONTRACT
 from .registry import adapter_for
 from .verifier import SafeURLVerifier
 
@@ -27,6 +31,8 @@ from .verifier import SafeURLVerifier
 MAX_ALLOWLIST_SIZE = 25
 MAX_WITHDRAWAL_CONFIRMATIONS = 3
 MIN_WITHDRAWAL_AGE = timedelta(hours=24)
+_FIRST_PAGE_PHRASES = {BOOKLET: BOOKLET_PHRASES, DRAFT_CONTRACT: CONTRACT_PHRASES}
+_ATTACHMENT_ROUTE = re.compile(r"/opportunity/attachment/([^/]+)/", re.I)
 _LOCAL_LOCKS: dict[int, threading.Lock] = {}
 _LOCAL_LOCKS_GUARD = threading.Lock()
 
@@ -110,6 +116,51 @@ def _identity_key(context: SourceOpportunityContext, observation: DocumentObserv
         stable = f"page-fallback:{observation.document_category}"
     return _json_hash({"source": context.source_key, "provider_opportunity_id": context.provider_opportunity_id,
                        "stable_document_identity": stable})
+
+
+def _route_scope(url: str, provider_opportunity_id: str) -> str:
+    match = _ATTACHMENT_ROUTE.search(unquote(urlsplit(url).path))
+    return SAME_OPPORTUNITY_ROUTE if match and match.group(1) == provider_opportunity_id else "UNSCOPED"
+
+
+def _direct_check_snapshot(verification_evidence: dict) -> dict:
+    direct = verification_evidence.get("direct_link") or {}
+    check = direct.get("first_page_check") or {}
+    snapshot = {"direct_route_scope": direct.get("route_scope"), "direct_first_page_status": check.get("status")}
+    return {key: value for key, value in snapshot.items() if value is not None}
+
+
+def _direct_upgrade(published: OpportunityDocument, observation: DocumentObservation,
+                    verification_evidence: dict) -> bool:
+    direct = verification_evidence.get("direct_link") or {}
+    check = direct.get("first_page_check") or {}
+    return (observation.document_category == BOOKLET and direct.get("outcome") == "CONFIRMED_DOCUMENT"
+            and direct.get("route_scope") == SAME_OPPORTUNITY_ROUTE and check.get("status") == "PHRASE_FOUND"
+            and LEVEL_RANK[DIRECT_DOWNLOAD] > LEVEL_RANK.get(published.investor_access_level or "", 0))
+
+
+def _track_identity_mismatch(session_factory, *, run_id: int, context: SourceOpportunityContext,
+                             evidence: dict) -> None:
+    """Flag published documents for review after a fetched page fails identity; never unpublish.
+
+    last_verified_at is intentionally not advanced, so the investor sees the real last verification.
+    """
+    now = _utcnow()
+    with session_factory() as db, db.begin():
+        documents = db.scalars(select(OpportunityDocument).where(
+            OpportunityDocument.source_opportunity_id == context.source_record_id,
+            OpportunityDocument.publication_status == "APPROVED")).all()
+        for document in documents:
+            state = _verification_row(db, document.id)
+            state.last_attempt_at = now
+            state.last_verification_result = "IDENTITY_MISMATCH_ON_REFRESH"
+            state.verification_state = "CHANGED_PENDING_REVIEW"
+            state.updated_at = now
+        _verification_event(db, run_id=run_id, candidate_id=None, context=context,
+                            event_type="PUBLISHED_DOCUMENT_IDENTITY_MISMATCH", outcome="REVIEW_REQUIRED",
+                            evidence={**evidence, "reason_codes": ["IDENTITY_MISMATCH_ON_REFRESH"],
+                                      "document_ids": [document.id for document in documents]},
+                            parser_version="furas-docs-1.0.0")
 
 
 def _semantic_snapshot(observation: DocumentObservation, link_status: str, selected_url: str | None,
@@ -288,16 +339,16 @@ def _persist_observation(session_factory, *, run_id: int, context: SourceOpportu
         missing.append("SOURCE_LEVEL_REFERENCE_NOT_ATTACHED_TO_OPPORTUNITY")
     observation.missing_evidence = list(dict.fromkeys(missing))
     identity_key = _identity_key(context, observation)
-    payload = _semantic_snapshot(observation, link_status, selected_url, access_status,
-                                 rights_status, participation, observation.verified_amount,
-                                 observation.verified_currency)
+    payload = {**_semantic_snapshot(observation, link_status, selected_url, access_status,
+                                    rights_status, participation, observation.verified_amount,
+                                    observation.verified_currency), **_direct_check_snapshot(verification_evidence)}
     payload_hash = _json_hash(payload)
     now = _utcnow()
 
     # A matching published record is authoritative. Collection may verify it, but
     # cannot replace, duplicate, or withdraw it.
     published = None
-    if observation.document_category == "TERMS_AND_CONDITIONS_BOOKLET":
+    if observation.document_category in AUTO_CATEGORIES:
         with session_factory() as lookup:
             published = lookup.scalar(select(OpportunityDocument).where(
                 OpportunityDocument.source_opportunity_id == context.source_record_id,
@@ -305,6 +356,9 @@ def _persist_observation(session_factory, *, run_id: int, context: SourceOpportu
                 OpportunityDocument.publication_status == "APPROVED",
                 OpportunityDocument.document_category == observation.document_category,
                 OpportunityDocument.source_opportunity_url == context.source_opportunity_url).limit(1))
+    if published is not None and _direct_upgrade(published, observation, verification_evidence):
+        observation.evidence["supersedes_document_id"] = published.id
+        published = None
     published_changed = False
     if published:
         with session_factory() as db, db.begin():
@@ -477,6 +531,14 @@ def _process_one(session_factory, *, run_id: int, source_opportunity_id: int,
     page = verifier.verify(context.source_opportunity_url, allowed_hosts=adapter.allowed_hosts,
                            expected_kind="PAGE", expected_provider_id=context.provider_opportunity_id)
     if page.outcome != "CONFIRMED_OFFICIAL_PAGE":
+        if page.outcome == "PAGE_IDENTITY_UNVERIFIED":
+            _track_identity_mismatch(session_factory, run_id=run_id, context=context,
+                                     evidence={"page_outcome": page.outcome, "http_status": page.status_code,
+                                               "final_url": page.final_url})
+            return {"source_opportunity_id": source_opportunity_id, "provider_opportunity_id": context.provider_opportunity_id,
+                    "status": "IDENTITY_MISMATCH_ON_REFRESH", "page_outcome": page.outcome,
+                    "http_status": page.status_code, "error_evidence": page.evidence,
+                    "candidate_ids": [], "discovered": 0}
         if page.outcome in {"TEMPORARY_FAILURE", "CIRCUIT_OPEN"}:
             failure_status = "TEMPORARY_FAILURE"
         elif page.outcome == "NOT_FOUND":
@@ -501,7 +563,15 @@ def _process_one(session_factory, *, run_id: int, source_opportunity_id: int,
                                       "final_url": page.final_url, "redirect_chain": page.redirect_chain,
                                       "page_sha256": hashlib.sha256(page.body).hexdigest()},
                             after_hash=hashlib.sha256(page.body).hexdigest(), parser_version="furas-docs-1.0.0")
-    observations = adapter.discover(context, page)
+    try:
+        observations = adapter.discover(context, page)
+    except IdentityNotCorroborated as exc:
+        _track_identity_mismatch(session_factory, run_id=run_id, context=context,
+                                 evidence={"page_outcome": page.outcome, "http_status": page.status_code,
+                                           "final_url": page.final_url, "error_class": type(exc).__name__})
+        return {"source_opportunity_id": source_opportunity_id, "provider_opportunity_id": context.provider_opportunity_id,
+                "status": "IDENTITY_MISMATCH_ON_REFRESH", "page_outcome": page.outcome,
+                "http_status": page.status_code, "candidate_ids": [], "discovered": 0}
     results = []
     for observation in observations:
         if observation.document_scope == "SOURCE":
@@ -527,6 +597,10 @@ def _process_one(session_factory, *, run_id: int, source_opportunity_id: int,
                                                        "final_url": direct.final_url, "content_type": direct.content_type,
                                                        "redirect_chain": direct.redirect_chain, **direct.evidence}
             if direct.outcome == "CONFIRMED_DOCUMENT":
+                verification_evidence["direct_link"]["route_scope"] = _route_scope(direct.final_url, context.provider_opportunity_id)
+                phrases = _FIRST_PAGE_PHRASES.get(observation.document_category)
+                if phrases:
+                    verification_evidence["direct_link"]["first_page_check"] = check_first_pages(direct.body, phrases=phrases)
                 selected_url = direct.final_url
                 access_status = "PUBLIC_DIRECT_DOWNLOAD"
                 rights_status = "DIRECT_LINK_APPROVED"

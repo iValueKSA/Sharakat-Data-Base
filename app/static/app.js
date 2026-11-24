@@ -851,19 +851,29 @@ function documentFileFacts(document) {
   const size = Number.isFinite(bytes) && bytes > 0 ? (bytes >= 1048576 ? `${(bytes / 1048576).toLocaleString("en-US", { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(bytes / 1024)).toLocaleString("en-US")} KB`) : "";
   return [label && `نوع الملف: <b dir="ltr">${safe(label)}</b>`, size && `الحجم: <b dir="ltr">${safe(size)}</b>`].filter(Boolean).join(" · ");
 }
+function bookletPriceMarkup(document) {
+  const amount = document.booklet_price_amount;
+  if (amount === null || amount === undefined || document.currency !== "SAR") return "";
+  return `<p class="document-price"><small>سعر الكراسة:</small> <b dir="ltr">${safe(Number(amount).toLocaleString("en-US"))}</b> ريال سعودي</p>`;
+}
 function renderBookletDocument(document, externalLink) {
   const level = document.investor_access_level;
   const source = safe(document.source_name || "المصدر الرسمي");
   const verified = document.last_verified_at ? `آخر تحقق: ${safe(date(document.last_verified_at))}` : "آخر تحقق: غير متاح";
   const attribution = `<small class="document-source-attribution">المصدر: ${source}</small>`;
-  const price = document.booklet_price_amount !== null && document.booklet_price_amount !== undefined && document.currency
-    ? `<p class="document-price"><small>سعر الكراسة</small><b dir="ltr">${safe(Number(document.booklet_price_amount).toLocaleString("en-US"))} ${safe(document.currency)}</b></p>` : "";
+  const price = bookletPriceMarkup(document);
+  const purchaseRequired = document.participation_requirement === "PURCHASE_REQUIRED_FOR_PARTICIPATION";
   let body = "", action = "", badge = "";
   if (level === "DIRECT_DOWNLOAD") {
     badge = `<span class="document-level-badge document-level-direct">تحميل مباشر</span>`;
     const facts = documentFileFacts(document);
     body = facts ? `<p class="document-file-facts">${facts}</p>` : "";
-    action = externalLink(document.link_url, "تحميل الكراسة", "primary");
+    if (purchaseRequired) {
+      body += `<p class="document-participation" role="note">يلزم شراء الكراسة للتقديم على المنافسة</p>`;
+    }
+    body += price;
+    action = externalLink(document.link_url, "تحميل الكراسة للاطلاع", "primary")
+      + (purchaseRequired ? externalLink(document.official_purchase_url || document.source_opportunity_url, "صفحة الشراء لدى المصدر الرسمي", "quiet") : "");
   } else if (level === "PURCHASE_REQUIRED") {
     badge = `<span class="document-level-badge document-level-purchase">تتطلب الشراء</span>`;
     body = `<p class="document-participation" role="note">يلزم شراء الكراسة للتقديم على المنافسة</p>${price}`;
@@ -875,6 +885,12 @@ function renderBookletDocument(document, externalLink) {
   }
   return `<article class="opportunity-document-card booklet-card" data-booklet-level="${safe(level)}"><div class="document-card-heading"><div><b>${safe(document.title || "كراسة الشروط والمواصفات")}</b><small>كراسة الشروط والمواصفات · ${source}</small></div>${badge}</div>${body}${attribution}<small class="document-verification">${verified}</small>${action ? `<div class="document-actions">${action}</div>` : ""}</article>`;
 }
+function renderContractDocument(document, externalLink) {
+  const source = safe(document.source_name || "المصدر الرسمي");
+  const verified = document.last_verified_at ? `آخر تحقق: ${safe(date(document.last_verified_at))}` : "آخر تحقق: غير متاح";
+  const facts = documentFileFacts(document);
+  return `<article class="opportunity-document-card contract-card" data-document-category="DRAFT_CONTRACT"><div class="document-card-heading"><div><b>مسودة العقد</b><small>نموذج العقد · ${source}</small></div><span class="document-level-badge document-level-direct">تحميل مباشر</span></div>${facts ? `<p class="document-file-facts">${facts}</p>` : ""}<small class="document-source-attribution">المصدر: ${source}</small><small class="document-verification">${verified}</small><div class="document-actions">${externalLink(document.link_url, "تحميل مسودة العقد للاطلاع", "primary")}</div></article>`;
+}
 function renderOpportunityDocuments(item) {
   const documents = Array.isArray(item.documents) ? item.documents : [];
   const externalLink = (url, label, kind = "quiet") => {
@@ -883,8 +899,11 @@ function renderOpportunityDocuments(item) {
   };
   if (!documents.length) return "";
   const booklets = documents.filter(document => document.document_category === "TERMS_AND_CONDITIONS_BOOKLET" && ["DIRECT_DOWNLOAD", "PURCHASE_REQUIRED", "OFFICIAL_PAGE_ONLY"].includes(document.investor_access_level));
-  const others = documents.filter(document => !booklets.includes(document));
-  const cards = booklets.map(document => renderBookletDocument(document, externalLink)).join("") + legacyDocumentCards(others, externalLink);
+  const contracts = documents.filter(document => document.document_category === "DRAFT_CONTRACT" && document.investor_access_level === "DIRECT_DOWNLOAD");
+  const others = documents.filter(document => !booklets.includes(document) && !contracts.includes(document));
+  const cards = booklets.map(document => renderBookletDocument(document, externalLink)).join("")
+    + contracts.map(document => renderContractDocument(document, externalLink)).join("")
+    + legacyDocumentCards(others, externalLink);
   return `<section class="opportunity-documents" aria-labelledby="opportunityDocumentsTitle"><header><div><span class="section-kicker">المستندات والمصادر</span><h3 id="opportunityDocumentsTitle">مستندات الفرصة الاستثمارية</h3></div></header><div class="opportunity-document-list">${cards}</div></section>`;
 }
 function legacyDocumentCards(documents, externalLink) {

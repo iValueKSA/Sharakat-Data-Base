@@ -17,6 +17,7 @@ Pure functions only: no I/O, no database access.
 """
 from __future__ import annotations
 
+import os
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
 
@@ -33,7 +34,11 @@ DOCUMENT_SIGNATURES = {"%PDF-": "application/pdf", "PK-OOXML": "application/vnd.
 DOCUMENT_CONTENT_TYPES = ("application/pdf", "application/octet-stream", "binary/octet-stream",
                           "application/vnd.openxmlformats-officedocument", "application/msword",
                           "application/x-pdf", "application/zip")
+SAME_OPPORTUNITY_ROUTE = "SAME_PROVIDER_OPPORTUNITY_ATTACHMENT"
 ISO_CURRENCIES = frozenset({"SAR"})
+# Lowest plausible booklet price. Observed Furas RFPPRICE values below 10 are placeholders
+# (0.1, 0.003, 2.5...); no observed real booklet price is in the 10-99 range.
+MIN_PLAUSIBLE_BOOKLET_PRICE = Decimal(os.environ.get("SHARAKAT_BOOKLET_MIN_PRICE_SAR", "10"))
 VERIFIED_PRICE_EVIDENCE = "FIELD_MATCHED_TO_BOOKLET_PRICE_LABEL"
 
 
@@ -64,8 +69,18 @@ def direct_download_evidence(evidence: Mapping | None) -> tuple[bool, list[str],
     final_url = str(direct.get("final_url") or "")
     if not final_url.lower().startswith("https://"):
         reasons.append("DIRECT_DOWNLOAD_NOT_HTTPS")
+    if direct.get("route_scope") != SAME_OPPORTUNITY_ROUTE:
+        reasons.append("DIRECT_ROUTE_NOT_OPPORTUNITY_SCOPED")
+    check = direct.get("first_page_check") or {}
+    if not check:
+        reasons.append("PDF_FIRST_PAGE_CHECK_MISSING")
+    elif check.get("status") != "PHRASE_FOUND":
+        reasons.append(str(check.get("status") or "PDF_FIRST_PAGE_CHECK_MISSING"))
     facts = {"content_type": content_type or None, "file_size_bytes": size if isinstance(size, int) and size > 0 else None,
-             "signature": signature, "final_url": final_url or None}
+             "signature": signature, "final_url": final_url or None,
+             "first_page_check": {key: check.get(key) for key in ("status", "method", "matched_phrase", "page_count",
+                                                                  "pages_checked", "sha256", "size_bytes", "checked_at")}
+             if check else None}
     return not reasons, reasons, facts
 
 
@@ -140,6 +155,8 @@ def publishable_price(*, verified_amount, verified_currency, price_evidence: Map
         amount = None
     if amount is None or not amount.is_finite() or amount < 0:
         return None, None, "AMOUNT_NOT_VERIFIED_AS_BOOKLET_PRICE"
+    if amount < MIN_PLAUSIBLE_BOOKLET_PRICE:
+        return None, None, "AMOUNT_IMPLAUSIBLE_PLACEHOLDER"
     if verified_currency not in ISO_CURRENCIES:
         return None, None, "CURRENCY_NOT_VERIFIED"
     return amount, verified_currency, "VERIFIED"

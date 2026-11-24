@@ -8,7 +8,7 @@ from urllib.parse import unquote, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
-from ..contracts import DocumentObservation, PageCapture, SourceOpportunityContext
+from ..contracts import DocumentObservation, IdentityNotCorroborated, PageCapture, SourceOpportunityContext
 
 
 _PROVIDER_PATH = re.compile(r"/opportunity/([^/?#]+)", re.I)
@@ -168,7 +168,7 @@ class FurasDocumentAdapter:
         path_match = _PROVIDER_PATH.search(unquote(parsed_url.path))
         path_provider_id = path_match.group(1) if path_match else None
         if path_provider_id != context.provider_opportunity_id:
-            raise ValueError("Official page does not identify the exact SourceOpportunity provider ID")
+            raise IdentityNotCorroborated("Official page does not identify the exact SourceOpportunity provider ID")
         soup = BeautifulSoup(page.body, "html.parser")
         root = soup.select_one("main") or soup.select_one("[role=main]") or soup.body or soup
         page_text = _normalized_text(root.get_text(" ", strip=True))
@@ -176,7 +176,7 @@ class FurasDocumentAdapter:
         # exact opportunity (path.currentPath) when the visible text does not.
         structured = self._structured_query(soup, context.provider_opportunity_id)
         if context.provider_opportunity_id not in page_text and structured is None:
-            raise ValueError("Official page body does not corroborate the exact provider ID")
+            raise IdentityNotCorroborated("Official page body does not corroborate the exact provider ID")
 
         raw_amount, verified_amount, verified_currency, price_evidence = self._source_price(context, page_text, structured)
         purchase_anchor = next((a for a in root.select("a[href]")
@@ -198,13 +198,15 @@ class FurasDocumentAdapter:
             href = urljoin(page.final_url, anchor.get("href", ""))
             category, original_type, opportunity_specific = self._category(label, href)
             filename_hint = None
-            if category == "TERMS_AND_CONDITIONS_BOOKLET" and self._category(label)[0] != "TERMS_AND_CONDITIONS_BOOKLET":
-                # Only the URL/filename names a booklet (the link text is e.g. "تحميل"): a
-                # filename is not type evidence. Keep it as an unclassified attachment for
-                # review; the booklet itself is evidenced at page level (label/field/section).
-                category, original_type = "UNKNOWN_DOCUMENT_TYPE", "UNKNOWN_DOCUMENT_TYPE"
-                filename_hint = "TERMS_AND_CONDITIONS_BOOKLET"
             attachment_match = _ATTACHMENT_PATH.search(unquote(urlsplit(href).path))
+            if category == "TERMS_AND_CONDITIONS_BOOKLET" and self._category(label)[0] != "TERMS_AND_CONDITIONS_BOOKLET":
+                # A filename names a booklet only as supporting evidence. It becomes a booklet
+                # attachment only on the exact opportunity route with page-level booklet
+                # evidence; otherwise it stays an unclassified attachment for review.
+                filename_hint = "TERMS_AND_CONDITIONS_BOOKLET"
+                if not (attachment_match and any(item.startswith(("SOURCE_FIELD:", "PAGE_SECTION:", "PAGE_LABEL:"))
+                                                  for item in type_evidence)):
+                    category, original_type = "UNKNOWN_DOCUMENT_TYPE", "UNKNOWN_DOCUMENT_TYPE"
             if attachment_match and attachment_match.group(1) != context.provider_opportunity_id:
                 raise ValueError("Cross-opportunity attachment does not belong to the exact SourceOpportunity")
             if attachment_match and category == "UNKNOWN_DOCUMENT_TYPE":
@@ -256,6 +258,8 @@ class FurasDocumentAdapter:
                 verified_currency=verified_currency if category == "TERMS_AND_CONDITIONS_BOOKLET" else None,
                 evidence={"page_sha256": page_hash, "page_excerpt": block_text,
                           "booklet_type_evidence": anchor_type_evidence if category == "TERMS_AND_CONDITIONS_BOOKLET" else [],
+                          "contract_type_evidence": (["ATTACHMENT_ROUTE_LABEL:DRAFT_CONTRACT"]
+                                                     if category == "DRAFT_CONTRACT" and attachment_match else []),
                           "filename_type_hint": filename_hint,
                           "purchase_action_observed": purchase_required,
                           "purchase_action_url": purchase_url, "price": price_evidence,
