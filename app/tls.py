@@ -5,9 +5,14 @@ import hashlib
 import ssl
 from pathlib import Path
 
+import certifi
+
 
 _MWAN_INTERMEDIATE = Path(__file__).parent / "certificates" / "mwan-digicert-global-g2-tls-rsa-sha256-2020-ca1.pem"
 _MWAN_INTERMEDIATE_SHA256 = "6601f41fceefbe7523a6a2e746938de57fc24e99426b7bea58d1867dbee1be5e"
+# Sources whose public roots are missing from the Windows trust store on this workstation. Their
+# chains verify under strict checking against the Mozilla root bundle (certifi), not the OS store.
+_CERTIFI_TRUST_SOURCES = frozenset({"kfu", "rcjy-investment-opportunities"})
 
 
 def create_source_ssl_context(source_key: str) -> ssl.SSLContext:
@@ -19,7 +24,10 @@ def create_source_ssl_context(source_key: str) -> ssl.SSLContext:
     Pin the bundled PEM and use it as an additional, source-scoped trust anchor;
     certificate validation and hostname checking remain mandatory.
     """
-    context = ssl.create_default_context()
+    if source_key in _CERTIFI_TRUST_SOURCES:
+        context = ssl.create_default_context(cafile=certifi.where())
+    else:
+        context = ssl.create_default_context()
     if source_key == "mwan":
         pem = _MWAN_INTERMEDIATE.read_bytes()
         if hashlib.sha256(pem).hexdigest() != _MWAN_INTERMEDIATE_SHA256:

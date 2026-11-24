@@ -33,3 +33,14 @@ def test_mwan_configured_endpoints_remain_official_https_hosts():
     assert (portal.scheme, portal.hostname, portal.path) == (
         "https", "mwared.mwan.gov.sa", "/en/investor/opportunities/cards"
     )
+
+
+def test_kfu_and_rcjy_trust_the_mozilla_root_bundle_with_strict_verification():
+    import certifi
+    for source_key in ("kfu", "rcjy-investment-opportunities"):
+        context = create_source_ssl_context(source_key)
+        assert context.verify_mode == ssl.CERT_REQUIRED
+        assert context.check_hostname is True
+        subjects = {dict(item[0] for item in cert["subject"]).get("commonName") for cert in context.get_ca_certs()}
+        assert "GlobalSign Root R46" in subjects and "DigiCert TLS RSA4096 Root G5" in subjects
+        assert len(context.get_ca_certs()) >= len(ssl.create_default_context(cafile=certifi.where()).get_ca_certs())
