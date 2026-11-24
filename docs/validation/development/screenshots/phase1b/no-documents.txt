@@ -1,0 +1,1 @@
+State: no documents (master 1). Source: GET /api/opportunities/1 (documents: []). Rendered output is empty. Not an image.

@@ -1,0 +1,7 @@
+State: purchase required (master 195). Source: GET /api/opportunities/195 rendered with the frontend renderOpportunityDocuments(). Not an image.
+المستندات والمصادر / مستندات الفرصة الاستثمارية
+كراسة الشروط والمواصفات · فرص – البوابة الموحدة للاستثمار · تتطلب الشراء
+يلزم شراء الكراسة للتقديم على المنافسة
+المصدر: فرص – البوابة الموحدة للاستثمار · آخر تحقق: 2026/11/24 · 12:19 م
+شراء الكراسة من المصدر الرسمي
+(No price: currency not verified.)
