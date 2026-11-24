@@ -140,6 +140,14 @@ def _document_hash(row) -> str:
     return hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
 
 
+
+@pytest.fixture(autouse=True)
+def first_page_phrase_found(monkeypatch):
+    """Composite classification needs a verified PDF phrase; these fixtures serve placeholder PDF bytes."""
+    from app.document_collection import engine as engine_module
+    monkeypatch.setattr(engine_module, "check_first_pages", lambda data, *, phrases: {
+        "status": "PHRASE_FOUND", "method": "stub", "matched_phrase": phrases[0], "sha256": "0" * 64, "size_bytes": 1})
+
 def test_two_concurrent_celery_invocations_serialize_then_replay_idempotently(pg_factory, monkeypatch):
     import app.document_collection.tasks as tasks
     from app.document_collection.tasks import collect_source_opportunity

@@ -4,6 +4,13 @@
 **Environment:** native development mode (PostgreSQL, Garnet, API). No worker or beat, no scheduled collection, no Furas national enumeration, no quarantine relaxation, no RCU, no Master create/merge/reassign, no file storage or mirroring, no login or payment bypass, no purchases.
 **FINAL_DECISION: PARTIAL.** Publication, dry-run isolation, the 404 and identity policies, and the price floor are in place and verified on the 69 Investment records. The composite DIRECT path is implemented but is not exercised by any live document, because every public attachment route redirects to the listing (see REMAINING_BLOCKERS). Furas prices remain hidden because no official currency evidence exists.
 
+## CLOSE_OUT (after the first draft of this report)
+
+- **Stale candidates:** the 27 pending dry-run-1 candidates (15 `HELD_FOR_REVIEW`, 12 `WOULD_PUBLISH`) were not deleted. Each was set to `review_status=REJECTED`, `auto_publish_status=REJECTED_STALE`, `review_reason_codes=["STALE_BUGGY_DRY_RUN"]`, with one `DOCUMENT_CANDIDATE_STALE_REJECTED` audit event per candidate (27 events). Before: 27 PENDING with HELD or WOULD status. After: 27 REJECTED. Each stale record already had a published document and a newer candidate. Pending candidates now: 140 (unclassified attachments, awaiting composite evidence).
+- **Full suite on disposable PostgreSQL databases (mandatory gate):** 914 passed, 1 failed, 9 skipped. The single failure is the known Windows MWAN TLS test (`tests/test_source_tls.py::test_mwan_context_keeps_strict_tls_and_loads_only_pinned_source_issuer`, cannot load the pinned issuer). An earlier full run showed three PostgreSQL concurrency failures that expected label-based DRAFT_CONTRACT candidates; those tests now use the same PDF-phrase stub as the engine tests (see MODIFIED_EXISTING_TESTS, item 22). Migration head test: passes at 0030.
+- **pip-audit:** `pip-audit` 2.10.1 installed in a separate tooling venv (not the platform venv, not `requirements.txt`; the install landed in the sandbox-redirected path `%LOCALAPPDATA%\Packages\...\Sharakat-tooling\pip-audit-venv`). `pip-audit -r requirements.txt`: **no known vulnerabilities found** (exit 0). This audits the requirement ranges as resolved at the time of the run, not the exact versions in the platform venv.
+- **Commit:** this report and its CSV are committed on `feature/booklet-coverage-phase1b`. No push.
+
 ## Commits
 
 | Commit | Purpose |
@@ -150,6 +157,10 @@ Every change to a pre-existing test expectation, with justification. No test ass
 **tests/test_opportunity_documents_migration_postgres.py**
 
 21. Head revision assertion `0029_booklet_coverage_phase1` → `0030_booklet_coverage_phase1b`. Justification: new migration.
+
+**tests/test_document_collection_postgres_concurrency.py**
+
+22. Autouse fixture stubbing `check_first_pages` to `PHRASE_FOUND` (no assertions changed). Justification: three tests expected a DRAFT_CONTRACT candidate from a fixture serving placeholder PDF bytes; the composite now requires a verified phrase. Protection unchanged: the tests still require the candidate to be route-scoped and the contract classification to occur through the composite path.
 
 ## DRY_RUN_SIDE_EFFECTS
 
