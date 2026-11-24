@@ -24,6 +24,7 @@ from ..models import (AuditEvent, DocumentCandidate, DocumentCollectionRun,
 from . import ENGINE_VERSION
 from .access import DIRECT_DOWNLOAD, LEVEL_RANK, SAME_OPPORTUNITY_ROUTE
 from .contracts import DocumentObservation, IdentityNotCorroborated, SourceOpportunityContext
+from . import not_found
 from .not_found import RunGuard
 from .pdf_text import BOOKLET_PHRASES, CONTRACT_PHRASES, check_first_pages
 from .publication import AUTO_CATEGORIES, BOOKLET, DRAFT_CONTRACT
@@ -453,6 +454,8 @@ def _persist_observation(session_factory, *, run_id: int, context: SourceOpportu
             if not published_changed:
                 if not baseline:
                     state.last_observed_payload_sha256 = payload_hash      # legacy row: first observation is the baseline
+                if state.verification_state == "CHANGED_PENDING_REVIEW" and state.last_verification_result == "IDENTITY_MISMATCH_ON_REFRESH":
+                    state.verification_state = "ACTIVE"
                 state.last_verification_result = "VERIFIED_UNCHANGED"
                 if state.verification_state in {"TEMPORARILY_UNREACHABLE", "SUSPECTED_WITHDRAWN"}:
                     state.verification_state = "ACTIVE"
@@ -602,22 +605,48 @@ def _route_published_change_to_review(session_factory, *, candidate_id: int, doc
         state.updated_at = _utcnow()
 
 
+def _fetch_confirmed_page(verifier, adapter, context):
+    """Return (page, observations, identity_retry). identity_retry is None, TRANSIENT or PERSISTENT.
+
+    An identity that is not corroborated is re-requested once after a delay, the same policy as
+    a 404. Only an identity failure that persists is returned as PERSISTENT for review.
+    """
+    delay = not_found.identity_retry_delay_seconds()
+    for attempt in (0, 1):
+        page = verifier.verify(context.source_opportunity_url, allowed_hosts=adapter.allowed_hosts,
+                               expected_kind="PAGE", expected_provider_id=context.provider_opportunity_id)
+        if page.outcome == "PAGE_IDENTITY_UNVERIFIED":
+            mismatch, observations = True, None
+        elif page.outcome == "CONFIRMED_OFFICIAL_PAGE":
+            try:
+                observations = adapter.discover(context, page)
+                mismatch = False
+            except IdentityNotCorroborated:
+                mismatch, observations = True, None
+        else:
+            return page, None, None
+        if not mismatch:
+            return page, observations, "TRANSIENT" if attempt else None
+        if attempt == 0:
+            time.sleep(delay)
+    return page, None, "PERSISTENT"
+
+
 def _process_one(session_factory, *, run_id: int, source_opportunity_id: int,
                  verifier: SafeURLVerifier) -> dict:
     with session_factory() as db:
         context, source, _row, master = _build_context(db, source_opportunity_id)
     adapter = adapter_for(context.source_key)
-    page = verifier.verify(context.source_opportunity_url, allowed_hosts=adapter.allowed_hosts,
-                           expected_kind="PAGE", expected_provider_id=context.provider_opportunity_id)
+    page, observations, identity_retry = _fetch_confirmed_page(verifier, adapter, context)
+    if identity_retry == "PERSISTENT":
+        _track_identity_mismatch(session_factory, run_id=run_id, context=context,
+                                 evidence={"page_outcome": page.outcome, "http_status": page.status_code,
+                                           "final_url": page.final_url, "identity_retry": "PERSISTENT"})
+        return {"source_opportunity_id": source_opportunity_id, "provider_opportunity_id": context.provider_opportunity_id,
+                "status": "IDENTITY_MISMATCH_ON_REFRESH", "page_outcome": page.outcome,
+                "http_status": page.status_code, "error_evidence": page.evidence, "identity_retry": "PERSISTENT",
+                "candidate_ids": [], "discovered": 0}
     if page.outcome != "CONFIRMED_OFFICIAL_PAGE":
-        if page.outcome == "PAGE_IDENTITY_UNVERIFIED":
-            _track_identity_mismatch(session_factory, run_id=run_id, context=context,
-                                     evidence={"page_outcome": page.outcome, "http_status": page.status_code,
-                                               "final_url": page.final_url})
-            return {"source_opportunity_id": source_opportunity_id, "provider_opportunity_id": context.provider_opportunity_id,
-                    "status": "IDENTITY_MISMATCH_ON_REFRESH", "page_outcome": page.outcome,
-                    "http_status": page.status_code, "error_evidence": page.evidence,
-                    "candidate_ids": [], "discovered": 0}
         if page.outcome in {"TEMPORARY_FAILURE", "CIRCUIT_OPEN"}:
             failure_status = "TEMPORARY_FAILURE"
         elif page.outcome == "NOT_FOUND":
@@ -642,15 +671,6 @@ def _process_one(session_factory, *, run_id: int, source_opportunity_id: int,
                                       "final_url": page.final_url, "redirect_chain": page.redirect_chain,
                                       "page_sha256": hashlib.sha256(page.body).hexdigest()},
                             after_hash=hashlib.sha256(page.body).hexdigest(), parser_version="furas-docs-1.0.0")
-    try:
-        observations = adapter.discover(context, page)
-    except IdentityNotCorroborated as exc:
-        _track_identity_mismatch(session_factory, run_id=run_id, context=context,
-                                 evidence={"page_outcome": page.outcome, "http_status": page.status_code,
-                                           "final_url": page.final_url, "error_class": type(exc).__name__})
-        return {"source_opportunity_id": source_opportunity_id, "provider_opportunity_id": context.provider_opportunity_id,
-                "status": "IDENTITY_MISMATCH_ON_REFRESH", "page_outcome": page.outcome,
-                "http_status": page.status_code, "candidate_ids": [], "discovered": 0}
     results = []
     composite_booklet_seen = False
     for observation in observations:
@@ -756,7 +776,7 @@ def _process_one(session_factory, *, run_id: int, source_opportunity_id: int,
     return {"source_opportunity_id": source_opportunity_id, "provider_opportunity_id": context.provider_opportunity_id,
             "status": "COMPLETED", "candidate_ids": [candidate_id for candidate_id, _ in results if candidate_id],
             "results": [{"candidate_id": candidate_id, "outcome": outcome} for candidate_id, outcome in results],
-            "discovered": len(observations)}
+            "discovered": len(observations), "identity_retry": identity_retry}
 
 
 def collect_allowlisted(source_opportunity_ids: list[int], *, session_factory=SessionLocal,

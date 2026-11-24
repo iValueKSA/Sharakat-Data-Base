@@ -154,6 +154,10 @@ def _run(*, source_key: str, targets: list[int], dry_run: bool, deadline_seconds
             source_record = db.get(SourceOpportunity, record_id)
             row["master_id"] = source_record.master_opportunity_id if source_record else None
             row["provider_ref"] = row["provider_ref"] or (source_record.source_opportunity_id if source_record else None)
+        if record.get("identity_retry") == "TRANSIENT":
+            counters["transient_identity_mismatch"] += 1
+        elif record.get("identity_retry") == "PERSISTENT":
+            counters["persistent_identity_mismatch"] += 1
         if status in TEMPORARY_STATUSES or (status == "PROCESSING_ERROR" and record.get("error_class") in {"TimeoutError", "OSError"}):
             counters["temporary_failures"] += 1
         elif status != "COMPLETED":
@@ -253,7 +257,8 @@ def _run(*, source_key: str, targets: list[int], dry_run: bool, deadline_seconds
     policy = auto_publish_policy()
     ordered = ["opportunities_processed", "document_references_found", "candidates_staged", "candidates_updated",
                "candidates_unchanged", "auto_published", "would_auto_publish_dry_run", "sent_to_review",
-               "duplicates_prevented", "temporary_failures", "permanent_failures", "http_attempts"]
+               "duplicates_prevented", "temporary_failures", "permanent_failures", "http_attempts",
+               "transient_404", "persistent_404", "transient_identity_mismatch", "persistent_identity_mismatch"]
     return {"session_id": payload["session_id"], "status": payload["status"], "source_key": source_key,
             "dry_run": dry_run, "targets": len(payload["targets"]), "remaining_ids": left,
             "counters": {key: counters.get(key, 0) for key in ordered},

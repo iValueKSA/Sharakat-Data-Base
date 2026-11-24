@@ -11,6 +11,8 @@ import os
 DEFAULT_RETRY_DELAY_SECONDS = 45.0
 DEFAULT_SUSPICIOUS_RATE = 0.10
 DEFAULT_GUARD_MIN_SAMPLE = 10
+DEFAULT_IDENTITY_RETRY_DELAY_SECONDS = 45.0
+PERSISTENT_RECORD_STATUSES = frozenset({"NOT_FOUND", "IDENTITY_MISMATCH_ON_REFRESH"})
 
 
 def _float_setting(name: str, default: float) -> float:
@@ -28,6 +30,10 @@ def suspicious_rate_limit() -> float:
     return min(max(_float_setting("SHARAKAT_DOCUMENT_PERSISTENT_404_RATE_LIMIT", DEFAULT_SUSPICIOUS_RATE), 0.0), 1.0)
 
 
+def identity_retry_delay_seconds() -> float:
+    return min(max(_float_setting("SHARAKAT_DOCUMENT_IDENTITY_RETRY_DELAY_SECONDS", DEFAULT_IDENTITY_RETRY_DELAY_SECONDS), 0.0), 300.0)
+
+
 def guard_min_sample() -> int:
     return int(min(max(_float_setting("SHARAKAT_DOCUMENT_PERSISTENT_404_MIN_SAMPLE", DEFAULT_GUARD_MIN_SAMPLE), 1), 10_000))
 
@@ -43,7 +49,7 @@ class RunGuard:
 
     def observe(self, record_status: str | None) -> None:
         self.processed += 1
-        if record_status == "NOT_FOUND":
+        if record_status in PERSISTENT_RECORD_STATUSES:
             self.persistent_404 += 1
 
     @property
