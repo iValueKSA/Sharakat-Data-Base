@@ -142,3 +142,8 @@ release/**/*.sql
 /docs/validation/deployment/nationwide-source-expansion/furas-quarantine-gate-20261110/attempt-1-flag-scope-diagnostic/FURAS-NATIONAL-OFFLINE-REPLAY-20261110.json
 /docs/validation/deployment/nationwide-source-expansion/furas-quarantine-gate-20261110/attempt-2-count-aggregation-diagnostic/FURAS-NATIONAL-OFFLINE-REPLAY-20261110.json
 /docs/validation/deployment/nationwide-source-expansion/furas-write-idempotency-20261110/FURAS-NATIONAL-OFFLINE-REPLAY-20261110.json
+
+# Taadeen public GIS data — no written reuse terms; not public (owner decision 2026-11-25).
+/docs/validation/deployment/nationwide-geographic-expansion/evidence/taadeen-governorates-20261102.geojson
+/docs/validation/deployment/nationwide-geographic-expansion/evidence/taadeen-regions-20261102.geojson
+/docs/validation/deployment/nationwide-geographic-expansion/evidence/geosa-boundary-acquisition-20261109/taadeen-rest-crs-metadata-20261109.json
