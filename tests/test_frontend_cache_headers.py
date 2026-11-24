@@ -54,7 +54,7 @@ def test_api_and_error_responses_do_not_get_frontend_cache_headers(client):
 
 def test_baseline_nginx_directive_is_the_one_being_reproduced():
     import subprocess
-    baseline = subprocess.run(["git", "-C", str(ROOT), "show", "6b4bb75:deploy/nginx.conf"],
+    baseline = subprocess.run(["git", "-C", str(ROOT), "show", "10e5bb0:deploy/nginx.conf"],
                               capture_output=True, text=True)
     if baseline.returncode != 0:
         pytest.skip("baseline commit 6b4bb75 not available in this checkout")
