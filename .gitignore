@@ -51,10 +51,23 @@ docs/validation/**/*.jsonl
 docs/validation/**/*.log
 docs/validation/**/*.sql
 # Approved alias register read by scripts/manage_source_identity_aliases.py and
-# tests/test_source_identity_aliases.py — kept tracked pending a decision.
+# tests/test_source_identity_aliases.py. Approved reference data (provider IDs,
+# aliases, opportunity IDs and automated-decision metadata only; no personal
+# data or credentials) — kept tracked by decision D2 (2026-11-25).
 !docs/validation/deployment/nationwide-source-expansion/furas-identity-reconciliation-20261110/FURAS-75-APPROVED-ALIASES-20261110.csv
 
 # Root-level downloaded pages and audit dumps
 /duplicate-*-audit*.json
 /duplicate-review-audit-live.json
 /ncpnews.html
+
+# Downloaded third-party source pages and JS bundles (reconciliation evidence)
+modon-page.js
+InvestmentOpportunities-*.js
+data/reconciliation/investsaudi-index.js
+
+# Release bundles: SQL drafts carry production data changes — never commit
+release/**/*.sql
+
+# Any log file
+*.log
