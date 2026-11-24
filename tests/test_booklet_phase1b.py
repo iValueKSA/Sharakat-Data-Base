@@ -339,3 +339,19 @@ def test_phase1b_migration_is_additive_on_top_of_0029():
     source = (ROOT / "migrations" / "versions" / "0030_booklet_coverage_phase1b.py").read_text(encoding="utf-8")
     assert 'down_revision = "0029_booklet_coverage_phase1"' in source
     assert "supersedes_document_id" in source and "drop_column" in source
+
+
+def test_observation_with_a_different_identity_does_not_flag_the_published_booklet(db):
+    from app.models import DocumentVerificationEvent
+    provider = "01-26-ID-1"
+    record_id, _master = add_record(db, provider)
+    collect(db, record_id, Verifier(page(provider, "", purchase=True), document="LISTING_REDIRECT"))
+    fallback = latest_candidate(db, record_id, "TERMS_AND_CONDITIONS_BOOKLET")
+    assert process_candidate(fallback.id, session_factory=db, policy=ON)["outcome"] == "PUBLISHED"
+    collect(db, record_id, Verifier(page(provider, booklet_link(provider)), document="LISTING_REDIRECT"))
+    with db() as session:
+        changed = session.scalars(select(DocumentVerificationEvent).where(
+            DocumentVerificationEvent.event_type == "PUBLISHED_DOCUMENT_CHANGE_DETECTED")).all()
+        document = session.scalar(select(OpportunityDocument).where(OpportunityDocument.source_opportunity_id == record_id))
+        state = session.scalar(select(OpportunityDocumentVerification).where(OpportunityDocumentVerification.document_id == document.id))
+        assert changed == [] and state.verification_state == "ACTIVE" and document.publication_status == "APPROVED"

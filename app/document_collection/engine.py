@@ -359,6 +359,9 @@ def _persist_observation(session_factory, *, run_id: int, context: SourceOpportu
     if published is not None and _direct_upgrade(published, observation, verification_evidence):
         observation.evidence["supersedes_document_id"] = published.id
         published = None
+    published_identity = (published.source_provenance_json or {}).get("identity_key") if published is not None else None
+    if published is not None and published_identity and published_identity != identity_key:
+        published = None
     published_changed = False
     if published:
         with session_factory() as db, db.begin():
