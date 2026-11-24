@@ -269,14 +269,17 @@ def test_draft_contract_publishes_only_as_direct_with_route_and_phrase(db):
         assert document.document_category == "DRAFT_CONTRACT" and document.investor_access_level == "DIRECT_DOWNLOAD"
 
 
-def test_draft_contract_without_phrase_is_held(db, monkeypatch):
+def test_draft_contract_without_phrase_stays_unclassified(db, monkeypatch):
     monkeypatch.setattr(engine_module, "check_first_pages", lambda data, *, phrases: {"status": "PDF_PHRASE_NOT_FOUND"})
     provider = "01-26-CON-2"
     record_id, _master = add_record(db, provider)
     collect(db, record_id, Verifier(page(provider, contract_link(provider), purchase=False)))
-    contract = latest_candidate(db, record_id, "DRAFT_CONTRACT")
-    decision = process_candidate(contract.id, session_factory=db, policy=ON)
-    assert decision["outcome"] == "HELD_FOR_REVIEW" and "PDF_PHRASE_NOT_FOUND" in decision["reasons"]
+    assert latest_candidate(db, record_id, "DRAFT_CONTRACT") is None
+    with db() as session:
+        attachment = session.scalar(select(DocumentCandidate).where(
+            DocumentCandidate.source_opportunity_id == record_id, DocumentCandidate.document_category == "UNKNOWN_DOCUMENT_TYPE"))
+    assert attachment.evidence_json["category_hint"] == "DRAFT_CONTRACT"
+    assert "CATEGORY_HINT_NOT_COMPOSITE" in attachment.missing_evidence_json
 
 
 def test_direct_upgrade_supersedes_a_purchase_booklet_and_keeps_the_old_row(db):
@@ -291,7 +294,7 @@ def test_direct_upgrade_supersedes_a_purchase_booklet_and_keeps_the_old_row(db):
         old_snapshot = (old.id, old.publication_status, old.investor_access_level, old.updated_at)
     collect(db, record_id, Verifier(body, document="CONFIRMED_DOCUMENT"))
     upgrade = latest_candidate(db, record_id, "TERMS_AND_CONDITIONS_BOOKLET")
-    assert upgrade.document_version == first.document_version + 1
+    assert upgrade.evidence_json.get("supersedes_document_id") == old_snapshot[0]
     decision = process_candidate(upgrade.id, session_factory=db, policy=ON)
     assert decision["outcome"] == "PUBLISHED" and decision["level"] == "DIRECT_DOWNLOAD", decision
     with db() as session:

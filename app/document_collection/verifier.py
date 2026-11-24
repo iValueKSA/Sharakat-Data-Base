@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import parse_qsl, quote, urljoin, urlsplit
 
+from . import not_found
 from .contracts import PageCapture
 
 
@@ -108,13 +109,18 @@ class SafeURLVerifier:
     def __init__(self, *, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS, max_redirects: int = 4,
                  max_page_bytes: int = 2_000_000, max_document_bytes: int = MAX_DOCUMENT_BYTES,
                  request_interval_seconds: float = 0.75, max_timeout_retries: int = 2,
-                 retry_backoff_seconds: float = 2.0, resolver=None):
+                 retry_backoff_seconds: float = 2.0, not_found_retry_delay_seconds: float | None = None,
+                 resolver=None):
         self.timeout_seconds = min(max(float(timeout_seconds), 1.0), MAX_TIMEOUT_SECONDS)
         self.max_redirects = min(max(int(max_redirects), 0), 6)
         self.max_page_bytes = min(max(int(max_page_bytes), 4096), 4_000_000)
         self.max_document_bytes = min(max(int(max_document_bytes), 4096), MAX_DOCUMENT_BYTES)
         self.max_timeout_retries = min(max(int(max_timeout_retries), 0), 2)
         self.retry_backoff_seconds = min(max(float(retry_backoff_seconds), 0.0), 30.0)
+        self.not_found_retry_delay_seconds = (not_found.retry_delay_seconds() if not_found_retry_delay_seconds is None
+                                              else min(max(float(not_found_retry_delay_seconds), 0.0), 300.0))
+        self.transient_404_count = 0
+        self.persistent_404_count = 0
         self.request_interval_seconds = min(max(float(request_interval_seconds), 0.0), 5.0)
         self.resolver = resolver or socket.getaddrinfo
         self.circuits = _CircuitBreakers()
@@ -196,9 +202,26 @@ class SafeURLVerifier:
             timed_out = (capture.outcome == "TEMPORARY_FAILURE"
                          and capture.evidence.get("error_class") in _TIMEOUT_CLASSES)
             if not timed_out or attempt >= self.max_timeout_retries:
-                return capture
+                break
             attempt += 1
             time.sleep(self.retry_backoff_seconds * (2 ** (attempt - 1)))
+        if capture.outcome == "NOT_FOUND":
+            return self._confirm_not_found(capture, url, allowed_hosts=allowed_hosts,
+                                           expected_kind=expected_kind, expected_provider_id=expected_provider_id)
+        return capture
+
+    def _confirm_not_found(self, first: PageCapture, url: str, *, allowed_hosts, expected_kind: str,
+                           expected_provider_id: str | None) -> PageCapture:
+        time.sleep(self.not_found_retry_delay_seconds)
+        second = self._verify_once(url, allowed_hosts=allowed_hosts, expected_kind=expected_kind,
+                                   expected_provider_id=expected_provider_id)
+        if second.outcome == "NOT_FOUND":
+            self.persistent_404_count += 1
+            second.evidence = {**second.evidence, "not_found_confirmation": "PERSISTENT_AFTER_RETRY"}
+            return second
+        self.transient_404_count += 1
+        second.evidence = {**second.evidence, "transient_404": True, "first_status": first.status_code}
+        return second
 
     def _verify_once(self, url: str, *, allowed_hosts: tuple[str, ...] | list[str],
                      expected_kind: str, expected_provider_id: str | None) -> PageCapture:

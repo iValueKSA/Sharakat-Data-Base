@@ -12,6 +12,8 @@ from typing import Callable
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 from sqlalchemy import select, text
+from sqlalchemy.engine import Connection
+from sqlalchemy.orm import sessionmaker
 from sqlalchemy.exc import IntegrityError
 
 from ..database import SessionLocal
@@ -22,6 +24,7 @@ from ..models import (AuditEvent, DocumentCandidate, DocumentCollectionRun,
 from . import ENGINE_VERSION
 from .access import DIRECT_DOWNLOAD, LEVEL_RANK, SAME_OPPORTUNITY_ROUTE
 from .contracts import DocumentObservation, IdentityNotCorroborated, SourceOpportunityContext
+from .not_found import RunGuard
 from .pdf_text import BOOKLET_PHRASES, CONTRACT_PHRASES, check_first_pages
 from .publication import AUTO_CATEGORIES, BOOKLET, DRAFT_CONTRACT
 from .registry import adapter_for
@@ -54,9 +57,23 @@ def _canonical_url(value: str | None) -> str | None:
 
 
 @contextmanager
+def rolled_back_session_factory(session_factory):
+    """Dry-run factory: every write joins one outer transaction that is always rolled back."""
+    connection = session_factory.kw["bind"].connect()
+    outer = connection.begin()
+    try:
+        yield sessionmaker(bind=connection, join_transaction_mode="create_savepoint", expire_on_commit=False)
+    finally:
+        outer.rollback()
+        connection.close()
+
+
+@contextmanager
 def _source_lock(source_id: int, session_factory=SessionLocal):
     """Cross-process PostgreSQL source lock; thread lock fallback for isolated SQLite tests."""
     bind = getattr(session_factory, "kw", {}).get("bind")
+    if isinstance(bind, Connection):
+        bind = bind.engine
     if bind is not None and bind.dialect.name == "postgresql":
         connection = bind.connect()
         lock_key = f"document-collection-source:{source_id}"
@@ -136,7 +153,39 @@ def _direct_upgrade(published: OpportunityDocument, observation: DocumentObserva
     check = direct.get("first_page_check") or {}
     return (observation.document_category == BOOKLET and direct.get("outcome") == "CONFIRMED_DOCUMENT"
             and direct.get("route_scope") == SAME_OPPORTUNITY_ROUTE and check.get("status") == "PHRASE_FOUND"
-            and LEVEL_RANK[DIRECT_DOWNLOAD] > LEVEL_RANK.get(published.investor_access_level or "", 0))
+            and published.investor_access_level in LEVEL_RANK
+            and LEVEL_RANK[DIRECT_DOWNLOAD] > LEVEL_RANK[published.investor_access_level])
+
+
+def _composite_reclassify(observation: DocumentObservation, verification_evidence: dict) -> None:
+    """Classify a hinted attachment as booklet or contract only with the full composite evidence.
+
+    Label and filename hints never set the category on their own: the attachment must be on the
+    exact opportunity route, the official PDF must be confirmed, and its first pages must carry the
+    approved phrase. Otherwise it stays UNKNOWN_DOCUMENT_TYPE with a reason code.
+    """
+    hint = observation.evidence.get("category_hint")
+    if observation.document_category != "UNKNOWN_DOCUMENT_TYPE" or hint not in AUTO_CATEGORIES:
+        return
+    direct = verification_evidence.get("direct_link") or {}
+    check = direct.get("first_page_check") or {}
+    page_evidence = [item for item in (observation.evidence.get("page_type_evidence") or [])
+                     if isinstance(item, str) and item.startswith(("SOURCE_FIELD:", "PAGE_SECTION:", "PAGE_LABEL:"))]
+    composite = (direct.get("outcome") == "CONFIRMED_DOCUMENT" and direct.get("route_scope") == SAME_OPPORTUNITY_ROUTE
+                 and check.get("status") == "PHRASE_FOUND")
+    if hint == BOOKLET:
+        composite = composite and bool(page_evidence)
+    if not composite:
+        observation.missing_evidence = list(dict.fromkeys([*observation.missing_evidence, "CATEGORY_HINT_NOT_COMPOSITE"]))
+        return
+    observation.missing_evidence = [item for item in observation.missing_evidence if item != "CATEGORY_HINT_NOT_COMPOSITE"]
+    observation.document_category = hint
+    if hint == BOOKLET:
+        observation.document_type = "TERMS_AND_SPECIFICATIONS_BOOKLET"
+        observation.evidence["booklet_type_evidence"] = [*page_evidence, "COMPOSITE_ROUTE_PDF_PHRASE"]
+    else:
+        observation.document_type = DRAFT_CONTRACT
+        observation.evidence["contract_type_evidence"] = ["COMPOSITE_ROUTE_PDF_PHRASE"]
 
 
 def _track_identity_mismatch(session_factory, *, run_id: int, context: SourceOpportunityContext,
@@ -221,12 +270,10 @@ def _verification_row(db, document_id: int) -> OpportunityDocumentVerification:
 
 def _track_published_failures(db, *, run_id: int, context: SourceOpportunityContext, outcome: str,
                               evidence: dict, now: datetime) -> None:
-    """Record refresh failures for published documents WITHOUT unpublishing or downgrading.
+    """Record the attempt on published documents; withdrawal counting happens after the run.
 
-    A timeout or other temporary failure only records the attempt. Only repeated
-    definitive evidence (official 404/410 on the approved host) across at least
-    MAX_WITHDRAWAL_CONFIRMATIONS attempts spanning MIN_WITHDRAWAL_AGE marks the
-    document SUSPECTED_WITHDRAWN, which is a review signal, never an unpublish.
+    Counters are never changed here: a 404 counts only once the run is finalized and only when
+    the run is not suspicious (see finalize_not_found_for_runs).
     """
     documents = db.scalars(select(OpportunityDocument).where(
         OpportunityDocument.source_opportunity_id == context.source_record_id,
@@ -236,30 +283,59 @@ def _track_published_failures(db, *, run_id: int, context: SourceOpportunityCont
         state.last_attempt_at = now
         state.last_verification_result = outcome
         state.updated_at = now
-        if outcome != "NOT_FOUND":
-            continue
-        state.definitive_failure_count = (state.definitive_failure_count or 0) + 1
-        if state.first_definitive_failure_at is None:
-            state.first_definitive_failure_at = now
-        first_failure = state.first_definitive_failure_at
-        if first_failure.tzinfo is None:          # SQLite returns naive UTC timestamps
-            first_failure = first_failure.replace(tzinfo=timezone.utc)
-        if (state.verification_state != "SUSPECTED_WITHDRAWN"
-                and state.definitive_failure_count >= MAX_WITHDRAWAL_CONFIRMATIONS
-                and now - first_failure >= MIN_WITHDRAWAL_AGE):
-            state.verification_state = "SUSPECTED_WITHDRAWN"
-            _verification_event(db, run_id=run_id, candidate_id=None, context=context,
-                                event_type="PUBLISHED_DOCUMENT_SUSPECTED_WITHDRAWN", outcome="REVIEW_REQUIRED",
-                                evidence={**evidence, "document_id": document.id, "reason_codes": ["SUSPECTED_WITHDRAWN"],
-                                          "definitive_failure_count": state.definitive_failure_count,
-                                          "first_definitive_failure_at": first_failure.isoformat()},
-                                parser_version="furas-docs-1.0.0")
-            db.add(AuditEvent(user_id=None, event_type="DOCUMENT_SUSPECTED_WITHDRAWN",
-                              entity_type="opportunity_document", entity_id=str(document.id), before_json=None,
-                              after_json={"verification_state": "SUSPECTED_WITHDRAWN", "publication_status": document.publication_status},
-                              request_metadata={"actor": "document_collection_engine", "run_id": run_id,
-                                                "reason_codes": ["SUSPECTED_WITHDRAWN"], "automatic_unpublish": False},
-                              created_at=now))
+
+
+def _count_definitive_failure(db, *, run_id: int, context: SourceOpportunityContext, document, evidence: dict,
+                              now: datetime) -> None:
+    state = _verification_row(db, document.id)
+    state.definitive_failure_count = (state.definitive_failure_count or 0) + 1
+    if state.first_definitive_failure_at is None:
+        state.first_definitive_failure_at = now
+    first_failure = state.first_definitive_failure_at
+    if first_failure.tzinfo is None:          # SQLite returns naive UTC timestamps
+        first_failure = first_failure.replace(tzinfo=timezone.utc)
+    if (state.verification_state != "SUSPECTED_WITHDRAWN"
+            and state.definitive_failure_count >= MAX_WITHDRAWAL_CONFIRMATIONS
+            and now - first_failure >= MIN_WITHDRAWAL_AGE):
+        state.verification_state = "SUSPECTED_WITHDRAWN"
+        _verification_event(db, run_id=run_id, candidate_id=None, context=context,
+                            event_type="PUBLISHED_DOCUMENT_SUSPECTED_WITHDRAWN", outcome="REVIEW_REQUIRED",
+                            evidence={**evidence, "document_id": document.id, "reason_codes": ["SUSPECTED_WITHDRAWN"],
+                                      "definitive_failure_count": state.definitive_failure_count,
+                                      "first_definitive_failure_at": first_failure.isoformat()},
+                            parser_version="furas-docs-1.0.0")
+        db.add(AuditEvent(user_id=None, event_type="DOCUMENT_SUSPECTED_WITHDRAWN",
+                          entity_type="opportunity_document", entity_id=str(document.id), before_json=None,
+                          after_json={"verification_state": "SUSPECTED_WITHDRAWN", "publication_status": document.publication_status},
+                          request_metadata={"actor": "document_collection_engine", "run_id": run_id,
+                                            "reason_codes": ["SUSPECTED_WITHDRAWN"], "automatic_unpublish": False},
+                          created_at=now))
+
+
+def finalize_not_found_for_runs(session_factory, run_ids: list[int], *, suspicious: bool) -> int:
+    """Apply persistent-404 evidence once per run; a suspicious run contributes nothing."""
+    if suspicious:
+        return 0
+    counted = 0
+    now = _utcnow()
+    for run_id in run_ids:
+        with session_factory() as db, db.begin():
+            run = db.get(DocumentCollectionRun, run_id)
+            if run is None:
+                continue
+            records = (run.checkpoint_json or {}).get("record_results") or {}
+            for key, record in records.items():
+                if record.get("status") != "NOT_FOUND":
+                    continue
+                context, _source, _row, _master = _build_context(db, int(key))
+                documents = db.scalars(select(OpportunityDocument).where(
+                    OpportunityDocument.source_opportunity_id == context.source_record_id,
+                    OpportunityDocument.publication_status == "APPROVED")).all()
+                for document in documents:
+                    _count_definitive_failure(db, run_id=run_id, context=context, document=document,
+                                              evidence={"page_outcome": "NOT_FOUND", "run_id": run_id}, now=now)
+                    counted += 1
+    return counted
 
 
 def _set_failure_for_prior_candidates(session_factory, *, run_id: int, context: SourceOpportunityContext,
@@ -576,7 +652,10 @@ def _process_one(session_factory, *, run_id: int, source_opportunity_id: int,
                 "status": "IDENTITY_MISMATCH_ON_REFRESH", "page_outcome": page.outcome,
                 "http_status": page.status_code, "candidate_ids": [], "discovered": 0}
     results = []
+    composite_booklet_seen = False
     for observation in observations:
+        if observation.provenance.get("page_fallback") and composite_booklet_seen:
+            continue
         if observation.document_scope == "SOURCE":
             results.append(_persist_observation(session_factory, run_id=run_id, context=context,
                 source=source, master=master, observation=observation,
@@ -601,7 +680,9 @@ def _process_one(session_factory, *, run_id: int, source_opportunity_id: int,
                                                        "redirect_chain": direct.redirect_chain, **direct.evidence}
             if direct.outcome == "CONFIRMED_DOCUMENT":
                 verification_evidence["direct_link"]["route_scope"] = _route_scope(direct.final_url, context.provider_opportunity_id)
-                phrases = _FIRST_PAGE_PHRASES.get(observation.document_category)
+                family = (observation.evidence.get("category_hint")
+                          if observation.document_category == "UNKNOWN_DOCUMENT_TYPE" else observation.document_category)
+                phrases = _FIRST_PAGE_PHRASES.get(family)
                 if phrases:
                     verification_evidence["direct_link"]["first_page_check"] = check_first_pages(direct.body, phrases=phrases)
                 selected_url = direct.final_url
@@ -638,6 +719,8 @@ def _process_one(session_factory, *, run_id: int, source_opportunity_id: int,
             rights_status = "SOURCE_PAGE_LINK_ONLY"
             link_status = "VERIFIED_SOURCE_PAGE"
             observation.authentication_required = False
+        _composite_reclassify(observation, verification_evidence)
+        composite_booklet_seen = composite_booklet_seen or observation.document_category == BOOKLET
         participation = observation.participation_requirement
         purchase_verified = False if observation.official_purchase_url else None
         if observation.official_purchase_url:
@@ -679,7 +762,8 @@ def _process_one(session_factory, *, run_id: int, source_opportunity_id: int,
 def collect_allowlisted(source_opportunity_ids: list[int], *, session_factory=SessionLocal,
                         verifier: SafeURLVerifier | None = None, resume_run_id: int | None = None,
                         max_items: int = MAX_ALLOWLIST_SIZE, deadline: float | None = None,
-                        on_record: Callable[[int, dict], None] | None = None) -> dict:
+                        on_record: Callable[[int, dict], None] | None = None,
+                        guard: RunGuard | None = None, finalize_not_found: bool = True) -> dict:
     """Collect only exact existing SourceOpportunity IDs; there is no enumeration path.
 
     deadline is a time.monotonic() value. It bounds the whole run without Celery
@@ -699,6 +783,7 @@ def collect_allowlisted(source_opportunity_ids: list[int], *, session_factory=Se
     duplicate_allowlist_count = len(ids) - len(set(ids))
     ids = list(dict.fromkeys(ids))
     verifier = verifier or SafeURLVerifier()
+    guard = guard or RunGuard()
     # Preflight the single source namespace and lock it so multiple workers cannot
     # concurrently run this source's bounded collector.
     with session_factory() as db:
@@ -756,6 +841,7 @@ def collect_allowlisted(source_opportunity_ids: list[int], *, session_factory=Se
                     # also prevents a separate durable failure event.
                     pass
                 record_results[str(source_record_id)] = failure
+            guard.observe(record_results[str(source_record_id)].get("status"))
             with session_factory() as db, db.begin():
                 run = db.get(DocumentCollectionRun, run_id)
                 checkpoint = dict(run.checkpoint_json or {})
@@ -803,7 +889,10 @@ def collect_allowlisted(source_opportunity_ids: list[int], *, session_factory=Se
                       "review_required": run.review_count, "duplicates_prevented": run.duplicate_count,
                       "temporary_failures": run.temporary_failure_count,
                       "records": records, "failures": failures,
-                      "deadline_reached": deadline_reached and bool(unprocessed), "unprocessed_ids": unprocessed}
+                      "deadline_reached": deadline_reached and bool(unprocessed), "unprocessed_ids": unprocessed,
+                      "suspicious": guard.suspicious, "persistent_404_records": guard.persistent_404}
+        if finalize_not_found:
+            finalize_not_found_for_runs(session_factory, [run_id], suspicious=guard.suspicious)
         return result
 
 

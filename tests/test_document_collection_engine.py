@@ -84,15 +84,23 @@ def _context(source_id,record_id,master_id,provider=PROVIDER_ID,page_url=PAGE_UR
         raw or {"RFPPRICE":1500},"Announced")
 
 
+
+@pytest.fixture(autouse=True)
+def first_page_phrase_found(monkeypatch):
+    """Composite classification needs a verified PDF phrase; these fixtures serve placeholder PDF bytes."""
+    from app.document_collection import engine as engine_module
+    monkeypatch.setattr(engine_module, "check_first_pages", lambda data, *, phrases: {
+        "status": "PHRASE_FOUND", "method": "stub", "matched_phrase": phrases[0], "sha256": "0" * 64, "size_bytes": 1})
+
 def test_furas_adapter_extracts_exact_booklet_purchase_requirement_and_price_evidence():
     body=(FIXTURES/"furas_booklet_with_attachment.html").read_bytes()
     page=PageCapture(200,PAGE_URL,"text/html",body,[],"CONFIRMED_OFFICIAL_PAGE",{})
     adapter=FurasDocumentAdapter()
     observations=adapter.discover(_context(1,3188,597),page)
-    assert len(observations)==1
-    doc=observations[0]
+    assert len(observations)==2
+    doc=next(item for item in observations if item.source_document_id=="BOOK-100")
     assert doc.source_document_id=="BOOK-100"
-    assert doc.document_category=="TERMS_AND_CONDITIONS_BOOKLET"
+    assert doc.document_category=="UNKNOWN_DOCUMENT_TYPE" and doc.evidence["category_hint"]=="TERMS_AND_CONDITIONS_BOOKLET"
     assert doc.original_title=="تحميل كراسة الشروط والمواصفات"
     assert doc.participation_requirement=="PURCHASE_REQUIRED_FOR_PARTICIPATION"
     assert doc.raw_amount==1500 and doc.verified_amount==1500 and doc.verified_currency is None
@@ -122,7 +130,8 @@ def test_furas_multiple_document_types_are_page_scoped_and_general_guide_is_excl
     url="https://furas.momah.gov.sa/index.php/ar/opportunity/01-26-TEST-10003?type=Investment"
     docs=FurasDocumentAdapter().discover(_context(1,1,1,"01-26-TEST-10003",url,{}),
         PageCapture(200,url,"text/html",(FIXTURES/"furas_multiple_documents.html").read_bytes(),[],"CONFIRMED_OFFICIAL_PAGE",{}))
-    assert {doc.document_type for doc in docs}=={
+    hinted={"TERMS_AND_CONDITIONS_BOOKLET":"TERMS_AND_SPECIFICATIONS_BOOKLET","DRAFT_CONTRACT":"DRAFT_CONTRACT"}
+    assert {hinted.get(doc.evidence.get("category_hint"), doc.document_type) for doc in docs}=={
         "TERMS_AND_SPECIFICATIONS_BOOKLET","DRAFT_CONTRACT","APPLICATION_FORM","OFFICIAL_DRAWINGS_OR_SITE_PLAN"}
     assert all(doc.document_scope=="OPPORTUNITY" for doc in docs)
     assert all("investor-guide" not in (doc.document_url or "") for doc in docs)
@@ -153,7 +162,8 @@ def test_unscoped_static_pdf_link_is_not_attached_to_opportunity():
     </main></body></html>""".encode()
     page=PageCapture(200,PAGE_URL,"text/html",body,[],"CONFIRMED_OFFICIAL_PAGE",{})
     docs=FurasDocumentAdapter().discover(_context(1,3188,597),page)
-    assert len(docs)==1 and docs[0].document_category=="TERMS_AND_CONDITIONS_BOOKLET"
+    assert len(docs)==2 and docs[0].document_category=="UNKNOWN_DOCUMENT_TYPE"
+    assert docs[0].evidence["category_hint"]=="TERMS_AND_CONDITIONS_BOOKLET"
 
 
 def test_exact_attachment_identity_does_not_invent_a_document_category():
@@ -193,7 +203,7 @@ def test_isolated_engine_stages_idempotently_and_never_publishes(doc_db):
         assert candidates[0].access_status=="PUBLIC_DIRECT_DOWNLOAD"
         assert docs==[]
         assert len(events)>=4
-        assert first["discovered"]==1 and second["discovered"]==1
+        assert first["discovered"]==2 and second["discovered"]==2
         assert first["status"]==second["status"]=="COMPLETED"
         assert db.scalar(select(func.count()).select_from(DocumentCollectionRun))==2
 
@@ -203,14 +213,15 @@ def test_listing_redirect_falls_back_to_official_page_and_stays_hidden(doc_db):
     result=collect_allowlisted([ids["source_record"]],session_factory=factory,
         verifier=FixtureVerifier(document_outcome="LISTING_REDIRECT"))
     with factory() as db:
-        candidate=db.scalar(select(DocumentCandidate))
-        assert result["discovered"]==1
+        candidate=db.scalar(select(DocumentCandidate).where(DocumentCandidate.document_category=="TERMS_AND_CONDITIONS_BOOKLET"))
+        assert result["discovered"]==2
         assert candidate.url==PAGE_URL
         assert candidate.access_status=="PUBLIC_SOURCE_PAGE"
         assert candidate.rights_status=="SOURCE_PAGE_LINK_ONLY"
         assert candidate.link_verification_status=="VERIFIED_SOURCE_PAGE"
         assert candidate.verification_status=="READY_FOR_APPROVAL"
-        assert "DIRECT_DOWNLOAD_LISTING_REDIRECT" in candidate.missing_evidence_json
+        assert any("DIRECT_DOWNLOAD_LISTING_REDIRECT" in (item.missing_evidence_json or [])
+                   for item in db.scalars(select(DocumentCandidate)).all())
         assert "DOCUMENT_ACCESS_NOT_VERIFIED" not in candidate.missing_evidence_json
         assert "list-opportunities" not in candidate.url
         assert db.scalar(select(func.count()).select_from(OpportunityDocument))==0
@@ -253,7 +264,8 @@ def test_published_document_id_one_is_preserved_and_duplicate_not_staged(doc_db)
         assert doc is not None and doc.publication_status=="APPROVED"
         assert doc.title=="كراسة الشروط والمواصفات" and doc.booklet_price_amount is None and doc.currency is None
         assert db.scalar(select(func.count()).select_from(OpportunityDocument))==1
-        assert db.scalar(select(func.count()).select_from(DocumentCandidate))==0
+        assert db.scalar(select(func.count()).select_from(DocumentCandidate).where(
+            DocumentCandidate.document_category=="TERMS_AND_CONDITIONS_BOOKLET"))==0
         assert any(event.event_type=="EXISTING_PUBLISHED_DOCUMENT_PRESERVED"
                    for event in db.scalars(select(DocumentVerificationEvent)).all())
         assert result["duplicates_prevented"]==1
@@ -358,7 +370,7 @@ def test_resumable_collection_keeps_cumulative_run_metrics_after_retry(doc_db):
     second=collect_allowlisted([ids["source_record"]],session_factory=factory,
         verifier=FixtureVerifier(),resume_run_id=first["run_id"])
     assert second["status"]=="COMPLETED"
-    assert second["processed"]==1 and second["discovered"]==1
+    assert second["processed"]==1 and second["discovered"]==2
     assert len(second["records"])==1
 
 
@@ -382,7 +394,7 @@ def test_candidate_transaction_interruption_is_recoverable(doc_db):
     with factory() as db:
         run=db.get(DocumentCollectionRun,first["run_id"])
         assert second["status"]=="COMPLETED"
-        assert second["discovered"]==1 and second["ready_for_approval"]==1
-        assert run.discovered_count==1 and len(run.summary_json["processed_records"])==1
+        assert second["discovered"]==2 and second["ready_for_approval"]==1
+        assert run.discovered_count==2 and len(run.summary_json["processed_records"])==1
         assert db.scalar(select(func.count()).select_from(DocumentCandidate))==1
 

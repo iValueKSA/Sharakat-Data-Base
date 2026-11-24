@@ -238,7 +238,7 @@ def test_live_furas_page_shape_route_scoped_attachment_is_a_booklet_with_purchas
         candidates = session.scalars(select(DocumentCandidate).where(DocumentCandidate.source_opportunity_id == record_id)).all()
     booklet = next(candidate for candidate in candidates if candidate.document_category == "TERMS_AND_CONDITIONS_BOOKLET")
     assert booklet.url.startswith(f"{HOST}/opportunity/attachment/{provider}/")
-    assert booklet.evidence_json["filename_type_hint"] == "TERMS_AND_CONDITIONS_BOOKLET"
+    assert booklet.evidence_json["category_hint"] == "TERMS_AND_CONDITIONS_BOOKLET"
     assert booklet.participation_requirement == "PURCHASE_REQUIRED_FOR_PARTICIPATION"
     assert {"SOURCE_FIELD:RFPPRICE", "SOURCE_FIELD:opportunity_booklet_price", "PAGE_LABEL:سعر الكراسة"} <= set(
         booklet.evidence_json["booklet_type_evidence"])
@@ -253,7 +253,7 @@ def test_live_furas_page_shape_route_scoped_attachment_is_a_booklet_with_purchas
         assert document.booklet_price_amount is None and document.currency is None and document.opportunity_id == master_id
 
 
-def test_scanned_or_phrase_missing_direct_booklet_is_held_never_direct(db, monkeypatch):
+def test_scanned_or_phrase_missing_direct_attachment_is_never_a_composite_booklet(db, monkeypatch):
     from app.document_collection import engine as engine_module
     provider = "01-26-LIVE-SCAN"
     for status in ("PDF_TEXT_NOT_EXTRACTABLE", "PDF_PHRASE_NOT_FOUND"):
@@ -263,12 +263,12 @@ def test_scanned_or_phrase_missing_direct_booklet_is_held_never_direct(db, monke
         record_id, _master = add_record(db, f"{provider}-{status[:6]}", raw={"feature": {"RFPPRICE": 1000}})
         collect(db, record_id, Verifier(client_rendered_page(f"{provider}-{status[:6]}")))
         with db() as session:
-            booklet = session.scalar(select(DocumentCandidate).where(
+            attachment = session.scalar(select(DocumentCandidate).where(
                 DocumentCandidate.source_opportunity_id == record_id,
-                DocumentCandidate.document_category == "TERMS_AND_CONDITIONS_BOOKLET"))
-        decision = process_candidate(booklet.id, session_factory=db, policy=ON)
-        assert decision["outcome"] == "HELD_FOR_REVIEW" and decision["level"] is None
-        assert status in decision["reasons"]
+                DocumentCandidate.document_category == "UNKNOWN_DOCUMENT_TYPE"))
+        assert attachment.evidence_json["direct_link"]["first_page_check"]["status"] == status
+        assert "CATEGORY_HINT_NOT_COMPOSITE" in attachment.missing_evidence_json
+        assert attachment.evidence_json["category_hint"] == "TERMS_AND_CONDITIONS_BOOKLET"
 
 
 def test_page_without_identity_in_text_or_settings_is_rejected(db):
@@ -442,15 +442,16 @@ def test_booklet_type_needs_structured_evidence_not_link_text(db):
 def test_direct_link_outside_the_booklet_section_is_publishable_only_with_composite_evidence(db, monkeypatch):
     from app.document_collection import engine as engine_module
     provider = "01-26-SEC-1"
-    body = page_html(provider, anchor_in_section=False)
-    _r, _m, candidate = stage(db, provider, verifier=Verifier(body))
-    if candidate is None or candidate.document_category != "TERMS_AND_CONDITIONS_BOOKLET":
-        pytest.skip("generic attachment outside the section is not classified as a booklet at all")
+    _r, _m, candidate = stage(db, provider, verifier=Verifier(page_html(provider, anchor_in_section=False)))
+    assert candidate.document_category == "TERMS_AND_CONDITIONS_BOOKLET"
     assert process_candidate(candidate.id, session_factory=db, policy=ON)["outcome"] == "PUBLISHED"
     monkeypatch.setattr(engine_module, "check_first_pages", lambda data, *, phrases: {"status": "PDF_PHRASE_NOT_FOUND"})
-    _r2, _m2, other = stage(db, "01-26-SEC-2", verifier=Verifier(page_html("01-26-SEC-2", anchor_in_section=False)))
-    decision = process_candidate(other.id, session_factory=db, policy=ON)
-    assert decision["outcome"] == "HELD_FOR_REVIEW" and "PDF_PHRASE_NOT_FOUND" in decision["reasons"]
+    record_id, _master = add_record(db, "01-26-SEC-2")
+    collect(db, record_id, Verifier(page_html("01-26-SEC-2", anchor_in_section=False)))
+    with db() as session:
+        attachment = session.scalar(select(DocumentCandidate).where(
+            DocumentCandidate.source_opportunity_id == record_id, DocumentCandidate.document_category == "UNKNOWN_DOCUMENT_TYPE"))
+    assert "CATEGORY_HINT_NOT_COMPOSITE" in attachment.missing_evidence_json
 
 
 def decision_has_any(reasons, expected):
@@ -476,9 +477,13 @@ def test_access_gate_incomplete_direct_evidence_and_login(db):
     _r, _m, candidate = stage(db, "01-26-ACC-1", verifier=Verifier(page_html("01-26-ACC-1"), size=None))
     reasons = process_candidate(candidate.id, session_factory=db, policy=ON)["reasons"]
     assert {"DIRECT_DOWNLOAD_EVIDENCE_INCOMPLETE", "DIRECT_DOWNLOAD_SIZE_UNKNOWN"} <= set(reasons)
-    _r, _m, login = stage(db, "01-26-ACC-2", verifier=Verifier(page_html("01-26-ACC-2"), document="LOGIN_REDIRECT"))
-    reasons = process_candidate(login.id, session_factory=db, policy=ON)["reasons"]
-    assert "ACCESS_LOGIN_REQUIRED" in reasons and "CANDIDATE_NOT_READY" in reasons
+    _r, _m, _login = stage(db, "01-26-ACC-2", verifier=Verifier(page_html("01-26-ACC-2"), document="LOGIN_REDIRECT"))
+    with db() as session:
+        attachment = session.scalar(select(DocumentCandidate).where(DocumentCandidate.source_opportunity_id == _r,
+            DocumentCandidate.document_category == "UNKNOWN_DOCUMENT_TYPE"))
+    assert attachment.evidence_json["category_hint"] == "TERMS_AND_CONDITIONS_BOOKLET"
+    assert "DIRECT_DOWNLOAD_LOGIN_REDIRECT" in attachment.missing_evidence_json
+    assert "CATEGORY_HINT_NOT_COMPOSITE" in attachment.missing_evidence_json
 
 
 def test_rights_gate(db):

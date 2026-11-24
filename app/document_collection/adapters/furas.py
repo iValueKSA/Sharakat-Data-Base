@@ -197,16 +197,15 @@ class FurasDocumentAdapter:
             label = _normalized_text(anchor.get_text(" ", strip=True))
             href = urljoin(page.final_url, anchor.get("href", ""))
             category, original_type, opportunity_specific = self._category(label, href)
-            filename_hint = None
             attachment_match = _ATTACHMENT_PATH.search(unquote(urlsplit(href).path))
-            if category == "TERMS_AND_CONDITIONS_BOOKLET" and self._category(label)[0] != "TERMS_AND_CONDITIONS_BOOKLET":
-                # A filename names a booklet only as supporting evidence. It becomes a booklet
-                # attachment only on the exact opportunity route with page-level booklet
-                # evidence; otherwise it stays an unclassified attachment for review.
-                filename_hint = "TERMS_AND_CONDITIONS_BOOKLET"
-                if not (attachment_match and any(item.startswith(("SOURCE_FIELD:", "PAGE_SECTION:", "PAGE_LABEL:"))
-                                                  for item in type_evidence)):
-                    category, original_type = "UNKNOWN_DOCUMENT_TYPE", "UNKNOWN_DOCUMENT_TYPE"
+            category_hint = None
+            hint_source = None
+            if category in ("TERMS_AND_CONDITIONS_BOOKLET", "DRAFT_CONTRACT"):
+                # A link label or filename is a non-authoritative hint. The category is set
+                # only after the composite check (route, PDF, first-page phrase) passes.
+                category_hint = category
+                hint_source = "LINK_LABEL" if self._category(label)[0] == category else "HREF_FILENAME"
+                category, original_type = "UNKNOWN_DOCUMENT_TYPE", "UNKNOWN_DOCUMENT_TYPE"
             if attachment_match and attachment_match.group(1) != context.provider_opportunity_id:
                 raise ValueError("Cross-opportunity attachment does not belong to the exact SourceOpportunity")
             if attachment_match and category == "UNKNOWN_DOCUMENT_TYPE":
@@ -241,11 +240,6 @@ class FurasDocumentAdapter:
             if source_doc_id in seen_identity:
                 continue
             seen_identity.add(source_doc_id)
-            # The link sits inside a structurally marked booklet section (not just a
-            # booklet-like label or filename on the link itself).
-            in_booklet_section = any(node is not anchor and (node in block.descendants or node.parent is block.parent)
-                                     for node in section_nodes)
-            anchor_type_evidence = list(type_evidence) + (["ANCHOR_IN_BOOKLET_SECTION"] if in_booklet_section else [])
             observations.append(DocumentObservation(
                 source_document_id=source_doc_id, original_title=label[:500],
                 document_type=original_type, document_category=category,
@@ -253,14 +247,16 @@ class FurasDocumentAdapter:
                 document_url=href, official_purchase_url=None, purchase_url_verified=None,
                 access_status="UNKNOWN", rights_status="UNVERIFIED",
                 participation_requirement="PURCHASE_REQUIRED_FOR_PARTICIPATION" if purchase_required else "UNKNOWN",
-                raw_amount=raw_amount if category == "TERMS_AND_CONDITIONS_BOOKLET" else None,
-                verified_amount=verified_amount if category == "TERMS_AND_CONDITIONS_BOOKLET" else None,
-                verified_currency=verified_currency if category == "TERMS_AND_CONDITIONS_BOOKLET" else None,
+                raw_amount=raw_amount if (category == "TERMS_AND_CONDITIONS_BOOKLET" or category_hint == "TERMS_AND_CONDITIONS_BOOKLET") else None,
+                verified_amount=verified_amount if (category == "TERMS_AND_CONDITIONS_BOOKLET" or category_hint == "TERMS_AND_CONDITIONS_BOOKLET") else None,
+                verified_currency=verified_currency if (category == "TERMS_AND_CONDITIONS_BOOKLET" or category_hint == "TERMS_AND_CONDITIONS_BOOKLET") else None,
                 evidence={"page_sha256": page_hash, "page_excerpt": block_text,
-                          "booklet_type_evidence": anchor_type_evidence if category == "TERMS_AND_CONDITIONS_BOOKLET" else [],
-                          "contract_type_evidence": (["ATTACHMENT_ROUTE_LABEL:DRAFT_CONTRACT"]
-                                                     if category == "DRAFT_CONTRACT" and attachment_match else []),
-                          "filename_type_hint": filename_hint,
+                          "booklet_type_evidence": [],
+                          "contract_type_evidence": [],
+                          "category_hint": category_hint,
+                          "category_hint_source": hint_source,
+                          "page_type_evidence": list(type_evidence),
+                          "route_scoped": attachment_match is not None,
                           "purchase_action_observed": purchase_required,
                           "purchase_action_url": purchase_url, "price": price_evidence,
                           "source_raw_status": context.raw_status,"raw_lifecycle_fields": raw_lifecycle,

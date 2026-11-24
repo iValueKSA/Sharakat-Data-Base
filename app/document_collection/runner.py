@@ -28,6 +28,8 @@ from ..database import SessionLocal
 from ..models import DocumentCandidate, Opportunity, Source, SourceOpportunity, SystemEvent
 from .config import AUTO_PUBLISH_ABSOLUTE_MAX_PER_RUN, AutoPublishPolicy, auto_publish_policy, feature_flags
 from .engine import MAX_ALLOWLIST_SIZE, collect_allowlisted
+from .engine import finalize_not_found_for_runs, rolled_back_session_factory
+from .not_found import RunGuard
 from .publication import RunBudget, process_candidate
 from .registry import adapter_for
 from .verifier import SafeURLVerifier
@@ -94,6 +96,21 @@ class Session:
 def run(*, source_key: str, targets: list[int], dry_run: bool, deadline_seconds: float, request_timeout: float,
         rate_interval: float, session_factory=SessionLocal, verifier=None, session: Session | None = None,
         progress=None) -> dict:
+    options = dict(source_key=source_key, targets=targets, dry_run=dry_run, deadline_seconds=deadline_seconds,
+                   request_timeout=request_timeout, rate_interval=rate_interval, session_factory=session_factory,
+                   verifier=verifier, session=session, progress=progress)
+    if not dry_run:
+        return _run(**options, business_factory=session_factory)
+    # A dry run writes nothing to business or verification tables: every collection and
+    # gate write lands in one transaction that is rolled back. The runner's own log stays.
+    with rolled_back_session_factory(session_factory) as business:
+        return _run(**options, business_factory=business)
+
+
+def _run(*, source_key: str, targets: list[int], dry_run: bool, deadline_seconds: float, request_timeout: float,
+         rate_interval: float, session_factory=SessionLocal, business_factory=None, verifier=None,
+         session: Session | None = None, progress=None) -> dict:
+    business_factory = business_factory or session_factory
     flags = feature_flags()
     if not flags.manual_tasks_allowed():
         return {"status": "DISABLED",
@@ -102,6 +119,7 @@ def run(*, source_key: str, targets: list[int], dry_run: bool, deadline_seconds:
     deadline = started + max(1.0, float(deadline_seconds))
     verifier = verifier or SafeURLVerifier(timeout_seconds=request_timeout, request_interval_seconds=rate_interval)
     budget = RunBudget()
+    guard = RunGuard()
     # Dry-run evaluates every gate as if auto-publication were enabled for this one
     # source (configured cap, else the hard ceiling) and NEVER publishes, so the
     # report shows what a real run would do before anyone flips the flag.
@@ -122,6 +140,8 @@ def run(*, source_key: str, targets: list[int], dry_run: bool, deadline_seconds:
     completed = set(payload.get("completed_ids") or [])
     remaining = [item for item in payload["targets"] if item not in completed]
     attempts_before = getattr(verifier, "http_attempts", 0)
+    transient_before = getattr(verifier, "transient_404_count", 0)
+    persistent_before = getattr(verifier, "persistent_404_count", 0)
 
     def on_record(record_id: int, record: dict) -> None:
         status = record.get("status")
@@ -130,7 +150,7 @@ def run(*, source_key: str, targets: list[int], dry_run: bool, deadline_seconds:
         row = {"source_opportunity_id": record_id, "provider_ref": record.get("provider_opportunity_id"),
                "outcome": status, "access_level": None, "reason_codes": [], "price_status": None,
                "candidate_ids": [], "document_id": None}
-        with session_factory() as db:
+        with business_factory() as db:
             source_record = db.get(SourceOpportunity, record_id)
             row["master_id"] = source_record.master_opportunity_id if source_record else None
             row["provider_ref"] = row["provider_ref"] or (source_record.source_opportunity_id if source_record else None)
@@ -153,13 +173,17 @@ def run(*, source_key: str, targets: list[int], dry_run: bool, deadline_seconds:
                 review_reasons["PUBLISHED_DOCUMENT_CHANGED"] += 1
         booklet_decisions = []
         for candidate_id in record.get("candidate_ids") or []:
-            with session_factory() as db:
+            with business_factory() as db:
                 candidate = db.get(DocumentCandidate, candidate_id)
                 is_booklet = candidate is not None and candidate.document_category == "TERMS_AND_CONDITIONS_BOOKLET"
             row["candidate_ids"].append(candidate_id)
             if not is_booklet:
                 continue
-            decision = process_candidate(candidate_id, session_factory=session_factory, budget=budget, dry_run=dry_run,
+            if guard.suspicious:
+                booklet_decisions.append({"outcome": "SKIPPED_RUN_SUSPICIOUS", "reasons": [], "level": None,
+                                          "price_status": None})
+                continue
+            decision = process_candidate(candidate_id, session_factory=business_factory, budget=budget, dry_run=dry_run,
                                          policy=simulated_policy if dry_run else None)
             booklet_decisions.append(decision)
         if booklet_decisions:
@@ -201,8 +225,9 @@ def run(*, source_key: str, targets: list[int], dry_run: bool, deadline_seconds:
             break
         chunk = remaining[start:start + MAX_ALLOWLIST_SIZE]
         try:
-            result = collect_allowlisted(chunk, session_factory=session_factory, verifier=verifier,
-                                         deadline=deadline, on_record=on_record)
+            result = collect_allowlisted(chunk, session_factory=business_factory, verifier=verifier,
+                                         deadline=deadline, on_record=on_record, guard=guard,
+                                         finalize_not_found=False)
         except RuntimeError as exc:
             if "COLLECTION_ALREADY_RUNNING_FOR_SOURCE" in str(exc):
                 lock_conflict = str(exc)
@@ -212,6 +237,11 @@ def run(*, source_key: str, targets: list[int], dry_run: bool, deadline_seconds:
         if result.get("deadline_reached"):
             deadline_hit = True
             break
+    finalize_not_found_for_runs(business_factory, list(payload.get("chunk_runs") or []), suspicious=guard.suspicious)
+    transient_404 = getattr(verifier, "transient_404_count", 0) - transient_before
+    persistent_404 = getattr(verifier, "persistent_404_count", 0) - persistent_before
+    counters["transient_404"] += transient_404
+    counters["persistent_404"] += persistent_404
     http_attempts = getattr(verifier, "http_attempts", 0) - attempts_before
     counters["http_attempts"] += http_attempts
     left = [item for item in payload["targets"] if item not in completed]
@@ -233,7 +263,9 @@ def run(*, source_key: str, targets: list[int], dry_run: bool, deadline_seconds:
                                     "dry_run_simulated": {"enabled": True, "sources": [source_key],
                                                           "max_per_run": simulated_policy.max_per_run} if dry_run else None},
             "chunk_runs": payload.get("chunk_runs", []), "elapsed_seconds": payload["elapsed_seconds"],
-            "lock_conflict": lock_conflict, "rows": [rows[str(key)] for key in payload["targets"] if str(key) in rows]}
+            "lock_conflict": lock_conflict, "rows": [rows[str(key)] for key in payload["targets"] if str(key) in rows],
+            "suspicious": guard.suspicious, "transient_404_count": transient_404, "persistent_404_count": persistent_404,
+            "persistent_404_rate": round(guard.rate, 4), "guard_processed": guard.processed}
 
 
 def write_csv(path: Path, rows: list[dict]) -> None:

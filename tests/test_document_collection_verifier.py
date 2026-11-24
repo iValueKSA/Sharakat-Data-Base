@@ -28,7 +28,7 @@ class FakeConnection:
     def request(self,method,path,headers):
         if type(self).error:raise type(self).error
         self.path=path
-    def getresponse(self):return type(self).responses.pop(0)
+    def getresponse(self):return type(self).responses.pop(0) if len(type(self).responses)>1 else type(self).responses[0]
     def close(self):pass
 
 
