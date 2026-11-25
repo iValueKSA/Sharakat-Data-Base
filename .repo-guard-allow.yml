@@ -1,0 +1,213 @@
+# repo_guard allowlist (scripts/repo_guard.py). Every entry needs review: it lets data
+# past the pre-push hook and CI. Keep it minimal; every entry has a one-line reason.
+# Secret exceptions are path + line fingerprint (a hash of the line, never the value).
+
+paths:
+  - path: app/static/geo/alahsa-governorate.geojson
+    reason: approved Al-Ahsa ADM2 boundary (geoBoundaries gbOpen, CC BY-SA 2.0; attribution in app/static/geo/README.md)
+  - path: docs/validation/deployment/nationwide-source-expansion/furas-identity-reconciliation-20261110/FURAS-75-APPROVED-ALIASES-20261110.csv
+    reason: approved reference data read by scripts and tests (identifiers only, no personal data; decision D2 2026-11-25)
+
+large_files:
+  - path: app/static/media/ahsa-investment-hero.webm
+    reason: dashboard hero video served by the UI
+  - path: app/static/hero-map/assets/hero-survey-loop.mp4
+    reason: landing hero video (MP4 fallback) served by the UI
+  - path: app/static/hero-map/assets/hero-survey-loop.webm
+    reason: landing hero video (WebM) served by the UI
+  - path: docs/validation/deployment/nationwide-source-expansion/FURAS-NATIONAL-DURABLE-CAPTURE-MANIFEST-20261105.json
+    reason: capture manifest read as input by tests/test_furas_capture_manifest.py and test_furas_offline_replay.py
+
+secrets:
+  - path: .env.local.example
+    fingerprint: 1e849a66b3537e05
+    rule: secret:env_credential_assignment
+    reason: name-only example file: GENERATE placeholders, no real values
+  - path: .env.local.example
+    fingerprint: 2825f038bafb31de
+    rule: secret:env_credential_assignment
+    reason: name-only example file: GENERATE placeholders, no real values
+  - path: .env.local.example
+    fingerprint: 3d78e4c7d1815e0f
+    rule: secret:env_credential_assignment
+    reason: name-only example file: GENERATE placeholders, no real values
+  - path: .env.local.example
+    fingerprint: 77f7888682118fa2
+    rule: secret:url_credentials
+    reason: name-only example file: GENERATE placeholders, no real values
+  - path: .env.local.example
+    fingerprint: a71a420137e6a054
+    rule: secret:env_credential_assignment
+    reason: name-only example file: GENERATE placeholders, no real values
+  - path: .env.local.example
+    fingerprint: c4dd232ba3e3462b
+    rule: secret:url_credentials
+    reason: name-only example file: GENERATE placeholders, no real values
+  - path: .github/workflows/ci.yml
+    fingerprint: 1015ac6159401bda
+    rule: secret:url_credentials
+    reason: throwaway PostgreSQL service-container password for GitHub Actions only (ephemeral, never deployed)
+  - path: docs/validation/security/change-password/change-password-audit-validation.json
+    fingerprint: a452649836977ab3
+    rule: secret:credential_assignment
+    reason: validation result field (outcome label of a wrong-password test), not a credential
+  - path: tests/test_document_collection_verifier.py
+    fingerprint: 13e600bff14a1f09
+    rule: secret:url_credentials
+    reason: synthetic URL with inline credentials used to test that such URLs are rejected
+  - path: tests/test_explicit_migrations.py
+    fingerprint: 1e6ea979f4d91e36
+    rule: secret:url_credentials
+    reason: synthetic connection URL in a unit test (fake host and credentials); never used against a real server
+  - path: tests/test_explicit_migrations.py
+    fingerprint: e2805f76d054f0a4
+    rule: secret:url_credentials
+    reason: synthetic connection URL in a unit test (fake host and credentials); never used against a real server
+  - path: tests/test_explicit_migrations.py
+    fingerprint: f5452302bcc9ef60
+    rule: secret:url_credentials
+    reason: synthetic connection URL in a unit test (fake host and credentials); never used against a real server
+  - path: tests/test_local_database_setup.py
+    fingerprint: 690599c2f0d5592e
+    rule: secret:url_credentials
+    reason: synthetic connection URL in a unit test (fake host and credentials); never used against a real server
+  - path: tests/test_native_runtime.py
+    fingerprint: 5c5cfa73d7884773
+    rule: secret:url_credentials
+    reason: synthetic connection URL in a unit test (fake host and credentials); never used against a real server
+  - path: tests/test_native_runtime.py
+    fingerprint: 6117c0f5c65f0a3e
+    rule: secret:url_credentials
+    reason: synthetic connection URL in a unit test (fake host and credentials); never used against a real server
+  - path: tests/test_native_runtime.py
+    fingerprint: 65e334edd451212f
+    rule: secret:url_credentials
+    reason: synthetic connection URL in a unit test (fake host and credentials); never used against a real server
+  - path: tests/test_native_runtime.py
+    fingerprint: 80d6e174a775f778
+    rule: secret:url_credentials
+    reason: synthetic connection URL in a unit test (fake host and credentials); never used against a real server
+  - path: tests/test_native_runtime.py
+    fingerprint: aeeef83a9299d787
+    rule: secret:url_credentials
+    reason: synthetic connection URL in a unit test (fake host and credentials); never used against a real server
+  - path: tests/test_native_runtime.py
+    fingerprint: e2ecd032ab578dc7
+    rule: secret:url_credentials
+    reason: synthetic connection URL in a unit test (fake host and credentials); never used against a real server
+  - path: tests/test_no_implicit_schema.py
+    fingerprint: 1d79310d6b1e934b
+    rule: secret:url_credentials
+    reason: synthetic connection URL in a unit test (fake host and credentials); never used against a real server
+  - path: tests/test_production_security.py
+    fingerprint: 347f32f0c6a102fa
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway accounts in a temporary test database; not a real credential
+  - path: tests/test_production_security.py
+    fingerprint: 5778b6e96dd99768
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway accounts in a temporary test database; not a real credential
+  - path: tests/test_production_security.py
+    fingerprint: 61f19c3cdf29f9f7
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway accounts in a temporary test database; not a real credential
+  - path: tests/test_production_security.py
+    fingerprint: 69c1debb28c812c5
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway accounts in a temporary test database; not a real credential
+  - path: tests/test_production_security.py
+    fingerprint: 6cf1edcc7652cbe2
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway accounts in a temporary test database; not a real credential
+  - path: tests/test_production_security.py
+    fingerprint: 731fce2a65e8825e
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway accounts in a temporary test database; not a real credential
+  - path: tests/test_production_security.py
+    fingerprint: 893b3d88f3aa5cc1
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway accounts in a temporary test database; not a real credential
+  - path: tests/test_production_security.py
+    fingerprint: 8d084f24be6dcc0f
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway accounts in a temporary test database; not a real credential
+  - path: tests/test_production_security.py
+    fingerprint: 94454d6760ce312a
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway accounts in a temporary test database; not a real credential
+  - path: tests/test_production_security.py
+    fingerprint: a481cc603ec3fa4a
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway accounts in a temporary test database; not a real credential
+  - path: tests/test_production_security.py
+    fingerprint: a9d67069893f9cef
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway accounts in a temporary test database; not a real credential
+  - path: tests/test_production_security.py
+    fingerprint: b5fdf284e9fc8a0a
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway accounts in a temporary test database; not a real credential
+  - path: tests/test_production_security.py
+    fingerprint: c7365778e1fadab2
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway accounts in a temporary test database; not a real credential
+  - path: tests/test_production_security.py
+    fingerprint: d0e520751eb64c65
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway accounts in a temporary test database; not a real credential
+  - path: tests/test_production_security.py
+    fingerprint: de11419c7b9596fb
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway accounts in a temporary test database; not a real credential
+  - path: tests/test_production_security.py
+    fingerprint: fb4e4ef60c075d46
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway accounts in a temporary test database; not a real credential
+  - path: tests/test_reversible_merge.py
+    fingerprint: 54cfb1abfb904743
+    rule: secret:credential_assignment
+    reason: test fixture credential for a temporary test database; not a real credential
+  - path: tests/test_review_queues_governance.py
+    fingerprint: 47a5252b5c9654e0
+    rule: secret:credential_assignment
+    reason: test fixture admin token / password for a temporary test database; not a real credential
+  - path: tests/test_review_queues_governance.py
+    fingerprint: a79ae2639ce0a087
+    rule: secret:credential_assignment
+    reason: test fixture admin token / password for a temporary test database; not a real credential
+  - path: tests/test_review_queues_governance.py
+    fingerprint: c540942aa0e05b0f
+    rule: secret:credential_assignment
+    reason: test fixture admin token / password for a temporary test database; not a real credential
+  - path: tests/test_review_workbench.py
+    fingerprint: 0e3a0418b85ed8a0
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway reviewer accounts in a temporary test database; not a real credential
+  - path: tests/test_review_workbench.py
+    fingerprint: 261550ab8f2ebd7f
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway reviewer accounts in a temporary test database; not a real credential
+  - path: tests/test_review_workbench.py
+    fingerprint: 26e905b61bae4427
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway reviewer accounts in a temporary test database; not a real credential
+  - path: tests/test_review_workbench.py
+    fingerprint: 8bf5337532d7047a
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway reviewer accounts in a temporary test database; not a real credential
+  - path: tests/test_review_workbench.py
+    fingerprint: 9275140afe77f616
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway reviewer accounts in a temporary test database; not a real credential
+  - path: tests/test_review_workbench.py
+    fingerprint: a75040a9862d5470
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway reviewer accounts in a temporary test database; not a real credential
+  - path: tests/test_review_workbench.py
+    fingerprint: adf3621f16c6e293
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway reviewer accounts in a temporary test database; not a real credential
+  - path: tests/test_review_workbench.py
+    fingerprint: c264b63c26f95a13
+    rule: secret:credential_assignment
+    reason: test fixture password for throwaway reviewer accounts in a temporary test database; not a real credential

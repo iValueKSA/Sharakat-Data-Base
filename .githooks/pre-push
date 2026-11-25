@@ -1,0 +1,33 @@
+#!/bin/sh
+# Pre-push guard: scripts/repo_guard.py checks every commit being pushed for forbidden
+# paths, blobs over 1 MB and secrets, and refuses the push on any finding.
+#
+# Enabled per clone with:  git config core.hooksPath .githooks
+#
+# Python lookup (first that works): $REPO_GUARD_PYTHON, then python3, python, and the
+# Windows launcher `py -3`. Under Git for Windows the hook runs in Git's sh, so set
+# REPO_GUARD_PYTHON to a full path if none of those is on PATH, e.g.
+#   REPO_GUARD_PYTHON="C:/Users/<you>/AppData/Local/Sharakat/venv/Scripts/python.exe"
+# The guard uses only the Python standard library (3.9+).
+root="$(git rev-parse --show-toplevel)" || exit 1
+
+works() { "$@" -c "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)" >/dev/null 2>&1; }
+
+if [ -n "${REPO_GUARD_PYTHON:-}" ]; then
+    set -- "$REPO_GUARD_PYTHON" "$@"
+    works "$1" || { echo "pre-push: REPO_GUARD_PYTHON ($REPO_GUARD_PYTHON) is not a working Python 3.9+" >&2; exit 1; }
+elif works python3; then set -- python3 "$@"
+elif works python; then set -- python "$@"
+elif works py -3; then set -- py -3 "$@"
+else
+    echo "pre-push: no Python 3.9+ found; set REPO_GUARD_PYTHON (push refused)" >&2
+    exit 1
+fi
+
+# The hook's stdin (one line per ref being pushed) is passed through unchanged.
+if [ "$1" = "py" ]; then
+    shift 2
+    exec py -3 "$root/scripts/repo_guard.py" --pre-push "$@"
+fi
+python_cmd="$1"; shift
+exec "$python_cmd" "$root/scripts/repo_guard.py" --pre-push "$@"

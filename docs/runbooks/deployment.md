@@ -106,3 +106,38 @@ release, ship a forward fix instead (see [rollback.md](rollback.md)).
 * Logs: `journalctl -u sharakat-api -u sharakat-worker -u sharakat-beat -f`
 * Read-only stack check (staging): `sudo -u sharakat env $(cat /etc/sharakat/platform.env | xargs) /opt/sharakat/venv/bin/python scripts/verify_production_stack.py`,
   run from `/opt/sharakat/current` (see [staging.md](staging.md)).
+
+## Repository guard
+
+Data, large files and secrets must never reach GitHub. [`scripts/repo_guard.py`](../../scripts/repo_guard.py)
+enforces this in three places. It uses only the Python standard library.
+
+* **Pre-push hook** ([`.githooks/pre-push`](../../.githooks/pre-push)). Enable it once per clone with
+  `git config core.hooksPath .githooks`. It checks every commit being pushed and refuses the push on any finding.
+  It finds Python through `REPO_GUARD_PYTHON`, then `python3`, `python`, and `py -3`.
+* **CI** (`repo-guard` job in [`ci.yml`](../../.github/workflows/ci.yml)): the commits of each pull request and
+  push, plus the entire history on pushes to `main` and on the weekly schedule.
+* **On demand**: `python scripts/repo_guard.py --all-history` (all branches), `--range A..B`, or `--staged`.
+
+It fails on:
+
+* forbidden paths: database dumps and backups, SQLite files, logs, env files (except `*.example`), `.cache/`,
+  `.local/`, `tmp/`, `transfer/`, validation data exports under `docs/validation/`, downloaded source bundles,
+  `release/**/*.sql`, and GeoJSON;
+* blobs over 1 MB;
+* secrets: private keys, AWS/GitHub/Slack tokens, URLs with inline credentials, and literal
+  password/secret/token/API-key assignments.
+
+Findings print the path, rule and line. A value is shown as at most its first 4 characters followed by `***`.
+
+Exceptions live in [`.repo-guard-allow.yml`](../../.repo-guard-allow.yml):
+
+* exact paths for large files and approved path exceptions (for example an approved GeoJSON);
+* `path` + `fingerprint` for a secret-pattern exception. The fingerprint is printed with the finding; it is a hash
+  of the line, never the value.
+
+Every entry needs a one-line `reason`. **A change to the allowlist requires review**, like any other change that
+lets data past a security control. Never allowlist a real credential: rotate it instead.
+
+GitHub secret scanning and push protection must stay enabled on the repository. The guard complements them; it
+does not replace them.

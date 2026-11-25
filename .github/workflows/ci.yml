@@ -80,3 +80,24 @@ jobs:
           ENVIRONMENT: ""
           DATABASE_URL: ""
         run: python scripts/native/smoke_test.py
+  repo-guard:
+    # Forbidden paths, blobs over 1 MB and secrets (scripts/repo_guard.py, stdlib only).
+    # Exceptions need review: .repo-guard-allow.yml. GitHub secret scanning and push
+    # protection stay enabled as well; this job does not replace them.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Commits in this pull request
+        if: github.event_name == 'pull_request'
+        run: python scripts/repo_guard.py --range "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+      - name: Commits in this push
+        if: github.event_name == 'push'
+        run: python scripts/repo_guard.py --range "${{ github.event.before }}..${{ github.sha }}"
+      - name: Entire history (pushes to main and the weekly schedule)
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule'
+        run: python scripts/repo_guard.py --all-history
