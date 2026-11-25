@@ -12,7 +12,8 @@ Modes (exactly one):
 Rules (a finding fails the run, exit code 1):
   path:<category>  a forbidden path (database dumps, SQLite files, logs, env files,
                    caches, scratch/transfer folders, validation data exports,
-                   downloaded bundles, release SQL, GeoJSON without approval)
+                   downloaded bundles, release SQL, GeoJSON without approval,
+                   Python bytecode)
   large_blob       a blob larger than 1 MB (1,000,000 bytes)
   secret:<kind>    a private key, cloud/GitHub/Slack token, URL with inline
                    credentials, or a literal password/secret/token/api_key assignment
@@ -53,6 +54,7 @@ PATH_RULES: list[tuple[str, re.Pattern]] = [
     ("path:env_file", re.compile(r"(^|/)(\.env(\.[^/]*)?|[^/]*\.env|platform\.env)$")),
     ("path:credentials_file", re.compile(r"(^|/)Local Admin Credentials\.txt$", re.I)),
     ("path:geojson", re.compile(r"\.geojson$", re.I)),        # taadeen-*.geojson included
+    ("path:python_bytecode", re.compile(r"(^|/)__pycache__/|\.py[cod]$")),
 ]
 
 

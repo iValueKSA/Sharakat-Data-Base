@@ -90,6 +90,9 @@ FORBIDDEN = {
     "Local Admin Credentials.txt": "path:credentials_file",
     "docs/x/taadeen-regions-20261102.geojson": "path:geojson",
     "maps/area.geojson": "path:geojson",
+    "pkg/__pycache__/mod.cpython-312.pyc": "path:python_bytecode",
+    "tests/__pycache__/notes.txt": "path:python_bytecode",
+    "tools/legacy.pyc": "path:python_bytecode",
 }
 
 

@@ -9,12 +9,12 @@ paths:
     reason: approved reference data read by scripts and tests (identifiers only, no personal data; decision D2 2026-11-25)
 
 large_files:
+  - path: app/static/hero-map/runtime.js
+    reason: hero map runtime bundle served by the UI (app/static/index.html:257)
   - path: app/static/media/ahsa-investment-hero.webm
     reason: dashboard hero video served by the UI
   - path: app/static/hero-map/assets/hero-survey-loop.mp4
     reason: landing hero video (MP4 fallback) served by the UI
-  - path: app/static/hero-map/assets/hero-survey-loop.webm
-    reason: landing hero video (WebM) served by the UI
   - path: docs/validation/deployment/nationwide-source-expansion/FURAS-NATIONAL-DURABLE-CAPTURE-MANIFEST-20261105.json
     reason: capture manifest read as input by tests/test_furas_capture_manifest.py and test_furas_offline_replay.py
 

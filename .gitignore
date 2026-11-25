@@ -151,3 +151,30 @@ release/**/*.sql
 # Downloaded Waha public location data (map + inventory): not ours to republish.
 /docs/validation/data/waha-source-integration/waha-public-location-map.geojson
 /docs/validation/data/waha-source-integration/waha-public-location-inventory.json
+
+# Large evidence files removed from the repository (backed up outside it): Invest Saudi
+# reconciliation snapshot and validation screenshots over 1 MB.
+/data/reconciliation/invest-saudi-snapshot-2026-10-12.json
+/docs/validation/deployment/nationwide-geographic-expansion/evidence/final-acceptance-20261104/authenticated-dashboard-1920x1080.png
+/docs/validation/deployment/nationwide-geographic-expansion/evidence/final-acceptance-20261104/dashboard-1366x768.png
+/docs/validation/deployment/nationwide-geographic-expansion/evidence/final-acceptance-20261104/dashboard-1440x900.png
+/docs/validation/deployment/nationwide-geographic-expansion/evidence/final-acceptance-20261104/dashboard-1920x1080.png
+/docs/validation/deployment/nationwide-geographic-expansion/evidence/final-acceptance-20261104/dashboard-768x900.png
+/docs/validation/deployment/nationwide-geographic-expansion/evidence/persistent-authenticated-20261104/dashboard-1366x768.png
+/docs/validation/deployment/nationwide-geographic-expansion/evidence/persistent-authenticated-20261104/dashboard-1440x900.png
+/docs/validation/deployment/nationwide-geographic-expansion/evidence/persistent-authenticated-20261104/dashboard-1920x1080.png
+/docs/validation/deployment/nationwide-geographic-expansion/evidence/persistent-authenticated-20261104/national-dashboard-1920x1080.png
+/docs/validation/deployment/nationwide-geographic-expansion/ui-evidence/city-reference-dashboard-1920x1080.png
+/docs/validation/deployment/nationwide-geographic-expansion/ui-evidence/map-504-preview/city-reference-1440x900.png
+/docs/validation/deployment/nationwide-geographic-expansion/ui-evidence/map-504-preview/city-reference-1920x1080.png
+/docs/validation/deployment/nationwide-geographic-expansion/ui-evidence/map-504-preview/no-city-reference-1440x900.png
+/docs/validation/deployment/nationwide-geographic-expansion/ui-evidence/map-504-preview/no-city-reference-1920x1080.png
+/docs/validation/deployment/nationwide-geographic-expansion/ui-evidence/national-dashboard-preview-1920x1080.png
+/docs/validation/ui-redesign/27-national-dashboard-card-removed-desktop.png
+/docs/validation/ui-redesign/29-al-ahsa-governorate-501-map.png
+/docs/validation/ui-redesign/31-national-dashboard-final-desktop.png
+/docs/validation/ui-redesign/landing/complete-landing-desktop-live.png
+/docs/validation/ui-redesign/landing/complete-landing-mobile-live.png
+/docs/validation/ui-redesign/landing/landing-complete-desktop-live.png
+/docs/validation/ui/dashboard-layout-cleanup/screenshots/dashboard-1920x1080.png
+/docs/validation/ui/video-hero/screenshots/premium-hero-irrigation-replacement-live.png
