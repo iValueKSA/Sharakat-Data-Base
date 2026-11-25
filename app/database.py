@@ -2,7 +2,7 @@ import os
 import time, logging
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
-from .models import Base
+from .models import Base  # noqa: F401 - re-exported for callers and tests
 
 DATABASE_URL=os.getenv("DATABASE_URL","").strip()
 if not DATABASE_URL:
@@ -26,5 +26,5 @@ def _log_slow_query(conn,cursor,statement,parameters,context,executemany):
     if elapsed>=float(os.getenv("SLOW_QUERY_SECONDS","1.0")):
         logger.warning("slow_database_query",extra={"duration_seconds":round(elapsed,4),"statement":statement[:500]})
 
-def init_db():
-    Base.metadata.create_all(engine)
+# No init_db/create_all here: production code never creates schema. The schema is
+# managed only by Alembic through the explicit, backup-gated migrate step.

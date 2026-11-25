@@ -189,24 +189,27 @@ def test_pid_files_round_trip(tmp_path):
 # ---------------------------------------------------------------- transfer packages
 def test_install_prefers_the_package_it_runs_from(tmp_path, monkeypatch):
     from sharakat_runtime import cli
-    monkeypatch.setattr(cli, "PROJECT_ROOT", tmp_path)
-    dump = tmp_path / "transfer" / "database" / "own.dump"
+    settings, _ = config.load_or_create(_layout(tmp_path))
+    package_root = tmp_path / "copied-package"          # the installer runs from inside a copied package
+    monkeypatch.setattr(cli, "PROJECT_ROOT", package_root)
+    dump = package_root / "transfer" / "database" / "own.dump"
     dump.parent.mkdir(parents=True)
     dump.write_bytes(b"dump")
-    (tmp_path / "transfer-manifest.json").write_text(json.dumps(
+    (package_root / "transfer-manifest.json").write_text(json.dumps(
         {"database_backup": {"path": "transfer/database/own.dump", "sha256": "ab"}}), encoding="utf-8")
-    assert cli._newest_transfer_dump() == (dump.resolve(), "ab")
+    assert cli._newest_transfer_dump(settings) == (dump.resolve(), "ab")
 
 
 def test_transfer_dump_outside_the_package_is_ignored(tmp_path, monkeypatch):
     from sharakat_runtime import cli
-    monkeypatch.setattr(cli, "PROJECT_ROOT", tmp_path)
-    package = tmp_path / "transfer" / "portable-package-1"
+    settings, _ = config.load_or_create(_layout(tmp_path))
+    monkeypatch.setattr(cli, "PROJECT_ROOT", tmp_path / "project")
+    package = config.transfer_dir(settings) / "portable-package-1"   # <home>/transfer, outside the project
     package.mkdir(parents=True)
-    (tmp_path / "secret.dump").write_bytes(b"x")
+    (package.parent.parent / "secret.dump").write_bytes(b"x")
     (package / "transfer-manifest.json").write_text(json.dumps(
         {"database_backup": {"path": "../../secret.dump", "sha256": ""}}), encoding="utf-8")
-    assert cli._newest_transfer_dump() is None
+    assert cli._newest_transfer_dump(settings) is None
 
 
 # ---------------------------------------------------------------- application changes

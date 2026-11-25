@@ -20,15 +20,17 @@ def say(message: str) -> None:
 
 
 # ------------------------------------------------------------------ install
-def _newest_transfer_dump() -> tuple[Path, str] | None:
+def _newest_transfer_dump(settings) -> tuple[Path, str] | None:
     """The transfer package's database dump, if any.
 
     When the installer runs from inside a copied transfer package (the package
     is a full project copy), its own manifest wins; otherwise the newest package
-    under transfer/ is used. The caller verifies the recorded SHA-256.
+    in the transfer folder (outside the project; see config.transfer_dir) is
+    used. The caller verifies the recorded SHA-256.
     """
+    from .config import transfer_dir
     own = PROJECT_ROOT / "transfer-manifest.json"
-    packages = sorted((PROJECT_ROOT / "transfer").glob("portable-package-*/transfer-manifest.json"), reverse=True)
+    packages = sorted(transfer_dir(settings).glob("portable-package-*/transfer-manifest.json"), reverse=True)
     for manifest in ([own] if own.is_file() else []) + packages:
         try:
             data = json.loads(manifest.read_text(encoding="utf-8-sig"))
@@ -162,6 +164,16 @@ def cmd_reset_admin_password(args) -> int:
 
 def _load_initial_data(args, settings, pg_bin) -> str:
     """Populate an empty database once. Never touches a database that has data."""
+    if args.import_sqlite:
+        # The legacy import may only initialize an empty database: refuse any data or schema.
+        populated = postgres.tables_with_rows(settings)
+        if populated:
+            raise SystemExit(f"Refusing --import-sqlite: the platform database already contains data in "
+                             f"{len(populated)} table(s) (e.g. {', '.join(populated[:5])}). "
+                             "Only an empty database can be initialized from SQLite.")
+        if not postgres.database_is_empty(settings):
+            raise SystemExit("Refusing --import-sqlite: the platform database already has a schema. "
+                             "Only an empty database can be initialized from SQLite.")
     if not postgres.database_is_empty(settings):
         if args.restore:
             raise SystemExit("The platform database already contains data; refusing to restore over it.")
@@ -175,7 +187,7 @@ def _load_initial_data(args, settings, pg_bin) -> str:
         dump = Path(args.restore).expanduser().resolve()
         postgres.restore(settings, pg_bin, dump, say)
         return f"restored backup {dump.name}"
-    package = None if args.import_sqlite else _newest_transfer_dump()
+    package = None if args.import_sqlite else _newest_transfer_dump(settings)
     if package:
         dump, digest = package
         package_root = dump.parent.parent.parent
@@ -605,7 +617,8 @@ def cmd_export_transfer(args) -> int:
     pg_bin = postgres.locate(settings)
     env = app_environment(settings, extra_path=[pg_bin])
     package_id = time.strftime("%Y%m%dT%H%M%S", time.gmtime()) + "-" + uuid.uuid4().hex[:8]
-    root = PROJECT_ROOT / "transfer" / f"portable-package-{package_id}"
+    from .config import transfer_dir
+    root = transfer_dir(settings) / f"portable-package-{package_id}"   # never inside the project
     say(f"Preparing {root}")
     snapshot_before = _snapshot(env)
     dump_rel = f"transfer/database/al-ahsa-platform-{package_id}.dump"

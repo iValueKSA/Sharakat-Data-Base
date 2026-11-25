@@ -52,7 +52,8 @@ The installer (`scripts/native/bootstrap.*` and then `python -m sharakat_runtime
 5. Generates `platform.env` with fresh secrets and creates the cluster, role and database.
 6. Loads the initial data **once, only into an empty database**, choosing in this order:
    1. `install --restore <file.dump>`
-   2. the transfer package it runs from, or the newest one under `transfer/`, with its checksum checked and its
+   2. the transfer package it runs from, or the newest one in the transfer folder (`<home>/transfer`, i.e.
+      `%LOCALAPPDATA%\Sharakat\transfer` on Windows, or `TRANSFER_DIR`), with its checksum checked and its
       record counts compared against `expected-data-manifest.json`
    3. a legacy SQLite database, only when named explicitly: `install --import-sqlite <path>` (there is no
       default path; a repo-tracked database is never picked up implicitly)
@@ -80,7 +81,7 @@ files; on Linux/macOS use `bash sharakat.sh <command>`.
 | `backup` | Immediate `pg_dump` backup into `<home>/backups` (the daily automatic backup still runs) |
 | `migrate` (`--dry-run`) | Explicit schema migration. First a `pg_dump --format=custom` to `<home>/backups/db-<UTC timestamp>-<current revision>.dump`, verified (non-empty, `pg_restore --list`, SHA-256 recorded in a `.json` beside it), then `alembic upgrade head`. Refuses if the backup or its verification fails. `--dry-run` shows the current and target revision and the backup path and changes nothing. The database URL is printed with the password masked. PostgreSQL must be running (dev mode is enough). |
 | `restore <file.dump>` | Restore into an empty installation (platform stopped). Then run `migrate` to bring the schema up to date. |
-| `export-transfer` | Package for another computer (**Prepare Transfer.bat**) |
+| `export-transfer` | Package for another computer (**Prepare Transfer.bat**). Written to `<home>/transfer/portable-package-*` (or `TRANSFER_DIR`), never inside the project folder: the package holds a database dump with business data and password hashes. |
 | `reset-admin-password [--email]` | Generates a new password for the local admin account and writes it to `Local Admin Credentials.txt`. It signs out that account's sessions and records the reset in the audit trail. Needed when restored data already contained `admin@local`: the restore keeps that account's password from the old computer. |
 | `service install` / `service uninstall` | Start at login: Task Scheduler (Windows), systemd `--user` (Linux), launchd agent (macOS) |
 | `service install --at-boot` | Start when the server boots, before anyone signs in. See [server.md](server.md). |
@@ -95,6 +96,10 @@ Edit `<home>/config/platform.env`, then restart. Keys:
   stack), `RCU_SCHEDULED_SYNC_ENABLED`
 * `WORKER_CONCURRENCY` (4), `AUTO_MIGRATE` (`false`; migrations are the explicit `migrate` step), `REDIS_ENGINE` (`auto`, `redis` or `garnet`), `PG_BIN`,
   `GARNET_EXTRA_ARGS`
+* `TRANSFER_DIR` (optional): where `export-transfer` writes packages and `install` looks for them. The default is
+  `<home>/transfer`. It must be outside the project folder (refused otherwise) and should be outside any synced
+  folder. On Linux the default is `~/.local/share/sharakat/transfer`; on a server, set it to a private folder outside
+  the release directory, for example `/var/lib/sharakat/transfer`.
 * Optional application settings passed through unchanged: `SMTP_*`, `ALERT_RECIPIENTS`, `BACKUP_RETAIN_*`,
   `SOURCE_JOB_*`, `DOCUMENT_COLLECTION_*`, `FURAS_NATIONAL_*` and the others listed in `sharakat_runtime/config.py`
 
@@ -108,7 +113,8 @@ the logs (`===== ... starting:`) have secrets masked as `[REDACTED]`.
 ## Moving from the Docker installation
 
 1. On the computer that still runs Docker: **Prepare Transfer.bat** from the *previous* release, or use an existing
-   `transfer\portable-package-*` folder.
+   `transfer\portable-package-*` folder. Copy it into this computer's transfer folder (`<home>\transfer`), or run
+   the installer from inside the copied package.
 2. On the target computer, run the installer from this release. It restores the newest package automatically,
    verifies its SHA-256 and compares the business counts with the package's `expected-data-manifest.json`. If the
    counts differ, the restore is discarded and the installer stops.

@@ -324,6 +324,20 @@ def database_is_empty(settings: Settings) -> bool:
     return count == 0
 
 
+def tables_with_rows(settings: Settings) -> list[str]:
+    """Application tables (public schema) that contain at least one row. Read-only."""
+    with _connect_app(settings) as conn:
+        tables = [row[0] for row in conn.execute(
+            "SELECT table_name FROM information_schema.tables "
+            "WHERE table_schema='public' AND table_type='BASE TABLE' ORDER BY table_name").fetchall()]
+        populated = []
+        for table in tables:
+            quoted = '"' + table.replace('"', '""') + '"'
+            if conn.execute(f"SELECT EXISTS (SELECT 1 FROM public.{quoted})").fetchone()[0]:
+                populated.append(table)
+        return populated
+
+
 # `pg_restore --list` TOC lines look like "3; 3079 16385 EXTENSION - pg_trgm"
 # and "4521; 0 0 COMMENT - EXTENSION pg_trgm".
 _EXTENSION_ENTRY = re.compile(r"^\s*\d+;\s*\d+\s+\d+\s+(EXTENSION\s+-|COMMENT\s+-\s+EXTENSION)\s")

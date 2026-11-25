@@ -75,6 +75,8 @@ class Layout:
     @property
     def attachments_dir(self) -> Path: return self.root / "attachments"
     @property
+    def transfer_dir(self) -> Path: return self.root / "transfer"     # export-transfer packages
+    @property
     def logs_dir(self) -> Path: return self.root / "logs"
     @property
     def run_dir(self) -> Path: return self.root / "run"               # pid files, state, sockets

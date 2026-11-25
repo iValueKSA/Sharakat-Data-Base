@@ -48,6 +48,31 @@ def pytest_configure(config):
             "outside the repository, or leave DATABASE_URL unset for a temporary one.")
 
 
+def _stamp_code_head(target, connection, **kwargs):
+    """Tests build schemas with create_all; record them as being at the code head.
+
+    The API refuses to start unless alembic_version equals the code head (app.schema_guard).
+    Production never calls create_all; only test schemas are created and stamped this way.
+    """
+    from sqlalchemy import text
+    from app.schema_guard import code_heads
+    connection.execute(text("CREATE TABLE IF NOT EXISTS alembic_version (version_num VARCHAR(32) NOT NULL)"))
+    if not connection.execute(text("SELECT version_num FROM alembic_version")).fetchall():
+        for head in code_heads():
+            connection.execute(text("INSERT INTO alembic_version (version_num) VALUES (:v)"), {"v": head})
+
+
+@pytest.fixture(scope="session", autouse=True)
+def test_schema():
+    """Create the session test database schema (what API startup used to do implicitly), stamped at head."""
+    from sqlalchemy import event
+    from app.database import Base, engine
+    if not event.contains(Base.metadata, "after_create", _stamp_code_head):
+        event.listen(Base.metadata, "after_create", _stamp_code_head)
+    Base.metadata.create_all(engine)
+    yield
+
+
 @pytest.fixture(autouse=True)
 def no_document_retry_delay(monkeypatch):
     """Official-source retry delays (404 and identity) are real-time waits; tests run without them."""

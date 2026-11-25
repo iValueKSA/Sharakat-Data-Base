@@ -13,7 +13,8 @@ from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select, func, or_, and_, case, exists, text, cast, String, inspect as sa_inspect
 from sqlalchemy.orm import selectinload
-from .database import init_db, SessionLocal, engine
+from .database import SessionLocal, engine
+from .schema_guard import verify_schema_revision
 from .models import Source, Opportunity, OpportunityDocument, SourceOpportunity, SourceObservation, OpportunityLocation, QualificationReview, ChangeHistory, SyncJob, SourceError, DuplicateCandidate, OpportunityConflict, FieldProvenance, SystemEvent, MergeAudit, LocationReview, TaxonomyMapping, SourceContentItem, SourceLimitation, ModonLocation, NcpProjectEvent, User, UserSession, AlertEvent, SystemSetting, AuditEvent, AssetFacilityType, OpportunityAssetFacilityType, SourceOpportunityDatasetMembership, GeographicReferenceDataset, GeographicReferenceUnit, SourceGeographicCoverage
 from .service import seed_sources, sync_source, scheduler_loop
 from .adapters import ADAPTERS, LOCATION_ACCEPTANCE_THRESHOLD
@@ -513,7 +514,7 @@ HISTORICAL_STATUSES = ["منتهية", "منتهي", "ملغاة", "ملغي", "
 
 def _geographic_reference_readiness(db):
     required_tables=("geographic_reference_datasets","geographic_reference_units")
-    if not all(sa_inspect(db.get_bind()).has_table(name) for name in required_tables):
+    if not all(sa_inspect(db.connection()).has_table(name) for name in required_tables):
         return None, {"ready":False,"reasons":["reference_schema_missing"],
                       "counts_by_level":{"region":0,"governorate":0,"city":0}}
     datasets=db.scalars(select(GeographicReferenceDataset).where(
@@ -759,7 +760,9 @@ async def lifespan(app:FastAPI):
         raise RuntimeError("Staging and production CORS_ORIGINS must contain explicit origins")
     if protected and os.getenv("BOOTSTRAP_ADMIN_PASSWORD") and len(os.getenv("BOOTSTRAP_ADMIN_PASSWORD",""))<12:
         raise RuntimeError("Initial administrator password must contain at least 12 characters")
-    if not protected:init_db()
+    # No implicit schema changes in any mode: the schema must already be at the code's
+    # migration head (explicit, backup-gated `migrate`). Otherwise refuse to start.
+    verify_schema_revision(engine)
     with SessionLocal() as db: seed_sources(db)
     task=None
     if not protected and os.getenv("SYNC_ON_STARTUP","false").lower()=="true": task=asyncio.create_task(scheduler_loop())
@@ -1358,15 +1361,19 @@ def system_status(x_admin_token:str|None=Header(default=None)):
             result["scheduler"]="ok" if last_tick else "unknown"
             result["workers"]="ok" if next(client.scan_iter(match="worker:heartbeat:*",count=1),None) else "stale"
         except Exception:result["redis"]="error"
-    backups=os.getenv("BACKUP_DIR","backups")
+    backups=os.getenv("BACKUP_DIR","").strip()
     attachment_dir=__import__("pathlib").Path(os.getenv("ATTACHMENT_DIR","data/attachments"))
     if attachment_dir.exists():
         try:result["attachments_size_bytes"]=sum(item.stat().st_size for item in attachment_dir.rglob("*") if item.is_file())
         except OSError:result["attachments_size_bytes"]=None
-    try:
-        records=sorted(__import__("pathlib").Path(backups).glob("*.json"),key=lambda p:p.stat().st_mtime,reverse=True)
-        result["last_backup"]=json.loads(records[0].read_text(encoding="utf-8")) if records else None
-    except Exception:result["last_backup"]=None
+    if not backups:
+        # Fail closed: never look in an implicit relative folder.
+        result["last_backup"]=None;result["backup_error"]="BACKUP_DIR is not set"
+    else:
+        try:
+            records=sorted(__import__("pathlib").Path(backups).glob("*.json"),key=lambda p:p.stat().st_mtime,reverse=True)
+            result["last_backup"]=json.loads(records[0].read_text(encoding="utf-8")) if records else None
+        except Exception:result["last_backup"]=None
     return result
 
 @app.get("/api/admin/schedules")
@@ -2036,7 +2043,7 @@ def data_dashboard_geography_summary(request:Request):
 def source_geographic_coverage_matrix():
     with SessionLocal() as db:
         dataset,readiness=_geographic_reference_readiness(db)
-        if not readiness["ready"] or not sa_inspect(db.get_bind()).has_table("source_geographic_coverage"):
+        if not readiness["ready"] or not sa_inspect(db.connection()).has_table("source_geographic_coverage"):
             return {"status":"NOT_ASSESSED","dataset_version":dataset.version if dataset else None,"regions":[],"sources":[]}
         regions=db.scalars(select(GeographicReferenceUnit).where(
             GeographicReferenceUnit.dataset_id==dataset.id,GeographicReferenceUnit.level=="region")

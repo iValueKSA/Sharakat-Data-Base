@@ -167,6 +167,22 @@ class Settings:
                 "dbname": (url.path or "/").lstrip("/") or DB_NAME}
 
 
+def transfer_dir(settings: Settings) -> Path:
+    """Where export-transfer writes packages and install looks for them.
+
+    TRANSFER_DIR from platform.env, else <home>/transfer (Windows:
+    %LOCALAPPDATA%\\Sharakat\\transfer). Never inside the project: packages hold a
+    database dump with business data and password hashes.
+    """
+    configured = settings.get("TRANSFER_DIR").strip()
+    path = (Path(configured).expanduser() if configured else settings.layout.transfer_dir).resolve()
+    root = PROJECT_ROOT.resolve()
+    if path == root or root in path.parents:
+        raise RuntimeError(f"The transfer folder {path} is inside the project folder. Set TRANSFER_DIR in "
+                           "platform.env to a folder outside the project (and outside any synced folder).")
+    return path
+
+
 SERVER_MODES = ("", "internal", "staging", "production")
 
 
