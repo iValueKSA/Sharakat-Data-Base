@@ -233,3 +233,36 @@ def test_cli_never_builds_transfer_paths_under_the_project():
     source = (ROOT / "sharakat_runtime" / "cli.py").read_text(encoding="utf-8")
     assert 'PROJECT_ROOT / "transfer"' not in source
     assert "transfer_dir(settings)" in source
+
+
+# ---------------------------------------------------------------- guard success is logged
+def test_guard_logs_one_info_line_with_the_revision(tmp_path, caplog):
+    import logging
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        revision = verify_schema_revision(_engine(tmp_path))
+    lines = [r.getMessage() for r in caplog.records if r.name == "uvicorn.error" and "Schema guard passed" in r.getMessage()]
+    assert lines == [f"Schema guard passed: database revision {revision} equals the code head"]
+
+
+# ---------------------------------------------------------------- ATTACHMENT_DIR fails closed
+def test_system_status_reports_missing_attachment_dir(monkeypatch):
+    from app import main
+    monkeypatch.setattr(main, "admin_auth", lambda token: None)
+    monkeypatch.delenv("ATTACHMENT_DIR", raising=False)
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    result = main.system_status(None)
+    assert result["attachments_size_bytes"] is None and result["attachment_error"] == "ATTACHMENT_DIR is not set"
+
+
+def test_no_relative_attachment_dir_default_in_code():
+    pattern = re.compile(r"getenv\(\s*[\"']ATTACHMENT_DIR[\"']\s*,\s*[\"'][^\"']+[\"']")
+    offenders = [str(path.relative_to(ROOT)) for directory in ("app", "sharakat_runtime", "scripts")
+                 for path in (ROOT / directory).rglob("*.py") if pattern.search(path.read_text(encoding="utf-8"))]
+    assert offenders == []
+
+
+def test_native_runtime_sets_attachment_dir_outside_the_repo(tmp_path):
+    settings, _ = config.load_or_create(home.Layout(tmp_path / "home"))
+    attachment_dir = Path(config.app_environment(settings)["ATTACHMENT_DIR"]).resolve()
+    assert attachment_dir == settings.layout.attachments_dir.resolve()
+    assert ROOT.resolve() not in attachment_dir.parents

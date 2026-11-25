@@ -1362,10 +1362,15 @@ def system_status(x_admin_token:str|None=Header(default=None)):
             result["workers"]="ok" if next(client.scan_iter(match="worker:heartbeat:*",count=1),None) else "stale"
         except Exception:result["redis"]="error"
     backups=os.getenv("BACKUP_DIR","").strip()
-    attachment_dir=__import__("pathlib").Path(os.getenv("ATTACHMENT_DIR","data/attachments"))
-    if attachment_dir.exists():
-        try:result["attachments_size_bytes"]=sum(item.stat().st_size for item in attachment_dir.rglob("*") if item.is_file())
-        except OSError:result["attachments_size_bytes"]=None
+    attachments=os.getenv("ATTACHMENT_DIR","").strip()
+    if not attachments:
+        # Fail closed: never measure an implicit relative folder (it would be inside the repository).
+        result["attachments_size_bytes"]=None;result["attachment_error"]="ATTACHMENT_DIR is not set"
+    else:
+        attachment_dir=__import__("pathlib").Path(attachments)
+        if attachment_dir.exists():
+            try:result["attachments_size_bytes"]=sum(item.stat().st_size for item in attachment_dir.rglob("*") if item.is_file())
+            except OSError:result["attachments_size_bytes"]=None
     if not backups:
         # Fail closed: never look in an implicit relative folder.
         result["last_backup"]=None;result["backup_error"]="BACKUP_DIR is not set"

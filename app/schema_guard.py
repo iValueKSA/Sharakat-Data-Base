@@ -8,10 +8,15 @@ only from the explicit, backup-gated migration step:
 """
 from __future__ import annotations
 
+import logging
 from functools import lru_cache
 from pathlib import Path
 
 from sqlalchemy import inspect, text
+
+# uvicorn configures "uvicorn.error" at INFO (it carries "Application startup complete");
+# the app itself configures no logging, so this is the logger that reaches api.log.
+logger = logging.getLogger("uvicorn.error")
 
 MIGRATE_HINT = "run: python -m sharakat_runtime migrate (Linux systemd deployment: deploy/migrate.sh)"
 
@@ -51,4 +56,5 @@ def verify_schema_revision(bind) -> str:
         raise SchemaRevisionError(
             f"Database schema revision {current or '[none]'} does not match the code head {expected}. "
             f"Refusing to start; {MIGRATE_HINT}.")
+    logger.info("Schema guard passed: database revision %s equals the code head", current[0])
     return current[0]
