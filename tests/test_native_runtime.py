@@ -548,3 +548,10 @@ def test_state_file_replace_gives_up_after_the_bounded_attempts(tmp_path, monkey
     with pytest.raises(PermissionError):
         supervisor.replace_with_retry(source, tmp_path / "state.json")
     assert len(calls) == supervisor.STATE_REPLACE_ATTEMPTS
+
+
+def test_setup_launcher_installs_then_starts_dev_mode():
+    from sharakat_runtime import cli
+    assert 'bootstrap.ps1" install --dev' in (ROOT / "Setup Platform.bat").read_text(encoding="ascii")
+    assert cli.build_parser().parse_args(["install", "--dev"]).dev is True
+    assert cli.build_parser().parse_args(["install"]).dev is False          # servers keep the plain install

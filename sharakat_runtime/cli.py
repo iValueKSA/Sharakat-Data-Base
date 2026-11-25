@@ -119,7 +119,7 @@ def cmd_install(args) -> int:
     if args.no_start:
         say("Installation complete. Start the platform with the Start Platform launcher.")
         return 0
-    return cmd_start(argparse.Namespace(no_browser=args.no_browser))
+    return cmd_start(argparse.Namespace(no_browser=args.no_browser, dev=bool(getattr(args, "dev", False))))
 
 
 def _account_exists(settings, email: str) -> bool:
@@ -773,6 +773,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Import this legacy SQLite database (explicit path; there is no default)")
     source.add_argument("--fresh", action="store_true", help="Start with an empty database")
     p.add_argument("--no-start", action="store_true")
+    p.add_argument("--dev", action="store_true", help="After installing, start in dev mode (API only; no worker, no scheduler)")
     p.add_argument("--no-browser", action="store_true")
     p.set_defaults(func=cmd_install)
     dev_help = "Dev mode: start only PostgreSQL, Redis and the API (no worker, no scheduler, no migrations)"

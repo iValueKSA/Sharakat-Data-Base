@@ -69,7 +69,7 @@ Re-running the installer is safe. It reuses settings, binaries and the database,
 
 **Workstation launchers start dev mode.** **Start Platform.bat** and **Restart Platform.bat** start PostgreSQL,
 Redis/Garnet and the API only: no worker, no scheduler, no background syncs. Full mode (worker and scheduler) is
-only **Start Platform (Full - worker and scheduler).bat**. It prints a warning and asks you to type `FULL` first,
+only **Start Platform (Full - worker and scheduler).bat**. **Setup Platform.bat** (`install --dev`) also starts dev mode when the install finishes. It prints a warning and asks you to type `FULL` first,
 because the scheduler syncs every due source and writes to this computer's database.
 
 **Removal reconciliation is off on workstations.** The native runtime sets `SYNC_REMOVAL_RECONCILIATION_ENABLED=false`.
