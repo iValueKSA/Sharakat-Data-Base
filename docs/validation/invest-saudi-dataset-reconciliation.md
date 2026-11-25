@@ -1,6 +1,6 @@
 # Invest Saudi dataset reconciliation
 
-Snapshot date: **2026-10-12** (Asia/Amman). Collection used the four public REST endpoints with `GET`, `page`, and `per_page=100`. All 27 page requests succeeded, pagination completed, and each endpoint's reported total matched its collected row count. Full raw payloads: [`data/reconciliation/invest-saudi-snapshot-2026-10-12.json`](../../data/reconciliation/invest-saudi-snapshot-2026-10-12.json).
+Snapshot date: **2026-10-12** (Asia/Amman). Collection used the four public REST endpoints with `GET`, `page`, and `per_page=100`. All 27 page requests succeeded, pagination completed, and each endpoint's reported total matched its collected row count. Full raw payloads: (evidence file removed from the public repository on 2026-11-25; preserved in the local, non-uploaded backup).
 
 ## Dataset Inventory
 

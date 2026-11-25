@@ -66,7 +66,7 @@ The deterministic Playwright matrix stubs OSM tiles while checking map geometry,
 
 Screenshots for the City-present and City-absent runs are stored in `ui-evidence/`, including dashboard, Opportunities, and map captures at the sizes above where listed. Example captures:
 
-- [City dashboard, 1920×1080](ui-evidence/city-reference-dashboard-1920x1080.png)
+- City dashboard, 1920×1080 (evidence file removed from the public repository on 2026-11-25; preserved in the local, non-uploaded backup)
 - [City dashboard, 1366×768](ui-evidence/city-reference-dashboard-1366x768.png)
 - [City dashboard, 390×844](ui-evidence/city-reference-dashboard-390x844.png)
 - [City Opportunities, 1920×1080](ui-evidence/city-reference-opportunities-1920x1080.png)

@@ -1,6 +1,6 @@
 # Invest Saudi dataset inventory
 
-Inventory snapshot fetched **2026-10-12** from the public site. All four endpoints are public WordPress REST API collections. Collection used HTTP `GET` with `page` and `per_page=100`; no server-side filters were applied. Each request page was saved, and each endpoint's reported total matched collected rows. The complete payload is preserved in [`data/reconciliation/invest-saudi-snapshot-2026-10-12.json`](../../data/reconciliation/invest-saudi-snapshot-2026-10-12.json).
+Inventory snapshot fetched **2026-10-12** from the public site. All four endpoints are public WordPress REST API collections. Collection used HTTP `GET` with `page` and `per_page=100`; no server-side filters were applied. Each request page was saved, and each endpoint's reported total matched collected rows. The complete payload is preserved in (evidence file removed from the public repository on 2026-11-25; preserved in the local, non-uploaded backup).
 
 The schema inspection found no lifecycle/status or publication fields in any collection. Therefore “active” and “inactive” cannot be counted from these payloads; returned rows are simply public API rows. No language field or language parameter was exposed. Investment Projects contains 95 Arabic-script titles, but this does not establish a separate Arabic-language representation.
 

@@ -22,6 +22,6 @@ The before-change and after-change live readings match: total **566**, active **
 ## Evidence
 
 - [Live Playwright measurements and assertions](live-playwright-results.json)
-- [1920×1080 screenshot](screenshots/dashboard-1920x1080.png)
+- 1920×1080 screenshot (evidence file removed from the public repository on 2026-11-25; preserved in the local, non-uploaded backup)
 - [1366×768 screenshot](screenshots/dashboard-1366x768.png)
 - [390×844 screenshot](screenshots/dashboard-390x844.png)

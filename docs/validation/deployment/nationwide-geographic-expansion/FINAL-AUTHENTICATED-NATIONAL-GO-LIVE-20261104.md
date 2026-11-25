@@ -21,7 +21,7 @@ The preview API ran on a temporary local port with national flags enabled only i
 - Dashboard region filter updated its total and chart. The national map loaded, and the Eastern Province filter propagated to a map total of **975** with five rendered markers.
 - Al-Ahsa API/dashboard/CSV/XLSX parity remains **518 / 518 / 518 / 518** from the post-deploy preview. No current signed-in browser export download was completed.
 
-Desktop preview captures: [national opportunities](ui-evidence/national-opportunities-preview-1920x1080.png), [national dashboard and map](ui-evidence/national-dashboard-preview-1920x1080.png). These were captured before the RCU drift described below and are not evidence of final responsive or drilldown acceptance.
+Desktop preview captures: [national opportunities](ui-evidence/national-opportunities-preview-1920x1080.png), national dashboard and map (evidence file removed from the public repository on 2026-11-25; preserved in the local, non-uploaded backup). These were captured before the RCU drift described below and are not evidence of final responsive or drilldown acceptance.
 
 ## RCU drift observed during acceptance
 

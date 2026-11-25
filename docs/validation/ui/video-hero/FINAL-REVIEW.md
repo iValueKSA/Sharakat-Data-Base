@@ -55,7 +55,7 @@ Reduced-motion mode leaves the video paused, does not attach the video source, a
 - `video-hero-playwright.json` — live browser results and five viewport measurements.
 - `video-hero-performance.json` — prior/current local performance measurements.
 - `video-hero-comparison.json` — map removal and replacement-scene comparison.
-- `screenshots/premium-hero-irrigation-replacement-live.png`
+- (evidence file removed from the public repository on 2026-11-25; preserved in the local, non-uploaded backup)
 - `screenshots/premium-hero-road-replacement-live.png`
 - `screenshots/premium-hero-390x844.png`
 
