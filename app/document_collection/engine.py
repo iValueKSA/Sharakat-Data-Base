@@ -28,7 +28,7 @@ from . import not_found
 from .not_found import RunGuard
 from .pdf_text import BOOKLET_PHRASES, CONTRACT_PHRASES, check_first_pages
 from .publication import AUTO_CATEGORIES, BOOKLET, DRAFT_CONTRACT
-from .registry import adapter_for
+from .registry import adapter_for, ssl_context_for
 from .verifier import SafeURLVerifier
 
 
@@ -108,9 +108,15 @@ def _build_context(db, source_record_id: int) -> tuple[SourceOpportunityContext,
     source = db.get(Source, row.source_id)
     if source is None:
         raise LookupError("SOURCE_NOT_FOUND")
-    if not source.source_key or adapter_for(source.source_key) is None:
+    adapter = adapter_for(source.source_key) if source.source_key else None
+    if adapter is None:
         raise LookupError("SOURCE_DOCUMENT_ADAPTER_NOT_CONFIGURED")
-    if not row.source_opportunity_id or not row.source_url:
+    raw_data = row.raw_data_json if isinstance(row.raw_data_json, dict) else {}
+    # An adapter may name the official page to fetch (KFU publishes notices on one listing
+    # page, without item URLs). Without that hook the stored source URL is used, as before.
+    resolve_page = getattr(adapter, "official_page_url", None)
+    page_url = resolve_page(row.source_url, raw_data) if resolve_page else row.source_url
+    if not row.source_opportunity_id or not page_url:
         raise ValueError("SOURCE_PROVIDER_ID_OR_OFFICIAL_PAGE_MISSING")
     master = db.get(Opportunity, row.master_opportunity_id) if row.master_opportunity_id is not None else None
     if master is None or master.merged_into_id is not None:
@@ -118,10 +124,10 @@ def _build_context(db, source_record_id: int) -> tuple[SourceOpportunityContext,
     context = SourceOpportunityContext(
         source_id=source.id, source_key=source.source_key, source_name=source.source_name_ar,
         source_record_id=row.id, provider_opportunity_id=row.source_opportunity_id,
-        source_opportunity_url=row.source_url, master_opportunity_id=master.id,
+        source_opportunity_url=page_url, master_opportunity_id=master.id,
         master_merged=master.merged_into_id is not None, source_base_url=source.base_url,
         source_opportunities_url=source.opportunities_url,
-        raw_data=row.raw_data_json if isinstance(row.raw_data_json, dict) else {}, raw_status=row.raw_status)
+        raw_data=raw_data, raw_status=row.raw_status)
     return context, source, row, master
 
 
@@ -134,6 +140,11 @@ def _identity_key(context: SourceOpportunityContext, observation: DocumentObserv
         stable = f"page-fallback:{observation.document_category}"
     return _json_hash({"source": context.source_key, "provider_opportunity_id": context.provider_opportunity_id,
                        "stable_document_identity": stable})
+
+
+def _parser_version(source_key: str) -> str:
+    adapter = adapter_for(source_key)
+    return getattr(adapter, "parser_version", None) or "furas-docs-1.0.0"
 
 
 def _route_scope(url: str, provider_opportunity_id: str) -> str:
@@ -210,7 +221,7 @@ def _track_identity_mismatch(session_factory, *, run_id: int, context: SourceOpp
                             event_type="PUBLISHED_DOCUMENT_IDENTITY_MISMATCH", outcome="REVIEW_REQUIRED",
                             evidence={**evidence, "reason_codes": ["IDENTITY_MISMATCH_ON_REFRESH"],
                                       "document_ids": [document.id for document in documents]},
-                            parser_version="furas-docs-1.0.0")
+                            parser_version=_parser_version(context.source_key))
 
 
 def _semantic_snapshot(observation: DocumentObservation, link_status: str, selected_url: str | None,
@@ -304,7 +315,7 @@ def _count_definitive_failure(db, *, run_id: int, context: SourceOpportunityCont
                             evidence={**evidence, "document_id": document.id, "reason_codes": ["SUSPECTED_WITHDRAWN"],
                                       "definitive_failure_count": state.definitive_failure_count,
                                       "first_definitive_failure_at": first_failure.isoformat()},
-                            parser_version="furas-docs-1.0.0")
+                            parser_version=_parser_version(context.source_key))
         db.add(AuditEvent(user_id=None, event_type="DOCUMENT_SUSPECTED_WITHDRAWN",
                           entity_type="opportunity_document", entity_id=str(document.id), before_json=None,
                           after_json={"verification_state": "SUSPECTED_WITHDRAWN", "publication_status": document.publication_status},
@@ -347,7 +358,7 @@ def _set_failure_for_prior_candidates(session_factory, *, run_id: int, context: 
         _track_published_failures(db, run_id=run_id, context=context, outcome=outcome, evidence=evidence, now=now)
         _verification_event(db, run_id=run_id, candidate_id=None, context=context,
                             event_type="SOURCE_PAGE_RECHECK", outcome=outcome,
-                            evidence=evidence, parser_version="furas-docs-1.0.0")
+                            evidence=evidence, parser_version=_parser_version(context.source_key))
         candidates = db.scalars(select(DocumentCandidate).where(
             DocumentCandidate.source_opportunity_id == context.source_record_id,
             DocumentCandidate.review_status != "REJECTED").order_by(DocumentCandidate.document_version.desc())).all()
@@ -397,7 +408,7 @@ def _record_processing_failure(session_factory, *, run_id: int, source_opportuni
             evidence["error_code"] = error_code[:200]
         _verification_event(db, run_id=run_id, candidate_id=None, context=context,
             event_type="COLLECTION_RECORD_FAILURE", outcome="PROCESSING_ERROR",
-            evidence=evidence, parser_version="furas-docs-1.0.0")
+            evidence=evidence, parser_version=_parser_version(context.source_key))
         db.add(AuditEvent(user_id=None, event_type="DOCUMENT_COLLECTION_RECORD_FAILED",
             entity_type="source_opportunity", entity_id=str(source_opportunity_id),
             after_json=evidence, request_metadata={"actor": "document_collection_engine",
@@ -615,7 +626,19 @@ def _fetch_confirmed_page(verifier, adapter, context):
     for attempt in (0, 1):
         page = verifier.verify(context.source_opportunity_url, allowed_hosts=adapter.allowed_hosts,
                                expected_kind="PAGE", expected_provider_id=context.provider_opportunity_id)
-        if page.outcome == "PAGE_IDENTITY_UNVERIFIED":
+        if (page.outcome == "PAGE_IDENTITY_UNVERIFIED" and getattr(adapter, "identity_from_page_body", False)
+                and page.status_code == 200 and page.body):
+            # No per-opportunity route on this source: the adapter corroborates the exact
+            # opportunity inside the official page body, or raises IdentityNotCorroborated.
+            try:
+                observations = adapter.discover(context, page)
+                mismatch = False
+                page.outcome = "CONFIRMED_OFFICIAL_PAGE"
+                page.evidence = {**page.evidence, "identity_basis": "ADAPTER_PAGE_BODY",
+                                 "provider_reference": context.provider_opportunity_id}
+            except IdentityNotCorroborated:
+                mismatch, observations = True, None
+        elif page.outcome == "PAGE_IDENTITY_UNVERIFIED":
             mismatch, observations = True, None
         elif page.outcome == "CONFIRMED_OFFICIAL_PAGE":
             try:
@@ -670,7 +693,7 @@ def _process_one(session_factory, *, run_id: int, source_opportunity_id: int,
                             evidence={"http_status": page.status_code, "content_type": page.content_type,
                                       "final_url": page.final_url, "redirect_chain": page.redirect_chain,
                                       "page_sha256": hashlib.sha256(page.body).hexdigest()},
-                            after_hash=hashlib.sha256(page.body).hexdigest(), parser_version="furas-docs-1.0.0")
+                            after_hash=hashlib.sha256(page.body).hexdigest(), parser_version=_parser_version(context.source_key))
     results = []
     composite_booklet_seen = False
     for observation in observations:
@@ -699,7 +722,10 @@ def _process_one(session_factory, *, run_id: int, source_opportunity_id: int,
                                                        "final_url": direct.final_url, "content_type": direct.content_type,
                                                        "redirect_chain": direct.redirect_chain, **direct.evidence}
             if direct.outcome == "CONFIRMED_DOCUMENT":
-                verification_evidence["direct_link"]["route_scope"] = _route_scope(direct.final_url, context.provider_opportunity_id)
+                scope = getattr(adapter, "route_scope", None)
+                verification_evidence["direct_link"]["route_scope"] = (
+                    scope(direct.final_url, context, observation) if scope
+                    else _route_scope(direct.final_url, context.provider_opportunity_id))
                 family = (observation.evidence.get("category_hint")
                           if observation.document_category == "UNKNOWN_DOCUMENT_TYPE" else observation.document_category)
                 phrases = _FIRST_PAGE_PHRASES.get(family)
@@ -802,7 +828,6 @@ def collect_allowlisted(source_opportunity_ids: list[int], *, session_factory=Se
         ids.append(value)
     duplicate_allowlist_count = len(ids) - len(set(ids))
     ids = list(dict.fromkeys(ids))
-    verifier = verifier or SafeURLVerifier()
     guard = guard or RunGuard()
     # Preflight the single source namespace and lock it so multiple workers cannot
     # concurrently run this source's bounded collector.
@@ -813,6 +838,7 @@ def collect_allowlisted(source_opportunity_ids: list[int], *, session_factory=Se
             context, _s, _r, _m = _build_context(db, source_record_id)
             if context.source_id != source_id or context.source_key != source_key:
                 raise ValueError("A collection batch must contain one configured source namespace")
+    verifier = verifier or SafeURLVerifier(ssl_context=ssl_context_for(source_key))
     with _source_lock(source_id, session_factory):
         if resume_run_id is None:
             with session_factory() as db, db.begin():

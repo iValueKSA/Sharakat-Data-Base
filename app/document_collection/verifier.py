@@ -92,8 +92,12 @@ def _retry_after_seconds(value: str | None) -> int | None:
 
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     """TLS connection pinned to an address that was checked immediately before connect."""
-    def __init__(self, host: str, port: int, pinned_ip: str, timeout: float):
-        super().__init__(host, port=port, timeout=timeout, context=ssl.create_default_context())
+    def __init__(self, host: str, port: int, pinned_ip: str, timeout: float, context: ssl.SSLContext | None = None):
+        # A source-scoped context (app.tls) must still verify certificates and hostnames.
+        context = context or ssl.create_default_context()
+        if context.verify_mode != ssl.CERT_REQUIRED or not context.check_hostname:
+            raise ValueError("TLS verification cannot be disabled")
+        super().__init__(host, port=port, timeout=timeout, context=context)
         self._pinned_ip = pinned_ip
         self.phase = "TCP_CONNECT"
 
@@ -110,7 +114,7 @@ class SafeURLVerifier:
                  max_page_bytes: int = 2_000_000, max_document_bytes: int = MAX_DOCUMENT_BYTES,
                  request_interval_seconds: float = 0.75, max_timeout_retries: int = 2,
                  retry_backoff_seconds: float = 2.0, not_found_retry_delay_seconds: float | None = None,
-                 resolver=None):
+                 resolver=None, ssl_context: ssl.SSLContext | None = None):
         self.timeout_seconds = min(max(float(timeout_seconds), 1.0), MAX_TIMEOUT_SECONDS)
         self.max_redirects = min(max(int(max_redirects), 0), 6)
         self.max_page_bytes = min(max(int(max_page_bytes), 4096), 4_000_000)
@@ -123,6 +127,7 @@ class SafeURLVerifier:
         self.persistent_404_count = 0
         self.request_interval_seconds = min(max(float(request_interval_seconds), 0.0), 5.0)
         self.resolver = resolver or socket.getaddrinfo
+        self.ssl_context = ssl_context          # None: system default trust (unchanged behavior)
         self.circuits = _CircuitBreakers()
         self._count_lock = threading.Lock()
         self.http_attempts = 0          # every HTTP request sent, redirects included
@@ -242,7 +247,9 @@ class SafeURLVerifier:
                 return PageCapture(0, current, "", b"", chain, "CIRCUIT_OPEN",
                                    {"retry_after_seconds": remaining, "error_class": "SourceCircuitOpen"})
             _RATE_GATE.wait(host, self.request_interval_seconds)
-            connection = _PinnedHTTPSConnection(host, parts.port or 443, pinned_ip, self.timeout_seconds)
+            # The default call is unchanged; a source-scoped context is passed only when set.
+            connection = _PinnedHTTPSConnection(host, parts.port or 443, pinned_ip, self.timeout_seconds,
+                                                **({"context": self.ssl_context} if self.ssl_context else {}))
             connection.phase = "HTTP_REQUEST"
             # Official URLs may carry raw Arabic filenames; HTTP request targets must be
             # ASCII, so percent-encode (already-encoded sequences are kept as they are).

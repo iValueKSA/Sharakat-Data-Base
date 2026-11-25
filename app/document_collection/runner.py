@@ -31,7 +31,7 @@ from .engine import MAX_ALLOWLIST_SIZE, collect_allowlisted
 from .engine import finalize_not_found_for_runs, rolled_back_session_factory
 from .not_found import RunGuard
 from .publication import RunBudget, process_candidate
-from .registry import adapter_for
+from .registry import adapter_for, ssl_context_for
 from .verifier import SafeURLVerifier
 
 SESSION_EVENT = "DOCUMENT_COLLECTION_RUNNER_SESSION"
@@ -117,7 +117,8 @@ def _run(*, source_key: str, targets: list[int], dry_run: bool, deadline_seconds
                 "reason": "DOCUMENT_COLLECTION_ENGINE_ENABLED, _MANUAL_ENABLED and _STAGING_ENABLED must all be true"}
     started = time.monotonic()
     deadline = started + max(1.0, float(deadline_seconds))
-    verifier = verifier or SafeURLVerifier(timeout_seconds=request_timeout, request_interval_seconds=rate_interval)
+    verifier = verifier or SafeURLVerifier(timeout_seconds=request_timeout, request_interval_seconds=rate_interval,
+                                           ssl_context=ssl_context_for(source_key))
     budget = RunBudget()
     guard = RunGuard()
     # Dry-run evaluates every gate as if auto-publication were enabled for this one

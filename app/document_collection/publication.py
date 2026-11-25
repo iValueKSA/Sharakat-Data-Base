@@ -134,6 +134,12 @@ def evaluate_candidate(db, candidate: DocumentCandidate, policy: AutoPublishPoli
         codes.append("NOT_OPPORTUNITY_SCOPED")
     _add(gates, "G1_SOURCE_RECORD", reasons, codes)
 
+    # G0 a source adapter can rule out automatic publication outright (review only),
+    # whatever the environment policy says.
+    source_adapter = adapter_for(source.source_key) if source is not None else None
+    if source_adapter is not None and not getattr(source_adapter, "auto_publication_allowed", True):
+        _add(gates, "G0_SOURCE_AUTO_PUBLICATION", reasons, ["SOURCE_AUTO_PUBLICATION_DISABLED"])
+
     # G4 access level first: G2/G3 depend on whether the link is a direct file.
     codes = []
     level, level_reasons = derive_investor_access_level(candidate, evidence)
