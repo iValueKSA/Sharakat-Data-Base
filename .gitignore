@@ -147,3 +147,7 @@ release/**/*.sql
 /docs/validation/deployment/nationwide-geographic-expansion/evidence/taadeen-governorates-20261102.geojson
 /docs/validation/deployment/nationwide-geographic-expansion/evidence/taadeen-regions-20261102.geojson
 /docs/validation/deployment/nationwide-geographic-expansion/evidence/geosa-boundary-acquisition-20261109/taadeen-rest-crs-metadata-20261109.json
+
+# Downloaded Waha public location data (map + inventory): not ours to republish.
+/docs/validation/data/waha-source-integration/waha-public-location-map.geojson
+/docs/validation/data/waha-source-integration/waha-public-location-inventory.json
