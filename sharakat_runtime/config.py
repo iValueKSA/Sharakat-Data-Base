@@ -33,6 +33,10 @@ DEFAULTS = {
     # Migrations are an explicit, backup-gated step (`migrate`). Only an operator
     # who sets AUTO_MIGRATE=true gets them on start, and then with a warning.
     "AUTO_MIGRATE": "false",
+    # A workstation sync (often from a non-Saudi network) must never mark records removed or
+    # withdrawn; it may still record observations and missing counters. Production enables it
+    # explicitly as a release decision (docs/runbooks/deployment.md).
+    "SYNC_REMOVAL_RECONCILIATION_ENABLED": "false",
     "BOOTSTRAP_ADMIN_EMAIL": "admin@local",
 }
 GENERATED_SECRETS = ("POSTGRES_PASSWORD", "POSTGRES_SUPERUSER_PASSWORD", "REDIS_PASSWORD",
@@ -50,7 +54,7 @@ PASS_THROUGH = (
     "DOCUMENT_AUTO_PUBLISH_ENABLED", "DOCUMENT_AUTO_PUBLISH_SOURCES", "DOCUMENT_AUTO_PUBLISH_MAX_PER_RUN",
     "DOCUMENT_REFRESH_SCHEDULE_ENABLED",
     "LOCATION_ACCEPTANCE_THRESHOLD", "DQ_RUN_RETENTION_DAYS", "DQ_RUN_RETENTION_MAX_RUNS",
-    "PORTABLE_TRANSFER_TEST_MODE",
+    "PORTABLE_TRANSFER_TEST_MODE", "SYNC_REMOVAL_RECONCILIATION_ENABLED",
 )
 
 

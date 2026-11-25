@@ -36,6 +36,28 @@ WORKER_DISABLED_ENV = "SHARAKAT_WORKER_DISABLED"
 WORKER_DISABLED_DEV = "dev-mode"
 
 
+STATE_REPLACE_ATTEMPTS = 5
+STATE_REPLACE_BACKOFF_SECONDS = 0.1
+
+
+def replace_with_retry(source, target, *, attempts: int = STATE_REPLACE_ATTEMPTS,
+                       backoff: float = STATE_REPLACE_BACKOFF_SECONDS) -> None:
+    """Atomic replace that tolerates a transient Windows lock on the target.
+
+    On Windows os.replace fails with PermissionError while another process (e.g. `start` or
+    `status` polling the state file) has the target open. That is momentary, not a startup
+    failure: retry a bounded number of times, then raise.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            source.replace(target)
+            return
+        except PermissionError:
+            if attempt == attempts:
+                raise
+            time.sleep(backoff * attempt)
+
+
 def app_children(mode: str) -> tuple[str, ...]:
     """Application processes the supervisor owns in each mode."""
     return ("api",) if mode == MODE_DEV else ("api", "worker", "scheduler")
@@ -78,7 +100,7 @@ class Supervisor:
         self.state["pid"] = os.getpid()
         temporary = self.layout.state_file.with_suffix(".tmp")
         temporary.write_text(json.dumps(self.state, indent=2, ensure_ascii=False), encoding="utf-8")
-        temporary.replace(self.layout.state_file)
+        replace_with_retry(temporary, self.layout.state_file)
 
     def log(self, message: str) -> None:
         line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {message}"

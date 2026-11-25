@@ -464,11 +464,15 @@ def test_readiness_reports_the_worker_as_intentionally_disabled_only_in_dev_mode
     assert client.get("/health/ready").json()["checks"]["worker"] != "disabled_dev_mode"
 
 
-def test_dev_launcher_starts_dev_mode_and_default_launcher_is_unchanged():
-    dev = (ROOT / "Start Platform (Dev).bat").read_text(encoding="ascii")
-    assert "bootstrap.ps1\" start --dev" in dev
-    default = (ROOT / "Start Platform.bat").read_text(encoding="ascii")
-    assert "bootstrap.ps1\" start\n" in default.replace("\r\n", "\n") and "--dev" not in default
+def test_workstation_launchers_start_dev_mode_and_full_mode_needs_explicit_confirmation():
+    for name, command in (("Start Platform (Dev).bat", 'bootstrap.ps1" start --dev'),
+                          ("Start Platform.bat", 'bootstrap.ps1" start --dev'),
+                          ("Restart Platform.bat", 'bootstrap.ps1" restart --dev')):
+        assert command in (ROOT / name).read_text(encoding="ascii"), name
+    full = (ROOT / "Start Platform (Full - worker and scheduler).bat").read_text(encoding="ascii").replace("\r\n", "\n")
+    assert 'bootstrap.ps1" start\n' in full and "--dev" not in full
+    assert "WARNING" in full and full.index("WARNING") < full.index("bootstrap.ps1")
+    assert 'if /i not "%CONFIRM%"=="FULL"' in full                     # cancels unless FULL is typed
 
 
 # ---------------------------------------------------------------- secrets on command lines and in logs
@@ -509,3 +513,38 @@ def test_garnet_password_is_in_an_owner_only_config_file_not_on_the_command_line
     settings.values["REDIS_PASSWORD"] = "rotated-value"
     redis_server.Engine("garnet", Path("GarnetServer.exe"), {}).command(settings)
     assert json.loads(conf.read_text(encoding="utf-8"))["Password"] == "rotated-value"
+
+
+# ---------------------------------------------------------------- state file replace retry (Windows lock)
+def test_state_file_replace_retries_a_transient_permission_error(tmp_path, monkeypatch):
+    from sharakat_runtime import supervisor
+    monkeypatch.setattr(supervisor.time, "sleep", lambda seconds: None)
+    source, target = tmp_path / "state.tmp", tmp_path / "state.json"
+    source.write_text("new", encoding="utf-8"); target.write_text("old", encoding="utf-8")
+    real_replace, calls = type(source).replace, []
+
+    def flaky(self, other):
+        calls.append(1)
+        if len(calls) < 3:
+            raise PermissionError(13, "Access is denied")
+        return real_replace(self, other)
+
+    monkeypatch.setattr(type(source), "replace", flaky)
+    supervisor.replace_with_retry(source, target)
+    assert len(calls) == 3 and target.read_text(encoding="utf-8") == "new"
+
+
+def test_state_file_replace_gives_up_after_the_bounded_attempts(tmp_path, monkeypatch):
+    from sharakat_runtime import supervisor
+    monkeypatch.setattr(supervisor.time, "sleep", lambda seconds: None)
+    source = tmp_path / "state.tmp"; source.write_text("new", encoding="utf-8")
+    calls = []
+
+    def locked(self, other):
+        calls.append(1)
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(type(source), "replace", locked)
+    with pytest.raises(PermissionError):
+        supervisor.replace_with_retry(source, tmp_path / "state.json")
+    assert len(calls) == supervisor.STATE_REPLACE_ATTEMPTS

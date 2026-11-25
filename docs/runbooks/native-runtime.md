@@ -67,13 +67,23 @@ Re-running the installer is safe. It reuses settings, binaries and the database,
 
 ## Daily operation
 
+**Workstation launchers start dev mode.** **Start Platform.bat** and **Restart Platform.bat** start PostgreSQL,
+Redis/Garnet and the API only: no worker, no scheduler, no background syncs. Full mode (worker and scheduler) is
+only **Start Platform (Full - worker and scheduler).bat**. It prints a warning and asks you to type `FULL` first,
+because the scheduler syncs every due source and writes to this computer's database.
+
+**Removal reconciliation is off on workstations.** The native runtime sets `SYNC_REMOVAL_RECONCILIATION_ENABLED=false`.
+Even in full mode, a sync records observations and missing counters but never marks a record removed or
+withdrawn; the run reports "removal reconciliation disabled". A sync from a workstation, often on a non-Saudi
+network, is not evidence that an opportunity left its source.
+
 All commands work the same on every OS. On Windows use `scripts\native\bootstrap.ps1 <command>` or the `.bat`
 files; on Linux/macOS use `bash sharakat.sh <command>`.
 
 | Command | Purpose |
 |---|---|
 | `start` / `stop` / `restart` | Start, or stop gracefully. `stop` lets running jobs finish for up to 2 minutes. Data is kept. |
-| `start --dev` / `restart --dev` (**Start Platform (Dev).bat**) | Dev mode: PostgreSQL, Redis/Garnet and the API only. No Celery worker, no scheduler (beat), no migrations, so nothing syncs, collects or writes in the background. `/health/ready` reports `worker: disabled_dev_mode` with `mode: dev`. `status` shows the mode; `stop` works for both modes. |
+| `start --dev` / `restart --dev` (**Start Platform.bat**, **Restart Platform.bat**, **Start Platform (Dev).bat**) | Dev mode: PostgreSQL, Redis/Garnet and the API only. No Celery worker, no scheduler (beat), no migrations, so nothing syncs, collects or writes in the background. `/health/ready` reports `worker: disabled_dev_mode` with `mode: dev`. `status` shows the mode; `stop` works for both modes. |
 | `status` (`--json`) | Components and `/health/ready` |
 | `verify` | Read-only checks: health, worker ping, migrations at head, admin account, data-quality gates, DB/Redis not exposed on the network. Report saved in `logs/`. |
 | `doctor` | Machine prerequisites, free ports, installed binaries |

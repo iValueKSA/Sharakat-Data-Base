@@ -46,6 +46,10 @@ including HTTPS, start at boot and external databases, use the native runtime's 
    * exact `CORS_ORIGINS`
    * `FORWARDED_ALLOW_IPS=127.0.0.1`
    * `BACKUP_DIR=/var/lib/sharakat/backups`
+   * `SYNC_REMOVAL_RECONCILIATION_ENABLED`: **an explicit release decision**. `true` lets confirmed
+     repeated misses (guarded by the population-drop and second-scan checks) mark records removed from
+     source; `false` records misses only. Unset means `true` in the application. Native workstations
+     always run with `false`. Record the chosen value in the release log.
    * `ATTACHMENT_DIR=/var/lib/sharakat/attachments`
    * the bootstrap admin
    * SMTP settings

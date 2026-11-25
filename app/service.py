@@ -210,7 +210,16 @@ def store_ncp_portal_observations(db,record,raw):
         else:observation.last_seen_at=now
     return new_observation
 
+def removal_reconciliation_enabled() -> bool:
+    """Marking records removed/withdrawn after repeated misses. Default true (production keeps its
+    behavior); the native Windows dev runtime sets SYNC_REMOVAL_RECONCILIATION_ENABLED=false so a
+    workstation sync (e.g. from a non-Saudi network) can never remove anything."""
+    return os.getenv("SYNC_REMOVAL_RECONCILIATION_ENABLED", "true").strip().casefold() in {"1", "true", "yes", "on"}
+
+REMOVAL_RECONCILIATION_DISABLED = "removal reconciliation disabled"
+
 def reconcile_investsaudi_memberships(db,source,seen_by_dataset,checked_at):
+    enabled=removal_reconciliation_enabled()
     rows=db.scalars(select(SourceOpportunityDatasetMembership).join(SourceOpportunity).where(
         SourceOpportunity.source_id==source.id,SourceOpportunityDatasetMembership.is_current.is_(True))).all()
     newly_removed=set()
@@ -219,7 +228,7 @@ def reconcile_investsaudi_memberships(db,source,seen_by_dataset,checked_at):
         if membership.source_opportunity_id in seen:
             membership.missing_successful_checks=0;membership.last_seen_at=checked_at;continue
         membership.missing_successful_checks=(membership.missing_successful_checks or 0)+1
-        if membership.missing_successful_checks>=max(1,int(source.missing_confirmation_threshold or 3)):
+        if enabled and membership.missing_successful_checks>=max(1,int(source.missing_confirmation_threshold or 3)):
             membership.is_current=False
             newly_removed.add(membership.source_opportunity_id)
     return len(newly_removed)
@@ -1126,13 +1135,14 @@ def reconcile_missing_records(db:Session,source:Source,seen_external_ids:set[str
     # conditional on a Master link; SourceOpportunity history is not.
     existing=db.scalars(select(SourceOpportunity).where(SourceOpportunity.source_id==source.id)).all()
     threshold=max(1,int(source.missing_confirmation_threshold or 3))
+    enabled=removal_reconciliation_enabled()
     removed=[]
     for row in existing:
         if row.source_opportunity_id in seen_external_ids:
             row.missing_successful_checks=0;row.last_missing_at=None
             continue
         row.missing_successful_checks=(row.missing_successful_checks or 0)+1;row.last_missing_at=checked_at
-        if row.missing_successful_checks<threshold:continue
+        if row.missing_successful_checks<threshold or not enabled:continue
         previous_source_status=row.canonical_status
         row.canonical_status="أزيلت من المصدر"
         store_canonical_status_observation(db,row,checked_at)
@@ -1751,6 +1761,8 @@ async def sync_source(source_key:str,queued_job_id:int|None=None,*,defer_failure
                 for affected in affected_records:
                     re_evaluate_review_evidence(db,source_record_id=affected.id,
                         master_id=affected.master_opportunity_id,trigger="canonical_mapping_update")
+            if not removal_reconciliation_enabled():
+                adapter_metrics["removal_reconciliation"]=REMOVAL_RECONCILIATION_DISABLED
             if source_key=="invest-saudi" and complete:
                 reconciliation_guard=assess_investsaudi_reconciliation_scope(db,source,adapter_metrics,
                     current_job_id=job.id,seen_by_dataset=invest_seen_by_dataset)
