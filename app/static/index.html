@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="/static/styles.css?v=change-password-v1">
     <link rel="stylesheet" href="/static/data-dashboard.css?v=14-dashboard-layout-cleanup">
     <link rel="stylesheet" href="/static/ui-theme.css?v=platform-dark-bento-v1">
+    <link rel="stylesheet" href="/static/document-review.css?v=doc-review-v1">
   <link rel="stylesheet" href="/static/hero-map/hero.css?v=reference-r3f-v2">
     <link rel="stylesheet" href="/static/vendor/leaflet-1.9.4/leaflet.css">
     <link rel="stylesheet" href="/static/vendor/leaflet-markercluster-1.5.3/MarkerCluster.css">
@@ -59,6 +60,7 @@
       <button class="nav-item" data-view="sources"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-database"/></svg></span><span>المصادر الرسمية</span></button>
       <button class="nav-item" data-view="activity" data-role="admin,analyst"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-clock"/></svg></span><span>سجل المزامنة</span></button>
       <button class="nav-item" data-view="review" data-role="admin,analyst,viewer"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-clipboard-check"/></svg></span><span>مراجعة البيانات</span><span class="nav-count" id="reviewCount">—</span></button>
+      <button class="nav-item" data-view="documents" data-role="admin,analyst,viewer"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-check-circle"/></svg></span><span>مراجعة الوثائق</span></button>
       <button class="nav-item" data-view="alerts" data-role="admin"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-bell"/></svg></span><span>التنبيهات</span><span class="nav-count" id="alertCount">—</span></button>
       <button class="nav-item" data-view="admin" data-role="admin"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-settings"/></svg></span><span>الإدارة</span></button>
     </nav>
@@ -239,7 +241,22 @@
         </div>
         <details class="panel raw-panel review-quality-panel"><summary>مقاييس سير المراجعة التشغيلية</summary><div id="reviewOperationalMetrics" class="validation-grid"></div></details>
 <details class="panel raw-panel review-quality-panel"><summary>مقاييس تحقق البيانات</summary><div id="validationMetrics" class="validation-grid"></div></details>
-      </section>      <section class="page-view" id="view-alerts"><div class="page-heading compact"><div><div class="eyebrow">متابعة النظام</div><h1>التنبيهات</h1><p>حالات تتطلب الاطلاع أو الإقرار من المسؤول.</p></div><div class="heading-actions"><select id="alertStatus"><option value="OPEN">مفتوحة</option><option value="ACKNOWLEDGED">تم الاطلاع</option><option value="RESOLVED">تمت المعالجة</option></select></div></div><div id="alertsList" class="alerts-list"></div><div id="emptyAlerts" class="panel table-empty show">لا توجد تنبيهات بهذه الحالة.</div></section>
+      </section>      <section class="page-view" id="view-documents" dir="rtl">
+        <div class="page-heading compact"><div><div class="eyebrow">وثائق الفرص</div><h1>مراجعة الوثائق <span id="docReviewTotal" class="nav-count">—</span></h1><p>راجع الأدلة وافتح الوثيقة وصفحة الإعلان الرسميتين، ثم اعتمد أو ارفض بسبب مكتوب. الروابط رسمية فقط ولا تُستضاف الملفات على المنصة.</p></div></div>
+        <section class="panel review-filter-panel"><div class="review-filters">
+          <label>المصدر<select id="docReviewSource"><option value="">كل المصادر</option></select></label>
+          <label>حالة المراجعة<select id="docReviewStatus"><option value="PENDING">بانتظار المراجعة</option><option value="APPROVED">معتمدة</option><option value="REJECTED">مرفوضة</option><option value="">كل الحالات</option></select></label>
+          <label>مستوى الوصول<select id="docReviewLevel"><option value="">كل المستويات</option><option value="DIRECT_DOWNLOAD">تحميل مباشر</option><option value="PURCHASE_REQUIRED">يتطلب الشراء</option><option value="OFFICIAL_PAGE_ONLY">الصفحة الرسمية فقط</option><option value="NONE">غير متحقق</option></select></label>
+          <button type="button" class="button button-quiet" id="docReviewRefresh"><svg class="ui-icon" aria-hidden="true"><use href="#ui-icon-refresh"/></svg> تحديث</button>
+        </div><p id="docReviewDecisionNote" class="doc-muted" hidden>عرض فقط: الاعتماد والرفض متاحان للمسؤول والمحلل.</p></section>
+        <section class="panel table-panel"><div class="table-wrap"><table class="doc-table"><thead><tr><th>الفرصة</th><th>المصدر</th><th>نوع الوثيقة</th><th>مستوى الوصول</th><th>الشراء للمشاركة</th><th>السعر</th><th>الحالة</th><th>تاريخ الإنشاء</th><th><span class="sr-only">إجراءات</span></th></tr></thead><tbody id="docReviewRows"></tbody></table><div id="docReviewState" class="doc-state" role="status" hidden></div></div></section>
+        <section class="panel doc-detail" id="docReviewDetail" hidden aria-labelledby="docReviewDetailTitle">
+          <div class="doc-detail-head"><h2 id="docReviewDetailTitle">تفاصيل الوثيقة</h2><button type="button" class="button button-quiet" id="docReviewClose">إغلاق</button></div>
+          <div id="docReviewDetailBody"></div>
+          <div id="docReviewActions" class="doc-actions"></div>
+        </section>
+      </section>
+      <section class="page-view" id="view-alerts"><div class="page-heading compact"><div><div class="eyebrow">متابعة النظام</div><h1>التنبيهات</h1><p>حالات تتطلب الاطلاع أو الإقرار من المسؤول.</p></div><div class="heading-actions"><select id="alertStatus"><option value="OPEN">مفتوحة</option><option value="ACKNOWLEDGED">تم الاطلاع</option><option value="RESOLVED">تمت المعالجة</option></select></div></div><div id="alertsList" class="alerts-list"></div><div id="emptyAlerts" class="panel table-empty show">لا توجد تنبيهات بهذه الحالة.</div></section>
 
       <section class="page-view" id="view-admin"><div class="page-heading compact"><div><div class="eyebrow">إدارة المنصة</div><h1>الإدارة</h1><p>عمليات النظام والمستخدمون والجداول. التفاصيل التقنية متاحة للمسؤولين.</p></div><button class="button button-quiet" id="adminRefresh">تحديث الحالة</button></div><section class="panel admin-status-panel"><div class="panel-heading"><div><span class="section-kicker">حالة التشغيل</span><h2>حالة الخدمات</h2></div></div><div id="systemStatus" class="admin-metrics"></div></section><section class="panel raw-panel dq-status-panel"><div class="panel-heading"><div><span class="section-kicker">سلامة البيانات</span><h2>آخر فحص جودة</h2><p id="dqRunMeta">لم يُسجّل فحص بعد.</p></div><button class="button button-quiet" id="dqRunNow">تشغيل فحص كامل</button></div><div id="dqStatusSummary" class="admin-metrics"></div><div id="dqFailureDetails" class="dq-failures" aria-live="polite"></div></section><section class="panel raw-panel"><div class="panel-heading"><div><span class="section-kicker">الجدولة</span><h2>جداول المصادر</h2></div><div class="heading-actions"><button class="button button-quiet" data-operation="pause-schedules">إيقاف الجداول</button><button class="button button-quiet" data-operation="resume-schedules">استئناف الجداول</button></div></div><div id="scheduleList" class="schedule-list"></div></section><section class="panel raw-panel"><div class="panel-heading"><div><span class="section-kicker">الصلاحيات</span><h2>المستخدمون</h2></div></div><form id="userCreateForm" class="user-form"><label>الاسم<input name="display_name" required maxlength="200"></label><label>البريد الإلكتروني<input name="email" type="email" required></label><label>الدور<select name="role"><option value="viewer">مشاهد</option><option value="analyst">محلل</option><option value="admin">مسؤول</option></select></label><label>كلمة المرور المؤقتة<input name="password" type="password" minlength="12" required></label><button class="button button-dark" type="submit">إضافة مستخدم</button></form><div id="userList" class="user-list"></div></section></section>
     </div>
@@ -257,6 +274,7 @@
 <script src="/static/hero-map/runtime.js?v=reference-r3f-v2" defer></script>
 <script src="/static/data-dashboard.js?v=map-chunked-v1" defer></script>
 <script src="/static/ui-interactions.js?v=platform-dark-bento-v2" defer></script>
+<script src="/static/document-review.js?v=doc-review-v1" defer></script>
 </body>
 </html>
 

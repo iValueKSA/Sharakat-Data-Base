@@ -164,8 +164,8 @@ function applyRoleVisibility() {
   const role = state.user?.role;
   if (!role) {
     document.querySelectorAll("[data-role]").forEach(element => { element.hidden = true; });
-    document.querySelectorAll("[data-view='review'],[data-view='alerts'],[data-view='admin'],[data-view='activity']").forEach(element => { element.hidden = true; });
-    if (["review", "alerts", "admin", "activity"].includes(state.view)) view("overview");
+    document.querySelectorAll("[data-view='review'],[data-view='documents'],[data-view='alerts'],[data-view='admin'],[data-view='activity']").forEach(element => { element.hidden = true; });
+    if (["review", "documents", "alerts", "admin", "activity"].includes(state.view)) view("overview");
     return;
   }
   document.querySelectorAll("[data-role]").forEach(element => { element.hidden = !element.dataset.role.split(",").includes(role); });
@@ -179,10 +179,10 @@ function setUserLabel() {
   if (!state.user) closeAccountMenu();
 }
 
-const pageNames = { overview: "نظرة عامة", "data-dashboard": "لوحة عرض البيانات", opportunities: "الفرص الاستثمارية", sources: "المصادر الرسمية", activity: "سجل المزامنة", review: "مراجعة البيانات", alerts: "التنبيهات", admin: "الإدارة" };
+const pageNames = { documents: "مراجعة الوثائق", overview: "نظرة عامة", "data-dashboard": "لوحة عرض البيانات", opportunities: "الفرص الاستثمارية", sources: "المصادر الرسمية", activity: "سجل المزامنة", review: "مراجعة البيانات", alerts: "التنبيهات", admin: "الإدارة" };
 function view(name) {
   const target = $("view-" + name); if (!target) return;
-  const restricted = ({ review: ["admin", "analyst", "viewer"], alerts: ["admin"], admin: ["admin"] })[name];
+  const restricted = ({ review: ["admin", "analyst", "viewer"], documents: ["admin", "analyst", "viewer"], alerts: ["admin"], admin: ["admin"] })[name];
   if (restricted && (!state.user || !restricted.includes(state.user.role))) { toast(state.user ? "لا تملك صلاحية الوصول إلى هذه الصفحة" : "سجّل الدخول للوصول إلى هذه الصفحة"); return; }
   state.view = name;
   const current = new URLSearchParams(window.location.search); current.set("view", name); history.replaceState(null, "", `${window.location.pathname}?${current.toString()}`);
@@ -195,6 +195,7 @@ function view(name) {
   if (name === "sources") loadSources();
   if (name === "activity") loadJobs();
   if (name === "review") loadReview();
+  if (name === "documents") window.loadDocumentReview?.();
   if (name === "alerts") loadAlerts();
   if (name === "admin") loadAdmin();
 }

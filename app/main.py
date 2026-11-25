@@ -886,11 +886,19 @@ def review_write_auth(token:str|None):
     return {"id":None,"role":"admin_token","display_name":"Configured admin token"}
 
 
+def _candidate_access_level(candidate:DocumentCandidate):
+    """Investor access level the candidate would have (same rule as the publication gate); None if unverified."""
+    from .document_collection.access import derive_investor_access_level
+    evidence=candidate.evidence_json if isinstance(candidate.evidence_json,dict) else {}
+    return derive_investor_access_level(candidate,evidence)[0]
+
 def _document_candidate_response(candidate:DocumentCandidate, source:Source|None=None, master:Opportunity|None=None):
     return {"id":candidate.id,"run_id":candidate.run_id,"source_id":candidate.source_id,
         "source_key":source.source_key if source else None,"source_name":source.source_name_ar if source else None,
         "source_opportunity_id":candidate.source_opportunity_id,"provider_opportunity_id":candidate.provider_opportunity_id,
         "opportunity_id":candidate.opportunity_id,"master_canonical_id":master.canonical_id if master else None,
+        "master_title":master.title_ar if master else None,"created_at":dt(candidate.created_at),
+        "investor_access_level":_candidate_access_level(candidate),
         "source_document_id":candidate.source_document_id,"document_version":candidate.document_version,
         "title":candidate.original_title,"document_type":candidate.document_type,
         "document_category":candidate.document_category,"document_scope":candidate.document_scope,
@@ -929,9 +937,12 @@ def document_collection_capabilities(x_admin_token:str|None=Header(default=None)
 
 @app.get("/api/admin/document-collection/candidates")
 def document_collection_candidates(verification_status:str|None=None,review_status:str|None=None,
-                                  source_key:str|None=None,reason_code:str|None=None,limit:int=Query(50,ge=1,le=200),
+                                  source_key:str|None=None,reason_code:str|None=None,access_level:str|None=None,
+                                  limit:int=Query(50,ge=1,le=200),
                                   offset:int=Query(0,ge=0),x_admin_token:str|None=Header(default=None)):
     admin_auth(x_admin_token)
+    if access_level and access_level not in {"DIRECT_DOWNLOAD","PURCHASE_REQUIRED","OFFICIAL_PAGE_ONLY","NONE"}:
+        raise HTTPException(422,"Unsupported access level")
     allowed_verification={"DISCOVERED","EXTRACTED","IDENTITY_VERIFIED","ACCESS_VERIFIED","NEEDS_REVIEW",
         "READY_FOR_APPROVAL","RESTRICTED","TEMPORARILY_UNREACHABLE","CHANGED","WITHDRAWAL_PROPOSED"}
     if verification_status and verification_status not in allowed_verification:
@@ -948,8 +959,15 @@ def document_collection_candidates(verification_status:str|None=None,review_stat
             if reason_code not in REASON_CODES:raise HTTPException(422,"Unsupported review reason code")
             # JSON array membership, portable across PostgreSQL and SQLite.
             query=query.where(func.coalesce(cast(DocumentCandidate.review_reason_codes,String),"").like(f'%"{reason_code}"%'))
-        total=db.scalar(select(func.count()).select_from(query.order_by(None).subquery())) or 0
-        candidates=db.scalars(query.order_by(DocumentCandidate.updated_at.desc(),DocumentCandidate.id.desc()).offset(offset).limit(limit)).all()
+        ordered=query.order_by(DocumentCandidate.updated_at.desc(),DocumentCandidate.id.desc())
+        if access_level:
+            # The access level is derived from evidence, not a column: filter in Python, then page.
+            wanted=None if access_level=="NONE" else access_level
+            matching=[c for c in db.scalars(ordered).all() if _candidate_access_level(c)==wanted]
+            total=len(matching);candidates=matching[offset:offset+limit]
+        else:
+            total=db.scalar(select(func.count()).select_from(query.order_by(None).subquery())) or 0
+            candidates=db.scalars(ordered.offset(offset).limit(limit)).all()
         items=[_document_candidate_response(candidate,db.get(Source,candidate.source_id),
             db.get(Opportunity,candidate.opportunity_id) if candidate.opportunity_id else None) for candidate in candidates]
         return {"items":items,"total":total,"limit":limit,"offset":offset}
