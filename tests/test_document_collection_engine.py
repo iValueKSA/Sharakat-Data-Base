@@ -271,24 +271,49 @@ def test_published_document_id_one_is_preserved_and_duplicate_not_staged(doc_db)
         assert result["duplicates_prevented"]==1
 
 
-def test_admin_candidate_approval_passes_mvp_gate_but_does_not_publish(doc_db):
+class CompleteEvidenceVerifier(FixtureVerifier):
+    """Direct file with every fact the strict DIRECT_DOWNLOAD gate needs (status, size, type)."""
+    def verify(self, url, *, allowed_hosts, expected_kind="DOCUMENT", expected_provider_id=None):
+        if expected_kind=="PAGE":
+            return super().verify(url,allowed_hosts=allowed_hosts,expected_kind=expected_kind,expected_provider_id=expected_provider_id)
+        return PageCapture(200,url,"application/pdf",b"%PDF-1.7\nfixture",[],"CONFIRMED_DOCUMENT",
+            {"signature":"%PDF-","status_code":200,"file_size_bytes":16,"content_type":"application/pdf"})
+
+
+def test_human_approval_is_refused_when_strict_evidence_is_incomplete(doc_db):
     factory,ids=doc_db
     result=collect_allowlisted([ids["source_record"]],session_factory=factory,verifier=FixtureVerifier())
-    candidate_id=result["records"][0]["candidate_ids"][0]
+    candidate_id=next(cid for cid in result["records"][0]["candidate_ids"]
+                      if factory().get(DocumentCandidate,cid).document_category=="TERMS_AND_CONDITIONS_BOOKLET")
+    with pytest.raises(ValueError,match="DOCUMENT_PUBLICATION_GATE_BLOCKED:.*DIRECT_DOWNLOAD_SIZE_UNKNOWN"):
+        approve_candidate(candidate_id,actor_id=7,actor_role="admin",reason="Evidence verified in isolated review.",session_factory=factory)
+    with factory() as db:
+        assert db.get(DocumentCandidate,candidate_id).review_status=="PENDING"
+        assert db.scalar(select(func.count()).select_from(OpportunityDocument))==0
+        assert db.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.event_type.like("DOCUMENT_%APPROVED%")))==0
+
+
+def test_admin_candidate_approval_publishes_through_the_strict_gates_once(doc_db):
+    factory,ids=doc_db
+    result=collect_allowlisted([ids["source_record"]],session_factory=factory,verifier=CompleteEvidenceVerifier())
+    candidate_id=next(cid for cid in result["records"][0]["candidate_ids"]
+                      if factory().get(DocumentCandidate,cid).document_category=="TERMS_AND_CONDITIONS_BOOKLET")
     review=approve_candidate(candidate_id,actor_id=7,actor_role="admin",reason="Evidence verified in isolated review.",session_factory=factory)
     with factory() as db:
         candidate=db.get(DocumentCandidate,candidate_id)
         assert review["gate"]=="VALIDATED_NO_WRITE"
-        assert review["document_publication"]=="NOT_PUBLISHED"
-        assert candidate.review_status=="APPROVED"
-        assert db.scalar(select(func.count()).select_from(OpportunityDocument))==0
+        assert review["document_publication"]=="PUBLISHED"
+        assert candidate.review_status=="APPROVED" and candidate.auto_publish_status=="PUBLISHED"
+        document=db.scalar(select(OpportunityDocument))
+        assert document.id==review["document_id"] and document.published_by=="admin:7"
         assert db.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.event_type=="DOCUMENT_CANDIDATE_REVIEW_APPROVED"))==1
+        assert db.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.event_type=="DOCUMENT_HUMAN_APPROVED_PUBLISHED"))==1
     repeated=approve_candidate(candidate_id,actor_id=7,actor_role="admin",reason="Repeated evidence review.",session_factory=factory)
     assert repeated["gate"]=="IDEMPOTENT_ALREADY_REVIEWED"
     with factory() as db:
         assert db.scalar(select(func.count()).select_from(AuditEvent).where(
             AuditEvent.event_type=="DOCUMENT_CANDIDATE_REVIEW_APPROVED"))==1
-        assert db.scalar(select(func.count()).select_from(OpportunityDocument))==0
+        assert db.scalar(select(func.count()).select_from(OpportunityDocument))==1
 
 
 def test_temporary_page_failure_preserves_last_verified_candidate(doc_db):

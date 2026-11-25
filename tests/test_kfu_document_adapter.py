@@ -363,3 +363,32 @@ def test_rerun_is_idempotent_and_nothing_is_published(kfu_db):
         for candidate in db.scalars(select(DocumentCandidate)).all():
             gate = evaluate_candidate(db, candidate, policy)
             assert "SOURCE_AUTO_PUBLICATION_DISABLED" in str(gate)          # review only, even if policy allowed it
+
+
+# ---------------------------------------------------------------- review-only: automatic blocked, human approval publishes
+def test_human_approval_publishes_a_review_only_source_candidate(kfu_db):
+    from app.document_collection.engine import approve_candidate
+    from app.document_collection.publication import process_candidate
+    from app.models import AuditEvent
+    factory, ids = kfu_db
+    collect_allowlisted([ids["a"]], session_factory=factory, verifier=FakeVerifier(page(PANEL_A, PANEL_B)))
+    booklet = next(c for c in _candidates(factory, ids["a"]) if c.url == BOOKLET_URL)
+    # Automatic publication stays blocked even with a permissive policy.
+    automatic = process_candidate(booklet.id, session_factory=factory,
+                                  policy=AutoPublishPolicy(enabled=True, sources=frozenset({"kfu"}), max_per_run=200))
+    assert automatic["outcome"] == "HELD_FOR_REVIEW" and "SOURCE_AUTO_PUBLICATION_DISABLED" in automatic["reasons"]
+    with pytest.raises(ValueError, match="REVIEW_ROLE_NOT_AUTHORIZED"):
+        approve_candidate(booklet.id, actor_id=3, actor_role="viewer", reason="Viewer cannot approve.", session_factory=factory)
+    with pytest.raises(ValueError, match="at least 8 characters"):
+        approve_candidate(booklet.id, actor_id=1, actor_role="admin", reason="short", session_factory=factory)
+    result = approve_candidate(booklet.id, actor_id=1, actor_role="analyst",
+                               reason="Booklet verified on the official KFU notice.", session_factory=factory)
+    assert result["document_publication"] == "PUBLISHED" and result["investor_access_level"] == DIRECT_DOWNLOAD
+    with factory() as db:
+        document = db.get(OpportunityDocument, result["document_id"])
+        assert document.url == BOOKLET_URL and document.source_opportunity_url == LISTING_URL
+        assert document.participation_requirement == "PURCHASE_REQUIRED_FOR_PARTICIPATION"
+        assert document.booklet_price_amount == Decimal("500") and document.currency == "SAR"
+        assert document.published_by == "analyst:1"
+        events = {e.event_type for e in db.scalars(select(AuditEvent)).all()}
+        assert {"DOCUMENT_CANDIDATE_REVIEW_APPROVED", "DOCUMENT_HUMAN_APPROVED_PUBLISHED"} <= events

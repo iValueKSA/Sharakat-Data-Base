@@ -27,7 +27,7 @@ from .contracts import DocumentObservation, IdentityNotCorroborated, SourceOppor
 from . import not_found
 from .not_found import RunGuard
 from .pdf_text import BOOKLET_PHRASES, CONTRACT_PHRASES, check_first_pages
-from .publication import AUTO_CATEGORIES, BOOKLET, DRAFT_CONTRACT
+from .publication import AUTO_CATEGORIES, BOOKLET, DRAFT_CONTRACT, publish_after_human_approval
 from .registry import adapter_for, ssl_context_for
 from .verifier import SafeURLVerifier
 
@@ -944,7 +944,12 @@ def collect_allowlisted(source_opportunity_ids: list[int], *, session_factory=Se
 
 def approve_candidate(candidate_id: int, *, actor_id: int | None, actor_role: str,
                       reason: str, session_factory=SessionLocal) -> dict:
-    """Approve a staged candidate for a separate publication decision; never publishes it."""
+    """Explicit human approval (admin/analyst, written reason) that publishes the candidate.
+
+    The candidate must pass the same content and safety gates as automatic publication; only the
+    automatic-publication gates do not apply (see publication.publish_after_human_approval). If
+    any gate fails, the approval is refused and nothing changes.
+    """
     if actor_role not in {"admin", "analyst", "admin_token"}:
         raise ValueError("REVIEW_ROLE_NOT_AUTHORIZED")
     if not reason or len(reason.strip()) < 8:
@@ -984,12 +989,13 @@ def approve_candidate(candidate_id: int, *, actor_id: int | None, actor_role: st
         except DocumentCandidateError as exc:
             raise ValueError(f"DOCUMENT_PUBLICATION_GATE_BLOCKED:{exc}") from exc
         before = {"review_status": candidate.review_status, "verification_status": candidate.verification_status}
-        candidate.review_status = "APPROVED"
-        candidate.updated_at = _utcnow()
+        published = publish_after_human_approval(db, candidate, actor_id=actor_id, actor_role=actor_role, reason=reason)
+        if published["outcome"] != "PUBLISHED":
+            raise ValueError("DOCUMENT_PUBLICATION_GATE_BLOCKED:" + ",".join(published["reasons"]))
         after = {"review_status": candidate.review_status, "verification_status": candidate.verification_status,
-                 "publication_status": "NOT_PUBLISHED"}
+                 "publication_status": "PUBLISHED", "document_id": published["document_id"]}
         _verification_event(db, run_id=candidate.run_id, candidate_id=candidate.id, context=context,
-                            event_type="HUMAN_REVIEW_APPROVAL", outcome="APPROVED_FOR_SEPARATE_PUBLICATION",
+                            event_type="HUMAN_REVIEW_APPROVAL", outcome="APPROVED_AND_PUBLISHED",
                             evidence={"actor_id": actor_id, "actor_role": actor_role,
                                       "reason": reason[:1000],
                                       "documents_mvp_gate": validated["validation_status"]},
@@ -999,10 +1005,13 @@ def approve_candidate(candidate_id: int, *, actor_id: int | None, actor_role: st
                           entity_type="document_collection_candidate", entity_id=str(candidate.id),
                           before_json=before, after_json=after,
                           request_metadata={"actor_role": actor_role, "reason": reason[:1000],
-                                            "publication_created": False}, created_at=_utcnow()))
+                                            "publication_created": True,
+                                            "document_id": published["document_id"]}, created_at=_utcnow()))
         return {"candidate_id": candidate.id, "review_status": candidate.review_status,
                 "verification_status": candidate.verification_status,
-                "document_publication": "NOT_PUBLISHED", "gate": validated["validation_status"]}
+                "document_publication": "PUBLISHED", "document_id": published["document_id"],
+                "investor_access_level": published["level"], "price_status": published["price_status"],
+                "gate": validated["validation_status"]}
 
 
 def reject_candidate(candidate_id: int, *, actor_id: int | None, actor_role: str, reason: str,

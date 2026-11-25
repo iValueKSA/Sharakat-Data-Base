@@ -69,6 +69,22 @@ def _host(url: str | None) -> str | None:
     return host
 
 
+def official_source_page(source, source_opportunity) -> str | None:
+    """The official page a document of this SourceOpportunity must link to.
+
+    Normally the stored source URL. A document adapter may resolve it instead (KFU publishes all
+    notices on one listing page without item URLs; the stored value can be empty or carry a
+    fragment), and then the adapter-resolved page is the official page everywhere.
+    """
+    from .document_collection.registry import adapter_for   # local: avoids an import cycle
+    adapter = adapter_for(getattr(source, "source_key", None) or "")
+    resolve = getattr(adapter, "official_page_url", None)
+    if resolve is None:
+        return source_opportunity.source_url
+    raw = source_opportunity.raw_data_json if isinstance(getattr(source_opportunity, "raw_data_json", None), dict) else {}
+    return resolve(source_opportunity.source_url, raw)
+
+
 def is_official_http_url(url: str | None, trusted_urls: list[str | None]) -> bool:
     """Accept an external URL only on the source's configured public host tree."""
     candidate_host = _host(url)
@@ -101,8 +117,9 @@ def validate_document_candidate(candidate: dict, source_opportunity, source) -> 
         raise DocumentCandidateError("Unsupported participation requirement")
     url = candidate.get("url")
     source_page_url = candidate.get("source_opportunity_url")
-    trusted = [source.base_url, source.opportunities_url, source_opportunity.source_url]
-    if source_page_url != source_opportunity.source_url:
+    official_page = official_source_page(source, source_opportunity)
+    trusted = [source.base_url, source.opportunities_url, official_page]
+    if source_page_url != official_page:
         raise DocumentCandidateError("Opportunity page must match the exact stored SourceOpportunity URL")
     if not is_official_http_url(source_page_url, trusted):
         raise DocumentCandidateError("Official opportunity page is unsafe or outside the source domain")
@@ -206,9 +223,10 @@ def document_json(document, source_opportunity, source, verification=None) -> di
     if document.access_status == "PAYMENT_REQUIRED_FOR_DOCUMENT" and document.payment_required_for_document is not True:
         return None
 
-    trusted = [source.base_url, source.opportunities_url, source_opportunity.source_url]
+    official_page = official_source_page(source, source_opportunity)
+    trusted = [source.base_url, source.opportunities_url, official_page]
     page_url = document.source_opportunity_url
-    if page_url != source_opportunity.source_url:
+    if page_url != official_page:
         return None
     if not is_official_http_url(page_url, trusted):
         return None

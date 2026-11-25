@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import select
 
 from ..database import SessionLocal
-from ..documents import DocumentCandidateError, _host, is_official_http_url, validate_document_candidate
+from ..documents import DocumentCandidateError, _host, is_official_http_url, official_source_page, validate_document_candidate
 from ..models import (AuditEvent, DocumentCandidate, DocumentVerificationEvent, Opportunity,
                       OpportunityDocument, OpportunityDocumentVerification, Source, SourceOpportunity)
 from . import ENGINE_VERSION
@@ -96,9 +96,19 @@ def _structural_booklet_evidence(evidence: dict) -> list[str]:
             if isinstance(item, str) and item.startswith(STRUCTURAL_TYPE_EVIDENCE_PREFIXES)]
 
 
-def evaluate_candidate(db, candidate: DocumentCandidate, policy: AutoPublishPolicy,
-                       budget: RunBudget | None = None) -> GateResult:
-    """Evaluate every gate (collecting all failures); performs no writes."""
+AUTOMATIC = "AUTOMATIC"
+HUMAN_APPROVAL = "HUMAN_APPROVAL"
+
+
+def evaluate_candidate(db, candidate: DocumentCandidate, policy: AutoPublishPolicy | None,
+                       budget: RunBudget | None = None, *, mode: str = AUTOMATIC) -> GateResult:
+    """Evaluate every gate (collecting all failures); performs no writes.
+
+    mode=AUTOMATIC applies every gate. mode=HUMAN_APPROVAL (an explicit admin/analyst approval
+    with a reason) applies the same content and safety gates G1-G6, but not the
+    automatic-publication gates: G0 (the source disallows automatic publication) and G7 (kill
+    switch, source allowlist, run cap).
+    """
     reasons: list[str] = []
     gates: dict[str, dict] = {}
     evidence = candidate.evidence_json if isinstance(candidate.evidence_json, dict) else {}
@@ -137,7 +147,7 @@ def evaluate_candidate(db, candidate: DocumentCandidate, policy: AutoPublishPoli
     # G0 a source adapter can rule out automatic publication outright (review only),
     # whatever the environment policy says.
     source_adapter = adapter_for(source.source_key) if source is not None else None
-    if source_adapter is not None and not getattr(source_adapter, "auto_publication_allowed", True):
+    if mode == AUTOMATIC and source_adapter is not None and not getattr(source_adapter, "auto_publication_allowed", True):
         _add(gates, "G0_SOURCE_AUTO_PUBLICATION", reasons, ["SOURCE_AUTO_PUBLICATION_DISABLED"])
 
     # G4 access level first: G2/G3 depend on whether the link is a direct file.
@@ -192,7 +202,7 @@ def evaluate_candidate(db, candidate: DocumentCandidate, policy: AutoPublishPoli
         if hop and (hop_host not in {item.lower() for item in allowed} or not hop.lower().startswith("https://")):
             g3.append("REDIRECT_OUTSIDE_ALLOWLIST")
             break
-    if record is not None and candidate.source_opportunity_url != record.source_url:
+    if record is not None and candidate.source_opportunity_url != official_source_page(source, record):
         g3.append("OFFICIAL_PAGE_MISMATCH")
     _add(gates, "G3_URL", reasons, list(dict.fromkeys(g3)))
     _add(gates, "G4_ACCESS", reasons, list(dict.fromkeys(codes)))
@@ -256,13 +266,15 @@ def evaluate_candidate(db, candidate: DocumentCandidate, policy: AutoPublishPoli
                 break
     _add(gates, "G6_DEDUPE", reasons, list(dict.fromkeys(g6)))
 
-    # G7 policy: kill switch, allowlist, cap.
+    # G7 policy: kill switch, allowlist, cap (automatic publication only).
     g7: list[str] = []
-    if not policy.enabled:
+    if mode != AUTOMATIC:
+        pass
+    elif policy is None or not policy.enabled:
         g7.append("AUTO_PUBLISH_DISABLED")
-    if source is None or not policy.source_allowed(source.source_key):
+    if mode == AUTOMATIC and (source is None or policy is None or not policy.source_allowed(source.source_key)):
         g7.append("SOURCE_NOT_ALLOWLISTED")
-    if (budget.published if budget else 0) >= policy.max_per_run:
+    if mode == AUTOMATIC and (budget.published if budget else 0) >= (policy.max_per_run if policy else 0):
         g7.append("RUN_CAP_REACHED")
     _add(gates, "G7_POLICY", reasons, g7)
 
@@ -276,6 +288,72 @@ def _event(db, candidate: DocumentCandidate, event_type: str, outcome: str, evid
         source_opportunity_id=candidate.source_opportunity_id, event_type=event_type, outcome=outcome,
         evidence_json=evidence, before_sha256=candidate.source_payload_sha256, after_sha256=candidate.source_payload_sha256,
         parser_version=candidate.parser_version, collector_version=ENGINE_VERSION, created_at=_utcnow()))
+
+
+def _create_published_document(db, candidate: DocumentCandidate, result: GateResult, *, gate_summary: dict,
+                               published_by: str, event_type: str, audit_event_type: str,
+                               actor_id: int | None = None, extra_evidence: dict | None = None) -> OpportunityDocument:
+    """Create exactly one published record from a candidate whose gates all passed (shared by the
+    automatic and the human-approval paths)."""
+    record = db.get(SourceOpportunity, candidate.source_opportunity_id)
+    evidence = candidate.evidence_json if isinstance(candidate.evidence_json, dict) else {}
+    _complete, _missing, facts = direct_download_evidence(evidence)
+    is_direct = result.level == DIRECT_DOWNLOAD
+    now = _utcnow()
+    superseded = db.get(OpportunityDocument, evidence["supersedes_document_id"]) if evidence.get("supersedes_document_id") else None
+    version = (superseded.document_version + 1) if superseded is not None else 1
+    document = OpportunityDocument(
+        opportunity_id=record.master_opportunity_id, source_id=record.source_id, source_opportunity_id=record.id,
+        title=(candidate.original_title or "كراسة الشروط والمواصفات")[:500], url=candidate.url,
+        document_type=candidate.document_type, document_category=candidate.document_category,
+        first_seen_at=candidate.created_at or now,
+        source_opportunity_url=official_source_page(db.get(Source, record.source_id), record), access_status=candidate.access_status,
+        rights_status=candidate.rights_status, authentication_required=candidate.authentication_required,
+        payment_required_for_document=candidate.payment_required_for_document,
+        participation_requirement=candidate.participation_requirement,
+        booklet_price_amount=result.price_amount, currency=result.price_currency,
+        link_verification_status=candidate.link_verification_status, last_verified_at=candidate.last_verified_at,
+        official_purchase_url=None, purchase_url_verified=None,
+        source_provenance_json={
+            "direct_download_status": "AVAILABLE_VERIFIED" if is_direct else "UNAVAILABLE",
+            "source_candidate_id": candidate.id, "identity_key": candidate.identity_key,
+            "source_payload_sha256": candidate.source_payload_sha256,
+            "booklet_type_evidence": evidence.get("booklet_type_evidence") or [],
+            "price_status": result.price_status,
+            # Kept privately: never serialized to the public API.
+            "raw_price": {"amount": str(candidate.raw_amount) if candidate.raw_amount is not None else None,
+                          "currency": candidate.raw_currency},
+            "parser_version": candidate.parser_version, "collector_version": candidate.collector_version},
+        document_version=version, deduplication_key=candidate.identity_key, publication_status="APPROVED",
+        investor_access_level=result.level, file_content_type=facts["content_type"] if is_direct else None,
+        file_size_bytes=facts["file_size_bytes"] if is_direct else None, published_by=published_by,
+        source_candidate_id=candidate.id, supersedes_document_id=evidence.get("supersedes_document_id"),
+        created_at=now, updated_at=now)
+    db.add(document)
+    db.flush()
+    db.add(OpportunityDocumentVerification(
+        document_id=document.id, last_verified_at=candidate.last_verified_at, last_attempt_at=candidate.last_verified_at,
+        last_verification_result="VERIFIED_AT_PUBLICATION", verification_state="ACTIVE",
+        definitive_failure_count=0, last_observed_payload_sha256=candidate.source_payload_sha256, updated_at=now))
+    candidate.review_status = "APPROVED"
+    candidate.auto_publish_status = "PUBLISHED"
+    candidate.review_reason_codes = []
+    candidate.updated_at = now
+    audit_evidence = {"document_id": document.id, "candidate_id": candidate.id, "gates": gate_summary,
+                      "investor_access_level": result.level, "price_status": result.price_status,
+                      "evidence": {"booklet_type_evidence": evidence.get("booklet_type_evidence"),
+                                   "purchase_action_observed": evidence.get("purchase_action_observed"),
+                                   "direct_link": {key: (evidence.get("direct_link") or {}).get(key)
+                                                   for key in ("outcome", "status_code", "content_type", "signature",
+                                                               "file_size_bytes", "final_url")},
+                                   "page_outcome": evidence.get("page_outcome")}}
+    _event(db, candidate, event_type, "PUBLISHED", {**audit_evidence, **(extra_evidence or {})})
+    db.add(AuditEvent(user_id=actor_id, event_type=audit_event_type, entity_type="opportunity_document",
+                      entity_id=str(document.id), before_json=None,
+                      after_json={"publication_status": "APPROVED", "investor_access_level": result.level,
+                                  "source_opportunity_id": record.id, "master_opportunity_id": record.master_opportunity_id},
+                      request_metadata={"actor": published_by, **audit_evidence, **(extra_evidence or {})}, created_at=now))
+    return document
 
 
 def process_candidate(candidate_id: int, *, session_factory=SessionLocal, budget: RunBudget | None = None,
@@ -313,67 +391,37 @@ def process_candidate(candidate_id: int, *, session_factory=SessionLocal, budget
                     "price_status": result.price_status, "written": changed}
 
         # Every gate passed: create exactly one published record from the candidate.
-        record = db.get(SourceOpportunity, candidate.source_opportunity_id)
-        evidence = candidate.evidence_json if isinstance(candidate.evidence_json, dict) else {}
-        _complete, _missing, facts = direct_download_evidence(evidence)
-        is_direct = result.level == DIRECT_DOWNLOAD
-        now = _utcnow()
-        superseded = db.get(OpportunityDocument, evidence["supersedes_document_id"]) if evidence.get("supersedes_document_id") else None
-        version = (superseded.document_version + 1) if superseded is not None else 1
-        document = OpportunityDocument(
-            opportunity_id=record.master_opportunity_id, source_id=record.source_id, source_opportunity_id=record.id,
-            title=(candidate.original_title or "كراسة الشروط والمواصفات")[:500], url=candidate.url,
-            document_type=candidate.document_type, document_category=candidate.document_category,
-            first_seen_at=candidate.created_at or now,
-            source_opportunity_url=record.source_url, access_status=candidate.access_status,
-            rights_status=candidate.rights_status, authentication_required=candidate.authentication_required,
-            payment_required_for_document=candidate.payment_required_for_document,
-            participation_requirement=candidate.participation_requirement,
-            booklet_price_amount=result.price_amount, currency=result.price_currency,
-            link_verification_status=candidate.link_verification_status, last_verified_at=candidate.last_verified_at,
-            official_purchase_url=None, purchase_url_verified=None,
-            source_provenance_json={
-                "direct_download_status": "AVAILABLE_VERIFIED" if is_direct else "UNAVAILABLE",
-                "source_candidate_id": candidate.id, "identity_key": candidate.identity_key,
-                "source_payload_sha256": candidate.source_payload_sha256,
-                "booklet_type_evidence": evidence.get("booklet_type_evidence") or [],
-                "price_status": result.price_status,
-                # Kept privately: never serialized to the public API.
-                "raw_price": {"amount": str(candidate.raw_amount) if candidate.raw_amount is not None else None,
-                              "currency": candidate.raw_currency},
-                "parser_version": candidate.parser_version, "collector_version": candidate.collector_version},
-            document_version=version, deduplication_key=candidate.identity_key, publication_status="APPROVED",
-            investor_access_level=result.level, file_content_type=facts["content_type"] if is_direct else None,
-            file_size_bytes=facts["file_size_bytes"] if is_direct else None, published_by=SYSTEM_ACTOR,
-            source_candidate_id=candidate.id, supersedes_document_id=evidence.get("supersedes_document_id"),
-            created_at=now, updated_at=now)
-        db.add(document)
-        db.flush()
-        db.add(OpportunityDocumentVerification(
-            document_id=document.id, last_verified_at=candidate.last_verified_at, last_attempt_at=candidate.last_verified_at,
-            last_verification_result="VERIFIED_AT_PUBLICATION", verification_state="ACTIVE",
-            definitive_failure_count=0, last_observed_payload_sha256=candidate.source_payload_sha256, updated_at=now))
-        candidate.review_status = "APPROVED"
-        candidate.auto_publish_status = "PUBLISHED"
-        candidate.review_reason_codes = []
-        candidate.updated_at = now
-        audit_evidence = {"document_id": document.id, "candidate_id": candidate.id, "gates": gate_summary,
-                          "investor_access_level": result.level, "price_status": result.price_status,
-                          "evidence": {"booklet_type_evidence": evidence.get("booklet_type_evidence"),
-                                       "purchase_action_observed": evidence.get("purchase_action_observed"),
-                                       "direct_link": {key: (evidence.get("direct_link") or {}).get(key)
-                                                       for key in ("outcome", "status_code", "content_type", "signature",
-                                                                   "file_size_bytes", "final_url")},
-                                       "page_outcome": evidence.get("page_outcome")}}
-        _event(db, candidate, "AUTO_PUBLISHED", "PUBLISHED", audit_evidence)
-        db.add(AuditEvent(user_id=None, event_type="DOCUMENT_AUTO_PUBLISHED", entity_type="opportunity_document",
-                          entity_id=str(document.id), before_json=None,
-                          after_json={"publication_status": "APPROVED", "investor_access_level": result.level,
-                                      "source_opportunity_id": record.id, "master_opportunity_id": record.master_opportunity_id},
-                          request_metadata={"actor": SYSTEM_ACTOR, **audit_evidence}, created_at=now))
+        document = _create_published_document(db, candidate, result, gate_summary=gate_summary,
+            published_by=SYSTEM_ACTOR, event_type="AUTO_PUBLISHED", audit_event_type="DOCUMENT_AUTO_PUBLISHED")
         budget.published += 1
         return {"candidate_id": candidate.id, "outcome": "PUBLISHED", "document_id": document.id, "reasons": [],
                 "level": result.level, "price_status": result.price_status, "written": True}
+
+
+def publish_after_human_approval(db, candidate: DocumentCandidate, *, actor_id: int | None, actor_role: str,
+                                 reason: str) -> dict:
+    """Publish a candidate an admin/analyst explicitly approved, with a written reason.
+
+    Runs inside the caller's transaction. The same content and safety gates as automatic
+    publication apply (G1-G6); only the automatic-publication gates (G0, G7) do not. If any gate
+    fails, nothing is written and the caller refuses the approval with the reasons.
+    """
+    if actor_role not in {"admin", "analyst", "admin_token"}:
+        raise ValueError("REVIEW_ROLE_NOT_AUTHORIZED")
+    if not reason or len(reason.strip()) < 8:
+        raise ValueError("A review reason of at least 8 characters is required")
+    db.scalar(select(SourceOpportunity.id).where(SourceOpportunity.id == candidate.source_opportunity_id).with_for_update())
+    result = evaluate_candidate(db, candidate, None, None, mode=HUMAN_APPROVAL)
+    gate_summary = {name: result.gates.get(name, {}) for name in GATES}
+    if not result.passed:
+        return {"candidate_id": candidate.id, "outcome": "BLOCKED", "reasons": result.reasons, "level": result.level,
+                "price_status": result.price_status}
+    document = _create_published_document(
+        db, candidate, result, gate_summary=gate_summary, published_by=f"{actor_role}:{actor_id}",
+        event_type="HUMAN_APPROVED_PUBLISHED", audit_event_type="DOCUMENT_HUMAN_APPROVED_PUBLISHED", actor_id=actor_id,
+        extra_evidence={"actor_role": actor_role, "reason": reason[:1000], "publication_mode": HUMAN_APPROVAL})
+    return {"candidate_id": candidate.id, "outcome": "PUBLISHED", "document_id": document.id, "reasons": [],
+            "level": result.level, "price_status": result.price_status}
 
 
 def unpublish_document(document_id: int, *, actor_id: int | None, actor_role: str, reason: str,
