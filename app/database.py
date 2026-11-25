@@ -1,14 +1,16 @@
 import os
-from pathlib import Path
 import time, logging
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from .models import Base
 
-DATABASE_URL=os.getenv("DATABASE_URL","sqlite:///./data/al-ahsa-live.db")
+DATABASE_URL=os.getenv("DATABASE_URL","").strip()
+if not DATABASE_URL:
+    # Fail closed: never fall back to a repo-tracked or implicit database.
+    raise RuntimeError("DATABASE_URL is not set. Set it explicitly (the native runtime sets it from "
+                       "platform.env); there is no default database.")
 logger=logging.getLogger("app.database")
 if DATABASE_URL.startswith("sqlite"):
-    Path("data").mkdir(exist_ok=True)
     engine=create_engine(DATABASE_URL,connect_args={"check_same_thread":False},pool_pre_ping=True)
 else:
     engine=create_engine(DATABASE_URL,pool_pre_ping=True,pool_size=int(os.getenv("DB_POOL_SIZE","10")),max_overflow=int(os.getenv("DB_MAX_OVERFLOW","20")),pool_timeout=int(os.getenv("DB_POOL_TIMEOUT_SECONDS","30")))

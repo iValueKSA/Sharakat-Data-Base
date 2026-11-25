@@ -6,7 +6,11 @@ from app.models import Base
 
 config=context.config
 if config.config_file_name: fileConfig(config.config_file_name)
-config.set_main_option("sqlalchemy.url",os.getenv("DATABASE_URL","sqlite:///./data/al-ahsa-live.db").replace("%","%%"))
+_database_url=os.getenv("DATABASE_URL","").strip()
+if not _database_url:
+    # Fail closed: migrations never target an implicit or repo-tracked database.
+    raise RuntimeError("DATABASE_URL is not set; refusing to run migrations against an implicit database.")
+config.set_main_option("sqlalchemy.url",_database_url.replace("%","%%"))
 target_metadata=Base.metadata
 
 def run_migrations_offline():

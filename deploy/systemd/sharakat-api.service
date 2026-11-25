@@ -1,8 +1,7 @@
 # FastAPI API + static UI, behind the HTTPS reverse proxy (deploy/nginx.conf).
 [Unit]
 Description=Sharakat platform - API and UI
-Requires=sharakat-migrate.service
-After=sharakat-migrate.service network-online.target
+After=network-online.target
 Wants=network-online.target
 
 [Service]

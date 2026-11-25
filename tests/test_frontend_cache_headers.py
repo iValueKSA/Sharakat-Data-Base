@@ -1,6 +1,6 @@
 """Frontend cache headers must match the removed nginx front end.
 
-Baseline (6b4bb75) deploy/nginx.conf served the UI with
+Baseline (10e5bb0) deploy/nginx.conf served the UI with
     location / { expires -1; try_files $uri $uri/ /index.html; }
 which nginx turns into "Expires: <now - 1s>" and "Cache-Control: no-cache" on
 200/201/204/206/301/302/303/304/307/308 responses, so browsers revalidate the
@@ -57,6 +57,6 @@ def test_baseline_nginx_directive_is_the_one_being_reproduced():
     baseline = subprocess.run(["git", "-C", str(ROOT), "show", "10e5bb0:deploy/nginx.conf"],
                               capture_output=True, text=True)
     if baseline.returncode != 0:
-        pytest.skip("baseline commit 6b4bb75 not available in this checkout")
+        pytest.skip("baseline commit 10e5bb0 not available in this checkout")
     assert "location / { expires -1;" in baseline.stdout
     assert main.NGINX_EXPIRES_STATUSES == {200, 201, 204, 206, 301, 302, 303, 304, 307, 308}

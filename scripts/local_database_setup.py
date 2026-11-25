@@ -82,7 +82,10 @@ def import_local_data() -> dict:
 
     engine = create_engine(url, pool_pre_ping=True, connect_args={"connect_timeout": 5})
     marker = os.getenv("LOCAL_SETUP_MARKER", "local_setup_state")
-    sqlite_name = os.getenv("LOCAL_SQLITE_PATH", str(Path(__file__).resolve().parents[1] / "data" / "al-ahsa-live.db"))
+    sqlite_name = os.getenv("LOCAL_SQLITE_PATH", "").strip()
+    if not sqlite_name:
+        # No default: the SQLite source must be named explicitly (install --import-sqlite PATH).
+        raise RuntimeError("Refusing local import: LOCAL_SQLITE_PATH is not set (no default SQLite path)")
     source_path = Path(sqlite_name)
     source_exists = source_path.is_file()
     backup = None
@@ -133,7 +136,10 @@ def import_local_data() -> dict:
             raise RuntimeError("Target database must be migrated to 0016_source_type_text before import")
 
         if source_exists:
-            backup = _sqlite_backup(source_path, Path(os.getenv("BACKUP_DIR", "backups")))
+            backup_dir = os.getenv("BACKUP_DIR", "").strip()
+            if not backup_dir:
+                raise RuntimeError("Refusing local import: BACKUP_DIR is not set (no default backup folder)")
+            backup = _sqlite_backup(source_path, Path(backup_dir))
 
         row_counts: dict[str, int] = {}
         pending_self_refs: list[tuple[str, str, int, int]] = []

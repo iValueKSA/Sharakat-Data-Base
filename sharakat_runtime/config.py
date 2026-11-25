@@ -30,7 +30,9 @@ DEFAULTS = {
     "NATIONAL_MAP_ENABLED": "true",
     "RCU_SCHEDULED_SYNC_ENABLED": "false",
     "WORKER_CONCURRENCY": "4",
-    "AUTO_MIGRATE": "true",
+    # Migrations are an explicit, backup-gated step (`migrate`). Only an operator
+    # who sets AUTO_MIGRATE=true gets them on start, and then with a warning.
+    "AUTO_MIGRATE": "false",
     "BOOTSTRAP_ADMIN_EMAIL": "admin@local",
 }
 GENERATED_SECRETS = ("POSTGRES_PASSWORD", "POSTGRES_SUPERUSER_PASSWORD", "REDIS_PASSWORD",
@@ -277,7 +279,6 @@ def app_environment(settings: Settings, extra_path: list[Path] | None = None) ->
         "ATTACHMENT_DIR": str(layout.attachments_dir),
         "LOCAL_SETUP_MARKER": "local_setup_state",
         "LOCAL_EXPECTED_DATABASE": DB_NAME,
-        "LOCAL_SQLITE_PATH": str(PROJECT_ROOT / "data" / "al-ahsa-live.db"),
         # nginx enforced client_max_body_size 2m in front of the API.
         "MAX_REQUEST_BODY_BYTES": str(2 * 1024 * 1024),
         "SYNC_ON_STARTUP": "false",

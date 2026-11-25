@@ -151,14 +151,17 @@ class Supervisor:
             # Dev mode never writes to the application database on its own.
             self._set(migrations="skipped (dev mode)", worker="disabled (dev mode)", scheduler="disabled (dev mode)")
         elif settings.flag("AUTO_MIGRATE"):
-            self._set(message="Applying database migrations", migrations="running")
-            result = procs.run(services.alembic_command(), env=env, cwd=PROJECT_ROOT, timeout=3600,
-                               log_path=self.layout.logs_dir / "migrations.log")
-            if result.returncode != 0:
-                raise RuntimeError("Database migrations failed; see logs/migrations.log")
-            self._set(migrations="done")
+            # Only reached when an operator set AUTO_MIGRATE=true explicitly; the
+            # default is an explicit `migrate` step. Still backup-gated.
+            from . import migrate
+            self.log("WARNING: AUTO_MIGRATE=true is set explicitly; migrating on start "
+                     "(verified backup first). The default is the explicit `migrate` command.")
+            self._set(message="WARNING: AUTO_MIGRATE=true - backing up, then applying migrations",
+                      migrations="running (AUTO_MIGRATE=true)")
+            summary = migrate.run_migration(settings, self.pg_bin, self.log)
+            self._set(migrations=f"done (AUTO_MIGRATE=true; {summary['status']}; backup {summary.get('backup_path')})")
         else:
-            self._set(migrations="skipped (AUTO_MIGRATE=false)")
+            self._set(migrations="skipped (explicit `migrate` only; AUTO_MIGRATE is not true)")
 
         commands = {"api": services.api_command, "worker": services.worker_command, "scheduler": services.beat_command}
         if not dev:

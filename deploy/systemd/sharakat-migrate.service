@@ -1,20 +1,28 @@
-# One-shot schema migration. API, worker and scheduler require it, so a failed
-# migration stops the rollout (replaces the Compose `migrate` service).
+# Manual, backup-gated schema migration. Nothing requires or wants this unit:
+# API, worker and scheduler start without it, and sharakat.target never pulls it
+# in. Run it explicitly during a release, after the release checklist:
+#
+#   systemctl start sharakat-migrate.service && journalctl -u sharakat-migrate -n 50
+#
+# deploy/migrate.sh takes a verified pg_dump backup first and refuses to migrate
+# if the backup fails or if the migration graph has more than one head.
 [Unit]
-Description=Sharakat platform - database migrations
+Description=Sharakat platform - database migrations (manual, backup first)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-RemainAfterExit=yes
 User=sharakat
 Group=sharakat
 WorkingDirectory=/opt/sharakat/current
 EnvironmentFile=/etc/sharakat/platform.env
-ExecStart=/opt/sharakat/venv/bin/python -m alembic upgrade head
-# Refuse to continue if the migration graph has more than one head.
-ExecStartPost=/bin/sh -c 'test "$(/opt/sharakat/venv/bin/python -m alembic heads | wc -l)" -eq 1'
+ExecStart=/bin/sh /opt/sharakat/current/deploy/migrate.sh
+TimeoutStartSec=3h
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/sharakat
 
-[Install]
-WantedBy=multi-user.target
+# No [Install] section: this unit is never enabled or started automatically.

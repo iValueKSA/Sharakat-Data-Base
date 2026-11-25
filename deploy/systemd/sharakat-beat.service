@@ -2,8 +2,7 @@
 # guards against duplicate dispatch, but a second Beat is never intended).
 [Unit]
 Description=Sharakat platform - Celery Beat scheduler
-Requires=sharakat-migrate.service
-After=sharakat-migrate.service network-online.target
+After=network-online.target
 Wants=network-online.target
 
 [Service]

@@ -1,8 +1,7 @@
 # Celery worker: source sync, maintenance (incl. daily pg_dump backup), notifications.
 [Unit]
 Description=Sharakat platform - Celery worker
-Requires=sharakat-migrate.service
-After=sharakat-migrate.service network-online.target
+After=network-online.target
 Wants=network-online.target
 
 [Service]

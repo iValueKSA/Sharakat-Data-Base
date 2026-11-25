@@ -1,6 +1,6 @@
 """PostgreSQL logical backups with checksums and tiered local retention."""
 from __future__ import annotations
-import hashlib, json, os, subprocess, uuid
+import hashlib, json, os, re, subprocess, uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from sqlalchemy.engine import make_url
@@ -32,7 +32,9 @@ def backup_postgres() -> dict:
 def apply_retention(directory: Path) -> None:
     """Retain the newest configured daily, weekly, and monthly restore points."""
     daily=int(os.getenv("BACKUP_RETAIN_DAILY","7"));weekly=int(os.getenv("BACKUP_RETAIN_WEEKLY","4"));monthly=int(os.getenv("BACKUP_RETAIN_MONTHLY","3"))
-    files=sorted(directory.glob("*.dump"),reverse=True);keep=set()
+    # Only this module's own backups ("<UTC timestamp>-<id>.dump"). Other dumps in the
+    # folder, e.g. pre-migration "db-<timestamp>-<revision>.dump", are never pruned here.
+    files=sorted((p for p in directory.glob("*.dump") if re.match(r"^\d{8}T\d{6}Z-",p.name)),reverse=True);keep=set()
     for path in files[:daily]:keep.add(path.name)
     seen_weeks=set();seen_months=set()
     for path in files:

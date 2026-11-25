@@ -86,6 +86,11 @@ def cmd_install(args) -> int:
         if settings.manages_postgres:
             postgres.ensure_database(settings)
         source = _load_initial_data(args, settings, pg_bin)
+        # Install is an explicit operator step: bring the new/restored database to
+        # the code's schema here, backup-gated, instead of on every start.
+        from . import migrate
+        say("  database schema (verified backup first, then alembic upgrade head)")
+        migrate.run_migration(settings, pg_bin, lambda message: say(f"    {message}"))
         admin_preexisted = _account_exists(settings, settings.get("BOOTSTRAP_ADMIN_EMAIL"))
     finally:
         if settings.manages_postgres:
@@ -184,10 +189,15 @@ def _load_initial_data(args, settings, pg_bin) -> str:
             raise SystemExit("The restored data does not match the transfer package's expected counts "
                              f"({', '.join(differences)}). The restore was discarded; the package may be damaged.")
         return f"transfer package {package_root.name}"
-    sqlite = PROJECT_ROOT / "data" / "al-ahsa-live.db"
-    if sqlite.is_file():
-        # local_database_setup.py imports into a schema at exactly this revision.
-        say("  importing the legacy SQLite workspace (one time)")
+    if args.import_sqlite:
+        # Only an explicitly named SQLite file is imported; there is no default path.
+        sqlite = Path(args.import_sqlite).expanduser().resolve()
+        if not sqlite.is_file():
+            raise SystemExit(f"SQLite database not found: {sqlite}")
+        env["LOCAL_SQLITE_PATH"] = str(sqlite)
+        # local_database_setup.py imports into a schema at exactly this revision
+        # (an empty database, so there is nothing to back up yet).
+        say(f"  importing the legacy SQLite workspace {sqlite.name} (one time)")
         for step in (services.alembic_command(services.LEGACY_IMPORT_REVISION), services.legacy_import_command()):
             result = procs.run(step, env=env, cwd=PROJECT_ROOT, timeout=7200,
                                log_path=settings.layout.logs_dir / "initial-import.log")
@@ -473,7 +483,27 @@ def cmd_restore(args) -> int:
     finally:
         if settings.manages_postgres:
             postgres.stop(settings, pg_bin)
-    say("Restore complete. Migrations run automatically on the next start.")
+    say("Restore complete. Bring the schema up to date with the explicit, backup-gated step:")
+    say("  python -m sharakat_runtime migrate --dry-run   (then without --dry-run)")
+    return 0
+
+
+def cmd_migrate(args) -> int:
+    """Explicit migration: verified pg_dump backup, then `alembic upgrade head`."""
+    from . import migrate
+    layout = resolve_layout()
+    settings = load(layout)
+    pg_bin = postgres.locate(settings)
+    if settings.manages_postgres and not (pg_bin and postgres.is_running(settings, pg_bin)):
+        raise SystemExit("PostgreSQL is not running. Start the platform first "
+                         "(Start Platform (Dev).bat is enough), then run migrate.")
+    if not args.dry_run and _read_state(layout).get("mode") == "default" and _supervisor_running(layout):
+        say("Note: the worker and scheduler are running; stop them (or use dev mode) for a quiet migration.")
+    try:
+        migrate.run_migration(settings, pg_bin, say, dry_run=args.dry_run)
+    except migrate.MigrationError as exc:
+        say(f"REFUSED: {exc}")
+        return 1
     return 0
 
 
@@ -726,7 +756,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("install", help="Provision PostgreSQL/Redis, create the database, load initial data")
     source = p.add_mutually_exclusive_group()
     source.add_argument("--restore", metavar="DUMP", help="Restore this pg_dump custom-format backup")
-    source.add_argument("--import-sqlite", action="store_true", help="Import data/al-ahsa-live.db instead of a transfer package")
+    source.add_argument("--import-sqlite", metavar="SQLITE_DB",
+                        help="Import this legacy SQLite database (explicit path; there is no default)")
     source.add_argument("--fresh", action="store_true", help="Start with an empty database")
     p.add_argument("--no-start", action="store_true")
     p.add_argument("--no-browser", action="store_true")
@@ -740,6 +771,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("status"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_status)
     sub.add_parser("doctor", help="Check this computer and the installation").set_defaults(func=cmd_doctor)
     sub.add_parser("backup", help="Take a PostgreSQL backup now").set_defaults(func=cmd_backup)
+    p = sub.add_parser("migrate", help="Back up the database (verified), then apply migrations (alembic upgrade head)")
+    p.add_argument("--dry-run", action="store_true",
+                   help="Show current/target revision and the backup path; change nothing")
+    p.set_defaults(func=cmd_migrate)
     p = sub.add_parser("verify", help="Read-only health and data verification")
     p.add_argument("--skip-data-quality", action="store_true"); p.set_defaults(func=cmd_verify)
     sub.add_parser("export-transfer", help="Create a package to move the platform to another computer").set_defaults(func=cmd_export_transfer)

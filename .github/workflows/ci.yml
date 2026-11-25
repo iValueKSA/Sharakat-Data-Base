@@ -19,7 +19,7 @@ jobs:
           --health-cmd "pg_isready -U ci -d alahsa_ci"
           --health-interval 5s --health-timeout 5s --health-retries 12
     env:
-      DATABASE_URL: sqlite:///./ci-tests.db
+      # No DATABASE_URL: tests/conftest.py creates a temporary SQLite DB outside the checkout.
       ENVIRONMENT: test
       SYNC_ON_STARTUP: "false"
     steps:
@@ -57,7 +57,7 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     env:
-      DATABASE_URL: sqlite:///./ci-tests.db
+      # No DATABASE_URL: tests/conftest.py creates a temporary SQLite DB outside the checkout.
       ENVIRONMENT: test
       SYNC_ON_STARTUP: "false"
     steps:

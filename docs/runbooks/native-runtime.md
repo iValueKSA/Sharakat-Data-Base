@@ -14,7 +14,7 @@ Docker Compose; only the hosting changed. Design and decisions:
 | API + UI | `uvicorn app.main:app` on `127.0.0.1:8080` (serves `app/static` directly) | `api` + `frontend` (nginx) |
 | Worker | `celery worker --queues=source_sync,maintenance,notifications` (`--pool=threads` on Windows) | `worker` |
 | Scheduler | `celery beat`, schedule file in `<home>/run` | `scheduler` |
-| Migrations | `alembic upgrade head` on every start (`AUTO_MIGRATE=true`) | `migrate` |
+| Migrations | Explicit `migrate` command only: verified `pg_dump` backup, then `alembic upgrade head`. Never on start unless `AUTO_MIGRATE=true` is set explicitly (still backup-first, with a warning) | `migrate` |
 | Supervisor | `python -m sharakat_runtime supervise`: ordered start, restart on crash, graceful stop | `depends_on` + `restart` |
 
 `<home>` (all runtime state; override with `SHARAKAT_HOME`):
@@ -54,8 +54,11 @@ The installer (`scripts/native/bootstrap.*` and then `python -m sharakat_runtime
    1. `install --restore <file.dump>`
    2. the transfer package it runs from, or the newest one under `transfer/`, with its checksum checked and its
       record counts compared against `expected-data-manifest.json`
-   3. the legacy `data/al-ahsa-live.db` (`install --import-sqlite` forces this)
-   4. an empty database (`install --fresh`)
+   3. a legacy SQLite database, only when named explicitly: `install --import-sqlite <path>` (there is no
+      default path; a repo-tracked database is never picked up implicitly)
+   4. otherwise, an empty database (`install --fresh` forces this)
+   Then it brings the schema up to date with the same backup-gated step as `migrate`: a verified
+   `pg_dump` backup first, then `alembic upgrade head`.
 7. Writes `Local Admin Credentials.txt` to the project folder, then starts the platform and opens
    `http://localhost:8080`.
 
@@ -75,7 +78,8 @@ files; on Linux/macOS use `bash sharakat.sh <command>`.
 | `doctor` | Machine prerequisites, free ports, installed binaries |
 | `logs [api\|worker\|scheduler\|redis\|postgres\|supervisor\|migrations]` | Last lines of a log |
 | `backup` | Immediate `pg_dump` backup into `<home>/backups` (the daily automatic backup still runs) |
-| `restore <file.dump>` | Restore into an empty installation (platform stopped) |
+| `migrate` (`--dry-run`) | Explicit schema migration. First a `pg_dump --format=custom` to `<home>/backups/db-<UTC timestamp>-<current revision>.dump`, verified (non-empty, `pg_restore --list`, SHA-256 recorded in a `.json` beside it), then `alembic upgrade head`. Refuses if the backup or its verification fails. `--dry-run` shows the current and target revision and the backup path and changes nothing. The database URL is printed with the password masked. PostgreSQL must be running (dev mode is enough). |
+| `restore <file.dump>` | Restore into an empty installation (platform stopped). Then run `migrate` to bring the schema up to date. |
 | `export-transfer` | Package for another computer (**Prepare Transfer.bat**) |
 | `reset-admin-password [--email]` | Generates a new password for the local admin account and writes it to `Local Admin Credentials.txt`. It signs out that account's sessions and records the reset in the audit trail. Needed when restored data already contained `admin@local`: the restore keeps that account's password from the old computer. |
 | `service install` / `service uninstall` | Start at login: Task Scheduler (Windows), systemd `--user` (Linux), launchd agent (macOS) |
@@ -89,7 +93,7 @@ Edit `<home>/config/platform.env`, then restart. Keys:
 * `UI_PORT` (8080), `POSTGRES_PORT` (54329), `REDIS_PORT` (63790)
 * `NATIONAL_UI_ENABLED`, `NATIONAL_MAP_ENABLED`, `NATIONAL_DASHBOARD_ENABLED` (default `true`, as in the Docker local
   stack), `RCU_SCHEDULED_SYNC_ENABLED`
-* `WORKER_CONCURRENCY` (4), `AUTO_MIGRATE` (`true`), `REDIS_ENGINE` (`auto`, `redis` or `garnet`), `PG_BIN`,
+* `WORKER_CONCURRENCY` (4), `AUTO_MIGRATE` (`false`; migrations are the explicit `migrate` step), `REDIS_ENGINE` (`auto`, `redis` or `garnet`), `PG_BIN`,
   `GARNET_EXTRA_ARGS`
 * Optional application settings passed through unchanged: `SMTP_*`, `ALERT_RECIPIENTS`, `BACKUP_RETAIN_*`,
   `SOURCE_JOB_*`, `DOCUMENT_COLLECTION_*`, `FURAS_NATIONAL_*` and the others listed in `sharakat_runtime/config.py`

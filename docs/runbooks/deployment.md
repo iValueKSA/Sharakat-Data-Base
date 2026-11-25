@@ -13,11 +13,11 @@ including HTTPS, start at boot and external databases, use the native runtime's 
 | API + UI | `sharakat-api.service` (uvicorn on `127.0.0.1:8000`) | Trusts `X-Forwarded-*` only from `FORWARDED_ALLOW_IPS` (the proxy, `127.0.0.1`). |
 | Worker | `sharakat-worker.service` (Celery, `source_sync,maintenance,notifications`) | Runs the daily `pg_dump` backup, so it needs `postgresql-client-16`. |
 | Scheduler | `sharakat-beat.service` (Celery Beat) | Exactly one per environment. |
-| Migrations | `sharakat-migrate.service` (one-shot `alembic upgrade head`) | API, worker and Beat require it, so a failed migration stops the rollout. |
+| Migrations | `sharakat-migrate.service` (manual one-shot: [`deploy/migrate.sh`](../../deploy/migrate.sh)) | Never automatic: no unit requires it and `sharakat.target` doesn't pull it in. It takes a verified `pg_dump` backup, then runs `alembic upgrade head`. |
 | PostgreSQL 16 | Managed service or a dedicated host | Private network only. |
 | Redis 7 | Managed service or a dedicated host | Private network only, with authentication (and TLS where available). |
 
-`sharakat.target` starts and stops the platform as a whole.
+`sharakat.target` starts and stops the platform as a whole. It never runs migrations.
 
 ## Server layout
 
@@ -66,8 +66,21 @@ including HTTPS, start at boot and external databases, use the native runtime's 
    recorded SHA-256, never an unpinned branch. If `requirements.txt` changed, run
    `/opt/sharakat/venv/bin/pip install -r requirements.txt`.
 3. Switch the symlink: `ln -sfn releases/<version> /opt/sharakat/current`.
-4. Run the migration: `systemctl restart sharakat-migrate.service`. Stop the rollout if it fails or reports
-   more than one Alembic head (`journalctl -u sharakat-migrate`).
+4. Run the migration explicitly. It is the only way the schema changes; nothing migrates on start.
+   1. Preview, which changes nothing:
+      `sudo -u sharakat sh -c 'set -a; . /etc/sharakat/platform.env; set +a; /opt/sharakat/current/deploy/migrate.sh --dry-run'`.
+      It prints the masked database URL, the current and target revisions and the backup path.
+   2. If the release has a migration, stop the worker and Beat first (`systemctl stop sharakat-worker sharakat-beat`)
+      so nothing writes during it.
+   3. Run it: `systemctl start sharakat-migrate.service`, then `journalctl -u sharakat-migrate -n 50`.
+      The order is always:
+      1. `pg_dump --format=custom` to `$BACKUP_DIR/db-<UTC timestamp>-<current revision>.dump`;
+      2. verify it (non-empty, `pg_restore --list` succeeds, SHA-256 written next to it);
+      3. only then `alembic upgrade head`.
+
+      If the backup or its verification fails, nothing is migrated. Stop the rollout if it fails or reports more
+      than one Alembic head.
+   4. Record the backup path, its SHA-256 and the before/after revisions in the deployment log.
 5. Restart the services: `systemctl restart sharakat-api sharakat-worker sharakat-beat`. The worker finishes
    its running jobs first (up to 2 minutes).
 6. Smoke check:
@@ -78,8 +91,8 @@ including HTTPS, start at boot and external databases, use the native runtime's 
    Don't trigger every source adapter as a deployment test.
 7. Check the worker and Beat heartbeats, queue depth, source schedules and the latest backup manifest. Trigger a
    single controlled source sync only when the release plan approves it.
-8. Record the release version and archive SHA-256, the migration revision, the smoke results and the operator in
-   the deployment log.
+8. Record the release version and archive SHA-256, the migration revision and pre-migration backup, the smoke
+   results and the operator in the deployment log.
 
 ## Rollback
 
