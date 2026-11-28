@@ -119,11 +119,11 @@ def test_sources_and_sync_log_no_longer_print_raw_codes_or_english_messages():
 
 def test_overview_renames_and_removals():
     overview = re.search(r'<section class="page-view visible" id="view-overview">.*?</section>\s*<section class="page-view"', HTML, re.S).group(0)
-    for removed in ("سجلات موحدة", "إعلانات المصادر", "فرص متعددة المصادر", "metricListings", "metricMultiSource"):
+    for removed in ("سجلات موحدة", "إعلانات المصادر", "فرص متعددة المصادر", "metricListings", "metricMultiSource",
+                    "metricMasters", "الفرص الاستثمارية <b"):
         assert removed not in overview, removed
-    assert "الفرص الاستثمارية" in overview and "الفرص المتاحة" in overview
+    assert 'id="tileAvailable"' in overview and "الفرص المتاحة" in overview
     assert "metricListings" not in APP_JS and "metricMultiSource" not in APP_JS
-
 
 def test_dashboard_title_has_no_paragraph_or_last_sync_line():
     title = re.search(r'<div class="rd-title-group">.*?</div>', HTML, re.S).group(0)
@@ -155,14 +155,12 @@ def test_csv_endpoint_stays_available_as_api(monkeypatch):
 
 
 def test_archive_toggle_is_admin_and_analyst_only():
-    for element in ('id="archiveFilter" data-role="admin,analyst"', 'data-role="admin,analyst" title="الفرص المنتهية لا تظهر للعموم">العرض<select id="dashArchive"'):
-        assert element in HTML, element
+    assert 'id="archiveFilter" data-role="admin,analyst"' in HTML
+    assert 'id="dashArchive"' not in HTML                     # the analysis follows the list's toggle
     for option in ("الفرص المتاحة", "منتهية حديثاً (حتى 30 يوماً)", "الأرشيف (أكثر من 30 يوماً)"):
-        assert HTML.count(option) >= 2, option
-    assert 'archive: $("archiveFilter").value' in APP_JS and '["archive", "dashArchive", "العرض"]' in APP_JS
+        assert HTML.count(option) >= 1, option
+    assert 'archive: $("archiveFilter").value' in APP_JS
 
-
-# ------------------------------------------------------------------ geographic filters (removed: single governorate)
 def test_geographic_filters_are_removed_from_the_ui():
     for element_id in ("dashNationalGeoFilters", "tableNationalGeoFilters", "dashRegionFilter", "dashGovernorateFilter",
                        "dashLocation", "tableRegionFilter", "tableGovernorateFilter", "locationFilter"):

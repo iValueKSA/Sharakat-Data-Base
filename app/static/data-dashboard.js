@@ -171,32 +171,11 @@
     setBusy(containerId, false);
   }
 
-  function renderDonut(data) {
-    const rows = (data.by_status || []).filter((row) => Number(row.count || 0) > 0);
-    const chart = $("rdStatusDonut"), legend = $("rdStatusLegend"), total = sum(rows);
-    if (!rows.length || !total) { showEmpty(chart, "لا تتوفر بيانات حالة ضمن المرشحات الحالية."); legend.innerHTML = ""; return; }
-    const radius = 66, circumference = 2 * Math.PI * radius, colorsForStatus = statusColors(rows);
-    let offset = 0;
-    const arcs = rows.map((row, index) => {
-      const value = Number(row.count || 0), length = circumference * value / total, start = offset, color = colorsForStatus[index];
-      const statusAttrs = attr(row, "status", total).replace(/ data-tip-value="[^"]*"/, "").replace(/ data-tip-share="[^"]*"/, "");
-      offset += length;
-      return `<circle class="rd-donut-segment" cx="90" cy="90" r="${radius}" fill="none" stroke="${color}" stroke-width="18" stroke-dasharray="${length} ${circumference - length}" stroke-dashoffset="${-start}" transform="rotate(-90 90 90)" ${statusAttrs} data-tip-color="${color}" data-tip-value="${esc(`${n(value)} فرصة`)}" data-tip-share="${esc(`النسبة: ${pct(value * 100 / total)}`)}"><title>${esc(label("status", row.name))} · ${n(value)} فرصة (${pct(value * 100 / total)})</title></circle>`;
-    }).join("");
-    chart.innerHTML = `<svg class="rd-donut-svg" viewBox="0 0 180 180" role="img" aria-label="توزيع الحالات، ${n(total)} فرصة"><circle class="rd-donut-track" cx="90" cy="90" r="${radius}"/>${arcs}<text class="rd-donut-total" x="90" y="86" text-anchor="middle">${n(total)}</text><text class="rd-donut-caption" x="90" y="106" text-anchor="middle">فرصة</text></svg>${chartTooltipMarkup()}`;
-    legend.innerHTML = rows.map((row, index) => `<button type="button" class="rd-legend-row" data-dash-filter="status" data-dash-value="${esc(filterValue(row))}" aria-label="تصفية حسب ${esc(label("status", row.name))}: ${n(row.count)} فرصة"><i style="--rd-legend-color:${colorsForStatus[index]}"></i><span>${esc(label("status", row.name))}</span><b>${n(row.count)}</b></button>`).join("");
-    setBusy("rdStatusDonut", false);
-  }
 
   function renderSparkMetrics(data) {
-    const k = data.kpis || {}, total = Number(k.total || 0), active = Number(k.active || 0);
-    $("rdHeroTotal").textContent = n(total); $("rdHeroActive").textContent = n(active);
-    const basis = $("rdHeroTotal").previousElementSibling; if (basis) basis.textContent = data.count_basis || "الفرص المتاحة";
-    $("rdActiveValue").textContent = n(active); $("rdSourceValue").textContent = n(k.enabled_sources);
+    const k = data.kpis || {}, active = Number(k.active || 0);
+    $("rdActiveValue").textContent = n(active);
     renderActiveRing(data);
-    const sources = data.sources || [], healthy = sources.filter((source) => source.health === "HEALTHY").length;
-    $("rdSourceHealthy").textContent = `${n(healthy)} من ${n(sources.length)} مصادر سليمة تقنيًا`;
-    $("rdSourceProgress").style.width = `${sources.length ? healthy / sources.length * 100 : 0}%`;
     $("rdDeadlineTotal").textContent = n(k.deadline_distribution_total ?? active);
     const buckets = data.deadline_buckets || [], maxBucket = Math.max(1, ...buckets.map((row) => Number(row.count || 0)));
     $("rdDeadlineBuckets").innerHTML = buckets.map((row) => {
@@ -205,19 +184,8 @@
       const tooltip = `${category}: ${n(count)} فرصة`;
       return `<button type="button" class="rd-deadline-bucket" data-deadline-key="${esc(row.key)}" data-deadline-bucket="${esc(row.key)}" title="${esc(tooltip)}" aria-label="${esc(tooltip)}" style="--rd-deadline-color:${esc(row.color || "#989899")};--rd-deadline-bar-height:${Math.max(4, count / maxBucket * 18)}px"><i class="rd-deadline-bar" aria-hidden="true"></i><b>${n(count)}</b><small>${esc(category)}</small></button>`;
     }).join("");
-    $("rdMultiCount").textContent = `${n(k.multi_source)} · ${pct(k.multi_source_percent)}`;
   }
 
-  function renderSourceMix(data) {
-    const host = $("rdSourceMix"), rows = (data.by_source || []).filter((row) => row.count > 0).slice(0, 8), max = Math.max(1, ...rows.map((row) => Number(row.count || 0)));
-    if (!rows.length) { showEmpty(host, "لا توجد مصادر مرتبطة بالنتائج الحالية."); return; }
-    const sourceLogo = window.sourceLogoMarkup;
-    host.innerHTML = rows.map((row) => {
-      const logo = typeof sourceLogo === "function" ? sourceLogo(row.key, true) : `<span class="rd-source-initial">${esc((row.name || "م").slice(0, 1))}</span>`;
-      return `<div class="rd-source-mix-row" ${attr(row, "source", data.kpis?.total)}><span class="rd-source-brand">${logo}</span><span class="rd-source-name">${esc(row.name)}</span><span class="rd-source-count">${n(row.count)}</span><i class="rd-source-mix-track"><b style="width:${Number(row.count) / max * 100}%"></b></i><span class="rd-sr-only">${pct(row.share_percent)} من إجمالي الفرص ضمن المصادر.</span></div>`;
-    }).join("") + chartTooltipMarkup();
-    setBusy("rdSourceMix", false);
-  }
 
   function renderRank(containerId, rows, dimension, emptyMessage) {
     const host = $(containerId), data = rows || [], max = Math.max(1, ...data.map((row) => Number(row.count || 0)));
@@ -226,36 +194,9 @@
     setBusy(containerId, false);
   }
 
-  function renderQuality(data) {
-    const host = $("rdQuality"), rows = data.completeness || [];
-    host.innerHTML = rows.map((row) => `<div class="rd-quality-item"><div><span>${esc(row.label)}</span><b>${pct(row.percent)}</b></div><i><b class="${Number(row.percent) < 70 ? "is-low" : ""}" style="width:${Math.max(0, Math.min(100, Number(row.percent || 0)))}%"></b></i><small>${n(row.count)} من ${n(row.total)} فرصة</small></div>`).join("") || '<div class="rd-empty"><p>لا تتوفر بيانات اكتمال الحقول.</p></div>';
-    setBusy("rdQuality", false);
-  }
 
-  function renderSources(data) {
-    const host = $("rdSourceList"), rows = data.sources || [];
-    if (!rows.length) { showEmpty(host, "لا توجد مصادر مفعلة."); return; }
-    const labels = window.AHDADisplayLabels || {}, date = formatters?.date || ((value) => value || "غير مسجل");
-    host.innerHTML = rows.map((source) => `<div class="rd-source-health-row"><i class="rd-health-dot ${healthClass(source.health)}" aria-hidden="true"></i><b>${esc(source.name)}</b><span class="rd-health-status ${healthClass(source.health)}">${esc(healthLabel(source.health))}</span><small class="rd-source-meta"><span>آخر نجاح ${source.last_successful_sync ? esc(date(source.last_successful_sync)) : "غير مسجل"}</span><span class="rd-coverage-status">التغطية: ${esc(labels.coverage?.(source.coverage) || "تغطية غير محددة")}</span></small></div>`).join("");
-  }
 
-  function renderUpcoming(data) {
-    const host = $("rdUpcomingList"), rows = data.deadlines || [];
-    if (!rows.length) { showEmpty(host, "لا توجد مواعيد قادمة موثقة ضمن المرشحات الحالية."); return; }
-    const date = formatters?.date || ((value) => value || "—");
-    host.innerHTML = rows.slice(0, 4).map((item) => `<button type="button" class="rd-upcoming-item" data-detail="${esc(item.id)}"><span class="rd-countdown">${item.days_remaining === 0 ? "اليوم" : `بعد ${n(item.days_remaining)} يوم`}</span><span class="rd-upcoming-copy"><b>${esc(item.title)}</b><small>${esc(item.owner || "جهة غير محددة")} · ${esc(date(item.deadline))}</small></span></button>`).join("");
-  }
 
-  function renderRecent(data) {
-    const host = $("rdRecentRows"), rows = data.recent_opportunities || [];
-    const date = formatters?.date || ((value) => value || "—");
-    host.innerHTML = rows.length ? rows.map((item) => {
-      const color = statusColor({ name: item.status });
-      return `<tr><td><button type="button" class="rd-opportunity-link" data-detail="${esc(item.id)}"><b>${esc(item.title)}</b><small>${esc(item.owner || "جهة غير محددة")}</small></button></td><td>${esc(label("sector", item.sector))}</td><td><span class="rd-status-badge" data-status-key="${esc(item.status)}" style="--rd-status-color:${color}"><i aria-hidden="true"></i>${esc(label("status", item.status))}</span></td><td><span dir="ltr">${esc(date(item.deadline))}</span></td></tr>`;
-    }).join("") : '<tr><td colspan="4" class="rd-table-empty">لا توجد فرص ضمن المرشحات الحالية.</td></tr>';
-    const examples = data.multi_source_examples || [];
-    $("rdMultiExamples").innerHTML = examples.length ? examples.slice(0, 3).map((item) => `<button type="button" data-detail="${esc(item.id)}"><b>${esc(item.title)}</b><small>${esc(item.owner || "جهة غير محددة")}</small></button>`).join("") : '<small class="rd-no-examples">لا توجد فرص متعددة المصادر ضمن النتائج الحالية.</small>';
-  }
 
   let map = null, boundary = null, clusterLayer = null, heatLayer = null, currentMapData = null, mapMode = "clusters", mapReady = false, mapLoading = null, resizeTimer = null;
   const mapCenter = [25.4, 49.6];
@@ -376,24 +317,21 @@
     window.lastDashboardData = data;
     renderSparkMetrics(data);
     renderColumns("rdSectorChart", data.by_sector || [], "sector", "القطاعات");
-    renderDonut(data);
-    renderSourceMix(data);
     renderRank("rdOwnerRank", data.by_owner || [], "owner", "لا توجد جهات ضمن النتائج الحالية.");
-    renderQuality(data); renderSources(data); renderUpcoming(data); renderRecent(data);
     root.classList.remove("is-refreshing"); root.setAttribute("aria-busy", "false");
     loadMap(filters || {});
   }
 
   document.addEventListener("ahda:data-dashboard:loading", () => {
     root.classList.add("is-refreshing"); root.setAttribute("aria-busy", "true");
-    ["rdSectorChart", "rdStatusDonut", "rdSourceMix", "rdOwnerRank", "rdQuality"].forEach((id) => {
+    ["rdSectorChart", "rdOwnerRank"].forEach((id) => {
       const host = $(id); if (host && !host.children.length) host.innerHTML = '<div class="rd-skeleton" aria-hidden="true"><i></i><i></i><i></i></div>';
       setBusy(id, true);
     });
   });
   document.addEventListener("ahda:data-dashboard:error", () => {
     root.classList.remove("is-refreshing"); root.setAttribute("aria-busy", "false");
-    ["rdSectorChart", "rdStatusDonut", "rdSourceMix", "rdOwnerRank", "rdQuality"].forEach((id) => {
+    ["rdSectorChart", "rdOwnerRank"].forEach((id) => {
       if (!$(id).children.length) showEmpty($(id), "تعذر تحميل هذا المؤشر. حاول إعادة التحميل.");
     });
   });

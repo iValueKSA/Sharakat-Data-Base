@@ -1606,7 +1606,13 @@ def dashboard():
         pending_reviews=pending+pending_locations+pending_conflicts+pending_qualifications
         jobs=db.scalars(select(SyncJob).order_by(SyncJob.started_at.desc()).limit(5)).all()
         return {"total":total,"unique_master_opportunities":total,"source_listings_collected":source_listings,"multi_source_opportunities":multi_source,"active":active,"new_today":recent,"enabled_sources":source_count,"pending_duplicates":pending,"pending_location_reviews":pending_locations,"pending_conflicts":pending_conflicts,"pending_qualification_reviews":pending_qualifications,"pending_review_total":pending_reviews,
-            "sectors":group_counts("sector",db.execute(select(Opportunity.sector,func.count()).where(*visible).group_by(Opportunity.sector)).all())[:8],
+            # Full list (the overview shows the top 5 and an aggregate of the rest).
+            "sectors":group_counts("sector",db.execute(select(Opportunity.sector,func.count()).where(*visible).group_by(Opportunity.sector)).all()),
+            "deadline_months":[{"month":month,"count":int(count)} for month,count in db.execute(
+                select(func.substr(Opportunity.submission_deadline,1,7),func.count(Opportunity.id)).where(
+                    *visible,Opportunity.submission_deadline.like("____-__-__%"),
+                    func.substr(Opportunity.submission_deadline,1,10)>=local_today().isoformat())
+                .group_by(func.substr(Opportunity.submission_deadline,1,7)).order_by(func.substr(Opportunity.submission_deadline,1,7)).limit(12)).all()],
             **_archive_basis(),
             "recent_jobs":[job_json(j) for j in jobs]}
 

@@ -301,52 +301,54 @@ $("changePasswordForm").onsubmit = async event => {
   finally { if (submit.isConnected) { submit.disabled = false; submit.removeAttribute("aria-busy"); submit.textContent = "حفظ كلمة المرور الجديدة"; } }
 };
 
+// Overview tiles: each count is the total of the same list query its link opens, so the number always matches the page.
+const OVERVIEW_MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
+function addDaysKey(key, days) { const date = new Date(`${key}T00:00:00Z`); date.setUTCDate(date.getUTCDate() + days); return date.toISOString().slice(0, 10); }
+async function listTotal(query) { const result = await api(`/api/opportunities?limit=1&${query}`); return Number(result.total || 0); }
+async function loadKpiTiles(dashboard) {
+  const today = saudiDateKey(), weekAgo = addDaysKey(today, -7), thirtyDays = addDaysKey(today, 30);
+  const newWeek = `created_after=${weekAgo}`, closing = `deadline_after=${today}&deadline_before=${thirtyDays}`, booklet = "booklet=any";
+  const linkBase = "?view=opportunities&tab=list";
+  $("tileNewWeekLink").href = `${linkBase}&${newWeek}`; $("tileClosingLink").href = `${linkBase}&${closing}`; $("tileBookletLink").href = `${linkBase}&${booklet}`;
+  const [available, recent, closingCount, withBooklet, sources] = await Promise.all([
+    listTotal(""), listTotal(newWeek), listTotal(closing), listTotal(booklet), api("/api/sources")]);
+  const show = (id, value) => { $(id).textContent = Number(value || 0).toLocaleString("en-US-u-nu-latn"); };
+  show("tileAvailable", available); show("tileNewWeek", recent); show("tileClosing", closingCount); show("tileBooklet", withBooklet);
+  show("tileSources", sources.filter(source => source.enabled && source.technical_health === "HEALTHY").length);
+  if ($("tileReview")) show("tileReview", dashboard.pending_review_total ?? 0);
+}
+function renderSectorChart(sectors, available) {
+  // Percentages are of all available opportunities; anything without a sector is shown, not dropped.
+  const counted = sectors.reduce((sum, row) => sum + Number(row.count || 0), 0);
+  const total = Number(available || counted);
+  const ranked = [...sectors].sort((a, b) => Number(b.count || 0) - Number(a.count || 0));
+  const top = ranked.slice(0, 5), restCount = ranked.slice(5).reduce((sum, row) => sum + Number(row.count || 0), 0);
+  const unclassified = Math.max(0, total - counted);
+  const rows = [...top.map(row => [sectorLabel(row.name), Number(row.count || 0)]), ...(restCount ? [["قطاعات أخرى", restCount]] : []), ...(unclassified ? [["بدون تصنيف قطاعي", unclassified]] : [])];
+  $("sectorChart").innerHTML = rows.length ? rows.map(([label, count]) => {
+    const share = total ? count / total * 100 : 0;
+    return `<div class="sector-item"><span>${safe(label)}</span><b>${Number(count).toLocaleString("en-US-u-nu-latn")} · ${share.toLocaleString("en-US-u-nu-latn", { maximumFractionDigits: 1 })}%</b><div class="sector-line"><span style="width:${Math.max(4, share)}%"></span></div></div>`;
+  }).join("") : '<div class="loading">ستظهر بيانات القطاعات عند توفر فرص مصنفة.</div>';
+}
+function renderDeadlineMonths(rows) {
+  const max = Math.max(1, ...rows.map(row => Number(row.count || 0)));
+  $("deadlineMonths").innerHTML = rows.length ? rows.map(row => {
+    const [year, month] = row.month.split("-");
+    return `<div class="sector-item"><span>${OVERVIEW_MONTHS[Number(month) - 1]} ${Number(year).toLocaleString("en-US-u-nu-latn")}</span><b>${Number(row.count).toLocaleString("en-US-u-nu-latn")}</b><div class="sector-line"><span style="width:${Math.max(4, Number(row.count) / max * 100)}%"></span></div></div>`;
+  }).join("") : '<div class="loading">لا توجد مواعيد تقديم قادمة للفرص المتاحة.</div>';
+}
 async function loadDashboard() {
   try {
     const dashboard = await api("/api/dashboard");
-    $("metricTotal").textContent = Number(dashboard.unique_master_opportunities || dashboard.total || 0).toLocaleString("en-US-u-nu-latn");
-    $("metricActive").textContent = Number(dashboard.active || 0).toLocaleString("en-US-u-nu-latn");
-    $("metricNew").textContent = Number(dashboard.new_today || 0).toLocaleString("en-US-u-nu-latn");
-    $("metricSources").textContent = Number(dashboard.enabled_sources || 0).toLocaleString("en-US-u-nu-latn");
-    $("metricReview").textContent = Number(dashboard.pending_review_total ?? (Number(dashboard.pending_duplicates || 0) + Number(dashboard.pending_location_reviews || 0))).toLocaleString("en-US-u-nu-latn");
-    $("metricMasters").textContent = Number(dashboard.unique_master_opportunities || 0).toLocaleString("en-US-u-nu-latn");
     $("navCount").textContent = Number(dashboard.total || 0).toLocaleString("en-US-u-nu-latn");
-    $("reviewCount").textContent = Number(dashboard.pending_review_total ?? (Number(dashboard.pending_duplicates || 0) + Number(dashboard.pending_location_reviews || 0))).toLocaleString("en-US-u-nu-latn");
-    const result = await api("/api/opportunities?limit=300"); state.items = result.items || [];
-    const today = saudiDateKey(), closingCutoff = addBusinessDays(today, 30);
-    const closingSoon = state.items.filter(item => { const deadline = businessDateKey(item.deadline); return deadline && deadline >= today && deadline <= closingCutoff; });
-    $("metricClosing").textContent = closingSoon.length.toLocaleString("en-US-u-nu-latn");
-    renderLatest(); renderDeadlines(); renderSectors(dashboard.sectors || []);
-    await loadSources(true); renderSourceChart();
+    const reviewTotal = Number(dashboard.pending_review_total ?? 0);
+    $("reviewCount").textContent = reviewTotal.toLocaleString("en-US-u-nu-latn");
+    renderSectorChart(dashboard.sectors || [], dashboard.total);
+    renderDeadlineMonths(dashboard.deadline_months || []);
+    await loadKpiTiles(dashboard);
   } catch (error) { toast(error.message); }
 }
-function renderLatest() {
-  const items = (state.items || []).slice(0, 5); $("emptyLatest").style.display = items.length ? "none" : "flex";
-  $("latestOpportunities").innerHTML = items.map(item => `<div class="latest-item" data-detail="${item.id}" tabindex="0" role="button"><div><b>${safe(item.title)}</b><small>${safe(item.owner || "جهة غير محددة")} · ${safe(sectorLabel(item.sector))}</small></div><span class="latest-area">${areaMarkup(item)}</span></div>`).join("");
-  bindDetailButtons();
-}
-function bindDetailButtons() { document.querySelectorAll("[data-detail]").forEach(element => { element.onclick = () => showDetail(element.dataset.detail); element.onkeydown = event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); showDetail(element.dataset.detail); } }; }); }
-function renderDeadlines() {
-  const container = $("upcomingDeadlines"), today = saudiDateKey();
-  const items = (state.items || []).filter(item => { const deadline = businessDateKey(item.deadline); return deadline && deadline >= today; }).sort((a, b) => businessDateKey(a.deadline).localeCompare(businessDateKey(b.deadline))).slice(0, 4);
-  container.innerHTML = items.length ? items.map(item => `<div class="deadline-item"><span class="deadline-date">${safe(formatDateLatin(item.deadline))}</span><span class="deadline-copy"><b>${safe(item.title)}</b><small>${safe(item.owner || "جهة غير محددة")}</small></span></div>`).join("") : '<div class="loading">لا توجد مواعيد قريبة منشورة.</div>';
-}
-function renderSectors(sectors) {
-  const populated = sectors.filter(item => item.count);
-  const priority = new Set(["sector:tourism", "sector:agriculture"]);
-  const rows = [...populated.filter(item => !priority.has(item.canonical_id)).slice(0, 8), ...populated.filter(item => priority.has(item.canonical_id))];
-  const max = Math.max(1, ...rows.map(item => item.count));
-  $("sectorChart").innerHTML = rows.length ? rows.map(item => `<div class="sector-item">${safe(sectorLabel(item.name))} <b>${Number(item.count).toLocaleString("en-US-u-nu-latn")}</b><div class="sector-line"><span style="width:${Math.max(6, item.count / max * 100)}%"></span></div></div>`).join("") : '<div class="loading">ستظهر بيانات التوزيع عند توفر فرص مصنفة.</div>';
-}
-function renderSourceChart() {
-  const sources = [...state.sources].sort((a, b) => (b.available_count || 0) - (a.available_count || 0));
-  $("sourceChart").innerHTML = sources.length ? sources.map(source => `<div class="source-chart-item"><b>${safe(source.name)}</b><small>${safe(coverageLabel(source.coverage_status))}</small><strong title="الفرص المتاحة">${Number(source.available_count || 0).toLocaleString("en-US-u-nu-latn")}</strong></div>`).join("") : '<div class="loading">لا توجد بيانات مصادر.</div>';
-}
 
-const dashFilterFields = [
-  ["q", "dashSearch", "البحث"], ["period", "dashPeriod", "الفترة"], ["status", "dashStatus", "الحالة"], ["sector", "dashSector", "القطاع"],
-  ["activity", "dashActivity", "النشاط"], ["sub_activity", "dashSubActivity", "النشاط الفرعي"], ["subsector", "dashSubsector", "القطاع الفرعي"], ["source", "dashSource", "المصدر"], ["owner", "dashOwner", "الجهة"], ["opportunity_type", "dashType", "نوع الفرصة"], ["investment_model", "dashInvestmentModel", "نموذج الاستثمار"], ["asset_facility_type", "dashAssetFacilityType", "نوع الأصل أو الموقع"], ["lifecycle", "dashLifecycle", "نطاق الحالة"], ["archive", "dashArchive", "العرض"]
-];
 const dashNum = value => Number(value || 0).toLocaleString("en-US-u-nu-latn");
 let dashboardLoadSequence = 0;
 const optionId = (dimension, label) => state.filterOptionIds?.[dimension]?.[label] || label;
@@ -362,8 +364,14 @@ function fillSelect(id, values, defaultLabel, labelFn = value => value, valueFn 
   select.innerHTML = `<option value="">${safe(defaultLabel)}</option>` + values.map(item => `<option value="${safe(valueFn(item))}">${safe(labelFn(item))}</option>`).join("");
   if ([...select.options].some(option => option.value === current)) select.value = current;
 }
+// The analysis follows the list tab: the same controls, the same API parameters, the same archive view.
+const ANALYSIS_FILTERS = [["q", "searchInput"], ["sector", "sectorFilter"], ["activity", "activityFilter"], ["sub_activity", "subActivityFilter"],
+  ["subsector", "subsectorFilter"], ["status", "statusFilter"], ["owner", "ownerFilter"], ["source", "sourceFilter"], ["opportunity_type", "typeFilter"],
+  ["investment_model", "investmentModelFilter"], ["asset_facility_type", "assetFacilityTypeFilter"], ["lifecycle", "lifecycleFilter"], ["archive", "archiveFilter"]];
 function readDashFilters() {
-  return Object.fromEntries(dashFilterFields.map(([key, id]) => [key, $(id).value]).filter(([key, value]) => value && (key !== "period" || value !== "all")));
+  const filters = {};
+  for (const [key, id] of ANALYSIS_FILTERS) { const value = $(id)?.value; if (value && value !== aggregatedOtherSectorValue) filters[key] = value; }
+  return filters;
 }
 function updateDashUrl() {
   const params = new URLSearchParams(); params.set("view", "opportunities"); params.set("tab", "analysis");
@@ -373,19 +381,14 @@ function updateDashUrl() {
 function renderDataDashboard(data) {
   state.dashboardDate = data.as_of_date;
   state.lastDashboardData = data;
-  $("navCount").textContent = dashNum(data.global_total);
-  const activeFilters = readDashFilters();
-  $("dashActiveCount").textContent = Object.keys(activeFilters).length ? `${dashNum(Object.keys(activeFilters).length)} مرشحات نشطة` : "كل الفرص";
   updateDashboardExportLinks();
   $("dataDashboardError").hidden = true;
-  $("dashFilterChips").innerHTML = dashFilterFields.map(([key, id, label]) => { const value = $(id).value; if (!value || (key === "period" && value === "all")) return ""; const option = $(id).selectedOptions[0]?.textContent || value; return `<button class="filter-chip dash-chip" type="button" data-remove-dash-filter="${id}" aria-label="إزالة مرشح ${safe(label)}: ${safe(option)}">${safe(label)}: ${safe(option)} <span aria-hidden="true">×</span></button>`; }).join("");
-  document.dispatchEvent(new CustomEvent("ahda:data-dashboard", { detail: { data, filters: activeFilters } }));
+  document.dispatchEvent(new CustomEvent("ahda:data-dashboard", { detail: { data, filters: readDashFilters() } }));
   bindDetailButtons();
 }
 function updateDashboardExportLinks() {
-  const query = new URLSearchParams();
-  for (const [key, value] of Object.entries(readDashFilters())) query.set(key, value);
-  for (const [id, format] of [["dashExportXlsx", "xlsx"]]) $(id).href = `/api/export.${format}${query.size ? `?${query}` : ""}`;
+  const query = new URLSearchParams(readDashFilters());
+  $("dashExportXlsx").href = `/api/export.xlsx${query.size ? `?${query}` : ""}`;
 }
 async function loadDataDashboard() {
   const requestSequence = ++dashboardLoadSequence;
@@ -393,31 +396,12 @@ async function loadDataDashboard() {
   $("view-data-dashboard").setAttribute("aria-busy", "true");
   if (!state.lastDashboardData) document.dispatchEvent(new CustomEvent("ahda:data-dashboard:loading"));
   try {
-    if (!state.dataDashboardLoaded) {
-      const filters = await api("/api/filters");
-      state.filterOptionIds = filters.option_ids || {};
-      fillSelect("dashSector", filters.sectors, "كل القطاعات", sectorLabel, label => optionId("sectors", label)); fillSelect("dashStatus", filters.statuses, "كل الحالات", statusLabel, label => optionId("statuses", label));
-      fillSelect("dashActivity", filters.activities || [], "كل الأنشطة", value => value, label => optionId("activities", label)); fillSelect("dashSubActivity", filters.sub_activities || [], "كل الأنشطة الفرعية", value => value, label => optionId("sub_activities", label));
-      fillSelect("dashSource", filters.sources, "كل المصادر", item => item.name, item => item.key);
-      fillSelect("dashOwner", filters.owners, "كل الجهات", value => value, label => optionId("owners", label)); fillSelect("dashType", filters.types, "كل الأنواع", opportunityTypeLabel, label => optionId("types", label)); fillSelect("dashInvestmentModel", filters.investment_models || [], "كل نماذج الاستثمار", value => value, label => optionId("investment_models", label)); fillSelect("dashAssetFacilityType", filters.asset_facility_types || [], "كل أنواع الأصول والمواقع", value => value, label => optionId("asset_facility_types", label)); fillSelect("dashSubsector", filters.subsectors || [], "كل القطاعات الفرعية", value => value, label => optionId("subsectors", label));
-      if (window.NationalGeographyUI) {
-        state.dashGeoInitPromise ||= window.NationalGeographyUI.init("dash", () => loadDataDashboard());
-        state.dashGeo = await state.dashGeoInitPromise;
-      }
-      const params = new URLSearchParams(location.search);
-      for (const [key, id] of dashFilterFields) if (params.has(key)) {
-        if (key === "q") $(id).value = params.get(key);
-        else restoreFilterValue($(id), params.get(key), ({ sector: "sectors", activity: "activities", status: "statuses", owner: "owners", location: "locations", opportunity_type: "types", investment_model: "investment_models", asset_facility_type: "asset_facility_types", subsector: "subsectors", sub_activity: "sub_activities" })[key]);
-      }
-      state.dataDashboardLoaded = true;
-    }
     state.dataFilters = readDashFilters(); updateDashUrl();
-    const query = new URLSearchParams(state.dataFilters);
-    const data = await api(`/api/data-dashboard?${query}`);
+    const data = await api(`/api/data-dashboard?${new URLSearchParams(state.dataFilters)}`);
     if (requestSequence === dashboardLoadSequence) renderDataDashboard(data);
   } catch (error) {
     if (requestSequence !== dashboardLoadSequence) return;
-    $("dataDashboardError").hidden = false; $("dataDashboardError").innerHTML = '<div><b>تعذر تحميل بيانات اللوحة.</b><span>تحقق من الاتصال ثم أعد المحاولة.</span></div><button class="button button-quiet" id="dashRetry" type="button">إعادة المحاولة</button>'; $("dashRetry").onclick = loadDataDashboard; if (!state.lastDashboardData) document.dispatchEvent(new CustomEvent("ahda:data-dashboard:error"));
+    $("dataDashboardError").hidden = false; $("dataDashboardError").innerHTML = '<div><b>تعذر تحميل بيانات التحليل.</b><span>تحقق من الاتصال ثم أعد المحاولة.</span></div><button class="button button-quiet" id="dashRetry" type="button">إعادة المحاولة</button>'; $("dashRetry").onclick = loadDataDashboard;
   }
   finally { if (requestSequence === dashboardLoadSequence) $("view-data-dashboard").setAttribute("aria-busy", "false"); }
 }
@@ -428,10 +412,6 @@ function goToOpportunities(extra = {}) {
   state.opportunityFiltersInitialized = false; view("opportunities");
 }
 window.goToOpportunities = goToOpportunities;
-document.querySelectorAll("#view-data-dashboard .rd-filter-grid select").forEach(select => { select.addEventListener("change", loadDataDashboard); });
-let dashSearchTimer;
-$("dashSearch").addEventListener("input", () => { clearTimeout(dashSearchTimer); dashSearchTimer = setTimeout(loadDataDashboard, 250); });
-$("dashReset").onclick = async () => { for (const [, id] of dashFilterFields) $(id).value = id === "dashPeriod" ? "all" : ""; await state.dashGeo?.reset(); loadDataDashboard(); };
 $("view-data-dashboard").addEventListener("click", event => {
   const kpi = event.target.closest("[data-kpi-action]");
   if (kpi) {
@@ -562,9 +542,9 @@ async function loadSources(healthOnly = false) {
         pending_absence_confirmation_count: summary.pending_absence_confirmation_count,
         ahsa_records: successfulScan.accepted_al_ahsa_count ?? source.ahsa_records };
     });
-    $("sourceHealth").innerHTML = state.sources.map(source => `<div class="health-item"><span class="health-indicator ${healthClass(source.technical_health || source.status)}"></span><div class="health-main"><b>${safe(source.name)}</b><small>${safe(ahdaLabel("source_status", source.technical_health || source.status))} · ${safe(coverageLabel(source.coverage_status))}${source.last_success ? " · آخر تحديث " + date(source.last_success) : " · لم تتم المزامنة بعد"}</small></div><span class="health-count" title="الفرص المتاحة من هذا المصدر">${Number(source.available_count || 0).toLocaleString("en-US-u-nu-latn")}</span></div>`).join("");
+    if ($("sourceHealth")) $("sourceHealth").innerHTML = state.sources.map(source => `<div class="health-item"><span class="health-indicator ${healthClass(source.technical_health || source.status)}"></span><div class="health-main"><b>${safe(source.name)}</b><small>${safe(ahdaLabel("source_status", source.technical_health || source.status))} · ${safe(coverageLabel(source.coverage_status))}${source.last_success ? " · آخر تحديث " + date(source.last_success) : " · لم تتم المزامنة بعد"}</small></div><span class="health-count" title="الفرص المتاحة من هذا المصدر">${Number(source.available_count || 0).toLocaleString("en-US-u-nu-latn")}</span></div>`).join("");
     if (healthOnly) return;
-    $("sourceCards").innerHTML = state.sources.map(source => `<article class="source-card"><div class="source-card-head">${sourceLogoMarkup(source.key)}<div class="source-title"><b>${safe(source.name)}</b><small>الجهة المشغلة: ${safe(source.source_operator || "غير محددة")} · ${safe(sourceTypeLabel(source.source_type))}</small></div><span class="source-state ${healthClass(source.technical_health || source.status)}" title="حالة آخر اتصال بالمصدر">${safe(ahdaLabel("source_status", source.technical_health || source.status))}</span></div><details class="source-opportunities" data-source-opportunities="${safe(source.key)}"><summary><span>فرص الأحساء من هذا المصدر</span><b class="source-opportunity-count">اضغط للعرض</b></summary><div class="source-opportunity-list"></div><button type="button" class="source-opportunity-more" hidden>عرض 50 فرصة أخرى</button></details><div class="source-meta"><span title="هل ينشر المصدر كل فرصه للعموم أم جزءًا منها">ما يتيحه المصدر<b>${safe(coverageLabel(source.coverage_status))}</b></span><span>التفعيل<b>${source.enabled ? "مفعّل" : "متوقف"}</b></span><span title="آخر مرة قرأت فيها المنصة المصدر بنجاح">آخر تحديث ناجح<b dir="ltr">${source.last_success ? date(source.last_success) : "لم تتم المزامنة بعد"}</b></span><span>التحديث القادم<b dir="ltr">${source.next_expected_check ? date(source.next_expected_check) : "—"}</b></span><span title="الفرص غير المنتهية المرتبطة بهذا المصدر">الفرص المتاحة<b>${Number(source.available_count || 0).toLocaleString("en-US-u-nu-latn")}</b></span><span title="عدد الإعلانات المنشورة حاليًا في موقع المصدر">إعلانات حالية في المصدر<b>${Number(source.record_count || 0).toLocaleString("en-US-u-nu-latn")}</b></span><span title="إعلانات لم تعد منشورة واحتفظت بها المنصة">إعلانات سابقة محفوظة<b>${Number(source.historical_source_record_count || 0).toLocaleString("en-US-u-nu-latn")}</b></span><span title="إعلانات مرتبطة بفرصة في المنصة">مرتبطة بفرص في المنصة<b>${Number(source.qualified_current_source_record_count || 0).toLocaleString("en-US-u-nu-latn")}</b></span><span title="ما وُجد ضمن نطاق الأحساء في آخر قراءة ناجحة">ضمن الأحساء في آخر تحديث<b>${Number(source.ahsa_records || 0).toLocaleString("en-US-u-nu-latn")}</b></span><span>بانتظار المراجعة<b>${Number(source.pending_review_count || 0).toLocaleString("en-US-u-nu-latn")}</b></span><span title="لا تُحذف الفرصة حتى يتأكد غيابها">غابت عن المصدر وتنتظر التأكيد<b>${Number(source.pending_absence_confirmation_count || 0).toLocaleString("en-US-u-nu-latn")}</b></span><span>ملاحظات مسجلة<b>${Number(source.errors || 0).toLocaleString("en-US-u-nu-latn")}</b></span></div><div class="source-coverage"><b>ما يغطيه هذا المصدر</b><p>${safe(sourceCoverageNote(source))}</p></div><details class="source-freshness" data-role="admin"><summary>حداثة البيانات ومواعيد التحديث</summary><div class="source-meta"><span title="هل نجح آخر اتصال بموقع المصدر">حالة الاتصال<b>${safe(ahdaLabel("source_status", source.technical_health || source.status))}</b></span><span>ما يتيحه المصدر<b>${safe(coverageLabel(source.coverage_status))}</b></span><span title="مدى قرب آخر تحقق ناجح من موعده">حداثة البيانات<b>${safe(ahdaLabel("freshness", source.freshness_status || "UNKNOWN"))}${source.freshness_age_minutes != null ? ` · منذ ${Number(source.freshness_age_minutes).toLocaleString("en-US-u-nu-latn")} دقيقة` : ""}</b></span><span>آخر محاولة<b dir="ltr">${source.last_attempt ? date(source.last_attempt) : "—"}</b></span><span>آخر تحديث ناجح<b dir="ltr">${source.last_success ? date(source.last_success) : "لم تتم المزامنة بعد"}</b></span><span title="آخر مرة قُرئت فيها كل صفحات المصدر">آخر قراءة كاملة<b dir="ltr">${source.last_complete_scan ? date(source.last_complete_scan) : source.last_scope_verification ? "تحقق من الصفحات العامة · " + date(source.last_scope_verification) : "—"}</b></span><span>التحقق القادم<b dir="ltr">${source.next_expected_check ? date(source.next_expected_check) : "—"}</b></span><span title="كيف ينشر المصدر فرصه">طريقة نشر المصدر<b>${safe(ahdaLabel("operational_type", source.operational_type))}</b></span><span title="بعد هذه المدة دون تحديث ناجح يظهر تنبيه ثم تُعد البيانات قديمة">مهلة التنبيه / القِدم<b>${source.warning_threshold_minutes ?? "—"} / ${source.fail_threshold_minutes ?? "—"} دقيقة</b></span><span>محاولات فاشلة متتالية<b>${Number(source.consecutive_failures || 0).toLocaleString("en-US-u-nu-latn")}</b></span></div><p>${safe(ahdaLabel("freshness_explain", source.freshness_status || "UNKNOWN"))}</p></details><details class="source-tech" data-role="admin"><summary>تفاصيل آخر قراءة</summary><div class="source-meta"><span title="عدد الفرص الذي يعلنه المصدر مقابل ما قرأته المنصة">المعلن في المصدر / ما قُرئ<b>${source.source_total_reported ?? "—"} / ${source.unique_records ?? "—"} · ${source.collection_completeness_percent ?? "—"}%</b></span><span>الصفحات المقروءة<b>${source.pages_successful ?? 0} / ${source.pages_requested ?? 0} · ${source.pagination_complete === true ? "كاملة" : source.pagination_complete === false ? "ناقصة" : "غير محدد"}</b></span><span>ملاحظات مسجلة<b>${Number(source.errors || 0).toLocaleString("en-US-u-nu-latn")}</b></span><span title="إعلانات وصلت من المصدر / أمكن قراءتها">وصلت / قُرئت<b>${source.records_received ?? 0} / ${source.records_parsed ?? 0}</b></span><span title="ضمن نطاق الأحساء / خارج النطاق">ضمن النطاق / خارجه<b>${source.ahsa_records ?? 0} / ${source.rejected_records ?? 0}</b></span><span>مواقع تحتاج مراجعة<b>${source.location_review_count ?? 0}</b></span><span>جديدة / معدّلة / دون تغيير<b>${source.new_records ?? 0} / ${source.updated_records ?? 0} / ${source.unchanged_records ?? 0}</b></span></div></details>${source.sync_supported ? `<div class="source-card-actions" data-role="admin,analyst"><button class="button button-quiet" data-sync="${safe(source.key)}">مزامنة الآن</button><button class="button button-quiet" data-interval="${safe(source.key)}" data-current-interval="${source.interval}">تعديل الجدول</button><button class="toggle ${source.enabled ? "on" : ""}" title="${source.enabled ? "المصدر مفعّل" : "المصدر متوقف"}" aria-label="تفعيل أو إيقاف المصدر" data-toggle="${safe(source.key)}" data-enabled="${source.enabled}"></button></div>` : `<p class="source-coverage">${safe(source.enabled ? "لا يمكن تحديث هذا المصدر آليًا حاليًا." : "مصدر مرجعي فقط؛ لا ينشر فرصًا مفصلة يمكن جمعها.")}</p>`}</article>`).join("");
+    $("sourceCards").innerHTML = state.sources.map(source => `<article class="source-card"><div class="source-card-head">${sourceLogoMarkup(source.key)}<div class="source-title"><b>${safe(source.name)}</b></div><span class="source-state ${healthClass(source.technical_health || source.status)}" title="حالة آخر اتصال بالمصدر">${safe(ahdaLabel("source_status", source.technical_health || source.status))}</span></div><details class="source-opportunities" data-source-opportunities="${safe(source.key)}"><summary><span>فرص الأحساء من هذا المصدر</span><b class="source-opportunity-count">اضغط للعرض</b></summary><div class="source-opportunity-list"></div><button type="button" class="source-opportunity-more" hidden>عرض 50 فرصة أخرى</button></details><div class="source-meta source-public"><span>آخر تحديث ناجح<b dir="ltr">${source.last_success ? date(source.last_success) : "لم تتم مزامنة ناجحة بعد"}</b></span><span>الفرص المتاحة<b>${Number(source.available_count || 0).toLocaleString("en-US-u-nu-latn")}</b></span></div><details class="source-admin-only" data-role="admin"><summary>أرقام المصدر والتشغيل</summary><div class="source-meta"><span>التفعيل<b>${source.enabled ? "مفعّل" : "متوقف"}</b></span><span>إعلانات حالية في المصدر<b>${Number(source.record_count || 0).toLocaleString("en-US-u-nu-latn")}</b></span><span>التحديث القادم<b dir="ltr">${source.next_expected_check ? date(source.next_expected_check) : "—"}</b></span></div><div class="source-coverage"><b>ما يغطيه هذا المصدر</b><p>${safe(sourceCoverageNote(source))}</p></div><details class="source-freshness" data-role="admin"><summary>حداثة البيانات ومواعيد التحديث</summary><div class="source-meta"><span title="هل نجح آخر اتصال بموقع المصدر">حالة الاتصال<b>${safe(ahdaLabel("source_status", source.technical_health || source.status))}</b></span><span>ما يتيحه المصدر<b>${safe(coverageLabel(source.coverage_status))}</b></span><span title="مدى قرب آخر تحقق ناجح من موعده">حداثة البيانات<b>${safe(ahdaLabel("freshness", source.freshness_status || "UNKNOWN"))}${source.freshness_age_minutes != null ? ` · منذ ${Number(source.freshness_age_minutes).toLocaleString("en-US-u-nu-latn")} دقيقة` : ""}</b></span><span>آخر محاولة<b dir="ltr">${source.last_attempt ? date(source.last_attempt) : "—"}</b></span><span>آخر تحديث ناجح<b dir="ltr">${source.last_success ? date(source.last_success) : "لم تتم المزامنة بعد"}</b></span><span title="آخر مرة قُرئت فيها كل صفحات المصدر">آخر قراءة كاملة<b dir="ltr">${source.last_complete_scan ? date(source.last_complete_scan) : source.last_scope_verification ? "تحقق من الصفحات العامة · " + date(source.last_scope_verification) : "—"}</b></span><span>التحقق القادم<b dir="ltr">${source.next_expected_check ? date(source.next_expected_check) : "—"}</b></span><span title="كيف ينشر المصدر فرصه">طريقة نشر المصدر<b>${safe(ahdaLabel("operational_type", source.operational_type))}</b></span><span title="بعد هذه المدة دون تحديث ناجح يظهر تنبيه ثم تُعد البيانات قديمة">مهلة التنبيه / القِدم<b>${source.warning_threshold_minutes ?? "—"} / ${source.fail_threshold_minutes ?? "—"} دقيقة</b></span><span>محاولات فاشلة متتالية<b>${Number(source.consecutive_failures || 0).toLocaleString("en-US-u-nu-latn")}</b></span></div><p>${safe(ahdaLabel("freshness_explain", source.freshness_status || "UNKNOWN"))}</p></details><details class="source-tech" data-role="admin"><summary>تفاصيل آخر قراءة</summary><div class="source-meta"><span title="عدد الفرص الذي يعلنه المصدر مقابل ما قرأته المنصة">المعلن في المصدر / ما قُرئ<b>${source.source_total_reported ?? "—"} / ${source.unique_records ?? "—"} · ${source.collection_completeness_percent ?? "—"}%</b></span><span>الصفحات المقروءة<b>${source.pages_successful ?? 0} / ${source.pages_requested ?? 0} · ${source.pagination_complete === true ? "كاملة" : source.pagination_complete === false ? "ناقصة" : "غير محدد"}</b></span><span>ملاحظات مسجلة<b>${Number(source.errors || 0).toLocaleString("en-US-u-nu-latn")}</b></span><span title="إعلانات وصلت من المصدر / أمكن قراءتها">وصلت / قُرئت<b>${source.records_received ?? 0} / ${source.records_parsed ?? 0}</b></span><span title="ضمن نطاق الأحساء / خارج النطاق">ضمن النطاق / خارجه<b>${source.ahsa_records ?? 0} / ${source.rejected_records ?? 0}</b></span><span>مواقع تحتاج مراجعة<b>${source.location_review_count ?? 0}</b></span><span>جديدة / معدّلة / دون تغيير<b>${source.new_records ?? 0} / ${source.updated_records ?? 0} / ${source.unchanged_records ?? 0}</b></span></div></details></details>${source.sync_supported ? `<div class="source-card-actions" data-role="admin"><button class="button button-quiet" data-sync="${safe(source.key)}">مزامنة الآن</button><button class="button button-quiet" data-interval="${safe(source.key)}" data-current-interval="${source.interval}">تعديل الجدول</button><button class="toggle ${source.enabled ? "on" : ""}" title="${source.enabled ? "المصدر مفعّل" : "المصدر متوقف"}" aria-label="تفعيل أو إيقاف المصدر" data-toggle="${safe(source.key)}" data-enabled="${source.enabled}"></button></div>` : `<p class="source-coverage">${safe(source.enabled ? "لا يمكن تحديث هذا المصدر آليًا حاليًا." : "مصدر مرجعي فقط؛ لا ينشر فرصًا مفصلة يمكن جمعها.")}</p>`}</article>`).join("");
     document.querySelectorAll("[data-source-opportunities]").forEach(panel => { panel.addEventListener("toggle", () => { if (panel.open && !sourceOpportunityCache.has(panel.dataset.sourceOpportunities)) loadSourceOpportunities(panel.dataset.sourceOpportunities, panel); }); panel.querySelector(".source-opportunity-more").onclick = () => loadSourceOpportunities(panel.dataset.sourceOpportunities, panel, false); });
     document.querySelectorAll("[data-sync]").forEach(button => button.onclick = () => syncOne(button.dataset.sync, button));
     document.querySelectorAll("[data-toggle]").forEach(button => button.onclick = () => toggleSource(button));
@@ -1037,7 +1017,9 @@ async function changeSourceInterval(button) { const value = Number(window.prompt
 // One source of truth for "آخر تحديث ناجح": the header and the sources page both show this.
 async function loadLastUpdate() {
   try {
-    const { last_successful_sync } = await fetch("/api/status/last-update", { credentials: "same-origin" }).then(r => r.json());
+    const response = await fetch("/api/status/last-update", { credentials: "same-origin" });
+    if (!response.ok) throw new Error("last-update unavailable");
+    const { last_successful_sync } = await response.json();
     const text = last_successful_sync ? `آخر تحديث ناجح · ${date(last_successful_sync)}` : "لم تتم مزامنة ناجحة بعد";
     $("topbarUpdateLabel").textContent = text;
     if ($("sourcesLastUpdate")) $("sourcesLastUpdate").textContent = text;

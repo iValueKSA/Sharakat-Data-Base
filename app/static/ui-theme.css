@@ -528,3 +528,14 @@ body, .content { line-height: var(--lh-body); }
 .page-tab:focus-visible { outline: 2px solid var(--ui-cyan); outline-offset: 2px; border-radius: 6px; }
 [data-tab-group][hidden] { display: none !important; }
 body, .content { line-height: var(--lh-body); }
+
+/* Overview KPI tiles and charts (Round B-2). Each tile links to the filtered list it counts. */
+.kpi-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 12px 0 20px; }
+.kpi-tile { display: flex; flex-direction: column; gap: 6px; min-height: 44px; padding: 16px; border: 1px solid var(--ui-line);
+  border-radius: 14px; background: var(--ui-card); color: var(--ui-text); text-decoration: none; }
+.kpi-tile:hover { border-color: rgba(34, 211, 238, .45); }
+.kpi-tile:focus-visible { outline: 2px solid var(--ui-cyan); outline-offset: 2px; }
+.kpi-label { font-size: var(--fs-label); color: var(--ui-muted); font-weight: 700; }
+.kpi-value { font-size: var(--fs-kpi); line-height: 1.2; }
+.kpi-tile small { font-size: var(--fs-caption); color: var(--ui-dim); }
+.overview-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-top: 8px; }
