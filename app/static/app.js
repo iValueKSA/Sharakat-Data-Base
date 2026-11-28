@@ -374,7 +374,6 @@ function renderDataDashboard(data) {
   state.dashboardDate = data.as_of_date;
   state.lastDashboardData = data;
   $("navCount").textContent = dashNum(data.global_total);
-  $("topbarUpdateLabel").textContent = data.latest_source_update ? `آخر مزامنة · ${date(data.latest_source_update)}` : "لا يوجد وقت مزامنة مسجل";
   const activeFilters = readDashFilters();
   $("dashActiveCount").textContent = Object.keys(activeFilters).length ? `${dashNum(Object.keys(activeFilters).length)} مرشحات نشطة` : "كل الفرص";
   updateDashboardExportLinks();
@@ -1035,10 +1034,20 @@ $("refreshBtn").onclick = () => { loadDashboard(); if (state.view === "opportuni
 $("alertStatus").value = "OPEN";
 $("loginDialog").addEventListener("click", event => { if (event.target === $("loginDialog")) $("loginDialog").close(); });
 async function changeSourceInterval(button) { const value = Number(window.prompt("الفاصل بالدقائق", button.dataset.currentInterval)); if (!Number.isInteger(value) || value < 15 || value > 10080) return; if (!window.confirm("تأكيد تحديث جدول هذا المصدر؟")) return; try { await api(`/api/admin/sources/${encodeURIComponent(button.dataset.interval)}?interval_minutes=${value}&confirm=true`, { method: "PATCH" }); toast("تم تحديث الجدول"); await loadSources(); } catch (error) { toast(error.message); } }
+// One source of truth for "آخر تحديث ناجح": the header and the sources page both show this.
+async function loadLastUpdate() {
+  try {
+    const { last_successful_sync } = await fetch("/api/status/last-update", { credentials: "same-origin" }).then(r => r.json());
+    const text = last_successful_sync ? `آخر تحديث ناجح · ${date(last_successful_sync)}` : "لم تتم مزامنة ناجحة بعد";
+    $("topbarUpdateLabel").textContent = text;
+    if ($("sourcesLastUpdate")) $("sourcesLastUpdate").textContent = text;
+  } catch { $("topbarUpdateLabel").textContent = "تعذر تحميل آخر تحديث"; }
+}
 async function initialize() {
   initializePilotControls();
   try { const response = await fetch("/api/auth/me", { credentials: "same-origin" }); if (response.ok) state.user = (await response.json()).user; } catch {}
   setUserLabel(); applyRoleVisibility();
+  loadLastUpdate();
   if (state.user?.role === "admin") api("/api/admin/alerts/summary").then(summary => { $("alertCount").textContent = Number(summary.open_high_critical || 0).toLocaleString("en-US-u-nu-latn"); }).catch(() => {});
   ["syncAll", "syncAll2", "syncAll3", "firstSync"].forEach(id => { if ($(id)) $(id).onclick = syncAll; });
   const initialView = new URLSearchParams(location.search).get("view");

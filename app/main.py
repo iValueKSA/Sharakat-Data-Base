@@ -1610,6 +1610,20 @@ def dashboard():
             **_archive_basis(),
             "recent_jobs":[job_json(j) for j in jobs]}
 
+def latest_successful_sync(db):
+    """The one 'آخر تحديث ناجح' value: the latest successful sync across enabled sources."""
+    return db.scalar(select(func.max(Source.last_successful_sync)).where(Source.enabled.is_(True)))
+
+
+@app.get("/api/status/last-update")
+def last_update_status():
+    """Public. Header and sources page both read this single value."""
+    with SessionLocal() as db:
+        value=latest_successful_sync(db)
+        if value is not None and value.tzinfo is None:   # some drivers return naive UTC timestamps
+            value=value.replace(tzinfo=timezone.utc)
+        return {"last_successful_sync":value.isoformat() if value else None,"scope":"enabled_sources"}
+
 @app.get("/api/data-dashboard")
 def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activity:str="",sub_activity:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str=""):
     """Return SQL-aggregated executive analytics over non-merged Master Opportunities."""
@@ -1723,7 +1737,7 @@ def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activit
             select(Opportunity.id,Opportunity.title_ar,Opportunity.opportunity_owner,Opportunity.sector,Opportunity.status,Opportunity.submission_deadline)
             .where(*conditions).order_by(Opportunity.last_updated_at.desc(),Opportunity.id.desc()).limit(8)
         ).all()
-        last_update=db.scalar(select(func.max(Source.last_successful_sync)))
+        last_update=latest_successful_sync(db)
         sectors,_,sector_ids=_canonical_option_data(db,Opportunity.sector,"sector")
         statuses,_,status_ids=_canonical_option_data(db,Opportunity.status,"status")
         owners,_,owner_ids=_canonical_option_data(db,Opportunity.opportunity_owner,"owner")
