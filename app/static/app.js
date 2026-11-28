@@ -51,6 +51,18 @@ const roleLabel = role => ({ admin: "مسؤول", analyst: "محلل", viewer: "
 const coverageLabel = value => ahdaLabel("coverage", value);
 const ownerLabel = value => ahdaLabel("owner", value);
 const locationLabel = value => ahdaLabel("location", value);
+// Plain-text area for escaped contexts: LRI/PDI isolate the number so it reads 120 م² in RTL text.
+function areaText(item) {
+  if (item.area === null || item.area === undefined || item.area === "") return "—";
+  return `⁦${Number(item.area).toLocaleString("en-US")}⁩ م²`;
+}
+// Area as read in Arabic: the number isolated left-to-right, then the Arabic unit (120 م²).
+function areaMarkup(item) {
+  if (item.area === null || item.area === undefined || item.area === "") return "—";
+  const number = `<bdi dir="ltr">${safe(Number(item.area).toLocaleString("en-US"))}</bdi>`;
+  const unit = /^(m²|m2|م²|م2)$/i.test(item.area_unit || "m²") || !item.area_unit ? `<span dir="rtl">م</span><sup>2</sup>` : `<span dir="rtl">${safe(item.area_unit)}</span>`;
+  return `${number} ${unit}`;
+}
 const sectorNames = { INVESTMENT_OPPORTUNITY: "فرصة استثمارية", COMMERCIAL_FACILITY_OPPORTUNITY: "فرصة منشأة تجارية", LEASE_OPPORTUNITY: "فرصة تأجير", PPP_PROJECT: "مشروع شراكة", Environment: "البيئة", ENVIRONMENT: "البيئة", Tourism: "السياحة", TOURISM: "السياحة", Agriculture: "الزراعة", AGRICULTURE: "الزراعة", Healthcare: "الرعاية الصحية", HEALTHCARE: "الرعاية الصحية", Education: "التعليم", EDUCATION: "التعليم", Logistics: "الخدمات اللوجستية", LOGISTICS: "الخدمات اللوجستية", Industrial: "صناعي", INDUSTRIAL: "صناعي", Commercial: "تجاري", COMMERCIAL: "تجاري", Unclassified: "غير مصنف", UNCLASSIFIED: "غير مصنف" };
 const sectorLabel = value => sectorNames[value] || (/[A-Za-z]/.test(String(value || "")) ? "غير مصنف" : value) || "غير مصنف";
 const sectorIconNames = Object.freeze({
@@ -172,7 +184,7 @@ function applyRoleVisibility() {
   }
   document.querySelectorAll("[data-role]").forEach(element => { element.hidden = !element.dataset.role.split(",").includes(role); });
   if (role === "viewer") document.querySelectorAll("[data-view='alerts'],[data-view='admin'],[data-view='activity']").forEach(element => { element.hidden = true; });
-  if ((state.view === "admin" && role !== "admin") || (state.view === "alerts" && role !== "admin") || (state.view === "review" && !["admin", "analyst", "viewer"].includes(role))) view("overview");
+  if ((state.view === "admin" && role !== "admin") || (state.view === "alerts" && role !== "admin") || (state.view === "review" && !["admin", "analyst"].includes(role))) view("overview");
 }
 function setUserLabel() {
   $("userLabel").textContent = state.user ? `${state.user.display_name || state.user.email} · ${roleLabel(state.user.role)}` : "زائر";
@@ -181,26 +193,41 @@ function setUserLabel() {
   if (!state.user) closeAccountMenu();
 }
 
-const pageNames = { documents: "مراجعة الوثائق", overview: "نظرة عامة", "data-dashboard": "لوحة عرض البيانات", opportunities: "الفرص الاستثمارية", sources: "المصادر الرسمية", activity: "سجل المزامنة", review: "مراجعة البيانات", alerts: "التنبيهات", admin: "الإدارة" };
-function view(name) {
+const pageNames = { overview: "نظرة عامة", opportunities: "الفرص الاستثمارية", sources: "المصادر", review: "المراجعة", alerts: "التنبيهات", admin: "الإدارة" };
+// Old views now live inside the four pages (or in the admin pages). Old links keep working through these redirects.
+const ROUTE_ALIASES = { "data-dashboard": ["opportunities", "analysis"], activity: ["sources", "log"], documents: ["review", "documents"] };
+const PAGE_TABS = { opportunities: ["list", "analysis"], sources: ["sources", "log"], review: ["data", "documents"] };
+const PAGE_ROLES = { review: ["admin", "analyst"], alerts: ["admin"], admin: ["admin"] };
+const TAB_ROLES = { "sources/log": ["admin"] };
+function resolveRoute(name) { return Boolean(ROUTE_ALIASES[name] || $("view-" + name)); }
+function view(name, tab) {
+  const alias = ROUTE_ALIASES[name];
+  if (alias) return view(alias[0], tab || alias[1]);
   const target = $("view-" + name); if (!target) return;
-  const restricted = ({ review: ["admin", "analyst", "viewer"], documents: ["admin", "analyst", "viewer"], alerts: ["admin"], admin: ["admin"] })[name];
-  if (restricted && (!state.user || !restricted.includes(state.user.role))) { toast(state.user ? "لا تملك صلاحية الوصول إلى هذه الصفحة" : "سجّل الدخول للوصول إلى هذه الصفحة"); return; }
-  state.view = name;
-  const current = new URLSearchParams(window.location.search); current.set("view", name); history.replaceState(null, "", `${window.location.pathname}?${current.toString()}`);
+  const role = state.user?.role;
+  const restricted = PAGE_ROLES[name];
+  if (restricted && (!role || !restricted.includes(role))) { toast(role ? "لا تملك صلاحية الوصول إلى هذه الصفحة" : "سجّل الدخول للوصول إلى هذه الصفحة"); return; }
+  const tabs = PAGE_TABS[name] || [];
+  let active = tabs.includes(tab) ? tab : (tabs[0] || "");
+  const tabRoles = TAB_ROLES[`${name}/${active}`];
+  if (tabRoles && !tabRoles.includes(role)) active = tabs[0];
+  state.view = name; state.tab = active;
+  const current = new URLSearchParams(window.location.search); current.set("view", name);
+  if (active) current.set("tab", active); else current.delete("tab");
+  history.replaceState(null, "", `${window.location.pathname}?${current.toString()}`);
   document.querySelectorAll(".page-view").forEach(element => element.classList.remove("visible")); target.classList.add("visible"); window.scrollTo({ top: 0, behavior: "instant" });
-  document.querySelectorAll(".nav-item").forEach(element => { const active = element.dataset.view === name; element.classList.toggle("active", active); if (active) element.setAttribute("aria-current", "page"); else element.removeAttribute("aria-current"); });
+  target.querySelectorAll("[data-tab-group]").forEach(panel => { panel.hidden = panel.dataset.tabName !== active; });
+  document.querySelectorAll("[data-tab-link]").forEach(button => { const on = button.dataset.tabLink === name && button.dataset.tabName === active; button.classList.toggle("active", on); button.setAttribute("aria-selected", String(on)); });
+  document.querySelectorAll(".nav-item").forEach(element => { const activeNav = element.dataset.view === name; element.classList.toggle("active", activeNav); if (activeNav) element.setAttribute("aria-current", "page"); else element.removeAttribute("aria-current"); });
   $("pageCrumb").textContent = pageNames[name];
   closeMobileSidebar();
-  if (name === "opportunities") loadOpportunities();
-  if (name === "data-dashboard") loadDataDashboard();
-  if (name === "sources") loadSources();
-  if (name === "activity") loadJobs();
-  if (name === "review") loadReview();
-  if (name === "documents") window.loadDocumentReview?.();
+  if (name === "opportunities") { if (active === "analysis") loadDataDashboard(); else loadOpportunities(); }
+  if (name === "sources") { if (active === "log") loadJobs(); else loadSources(); }
+  if (name === "review") { if (active === "documents") window.loadDocumentReview?.(); else loadReview(); }
   if (name === "alerts") loadAlerts();
   if (name === "admin") loadAdmin();
 }
+document.querySelectorAll("[data-tab-link]").forEach(button => button.addEventListener("click", () => view(button.dataset.tabLink, button.dataset.tabName)));
 document.querySelectorAll(".nav-item").forEach(button => button.addEventListener("click", () => view(button.dataset.view)));
 document.querySelectorAll("[data-goto]").forEach(button => button.addEventListener("click", () => view(button.dataset.goto)));
 $("sidebarToggle").addEventListener("click", () => openMobileSidebar());
@@ -295,7 +322,7 @@ async function loadDashboard() {
 }
 function renderLatest() {
   const items = (state.items || []).slice(0, 5); $("emptyLatest").style.display = items.length ? "none" : "flex";
-  $("latestOpportunities").innerHTML = items.map(item => `<div class="latest-item" data-detail="${item.id}" tabindex="0" role="button"><div><b>${safe(item.title)}</b><small>${safe(item.owner || "جهة غير محددة")} · ${safe(sectorLabel(item.sector))}</small></div><span class="latest-area">${item.area !== null && item.area !== undefined ? Number(item.area).toLocaleString("en-US") + " " + (item.area_unit || "م²") : "—"}</span></div>`).join("");
+  $("latestOpportunities").innerHTML = items.map(item => `<div class="latest-item" data-detail="${item.id}" tabindex="0" role="button"><div><b>${safe(item.title)}</b><small>${safe(item.owner || "جهة غير محددة")} · ${safe(sectorLabel(item.sector))}</small></div><span class="latest-area">${areaMarkup(item)}</span></div>`).join("");
   bindDetailButtons();
 }
 function bindDetailButtons() { document.querySelectorAll("[data-detail]").forEach(element => { element.onclick = () => showDetail(element.dataset.detail); element.onkeydown = event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); showDetail(element.dataset.detail); } }; }); }
@@ -339,7 +366,7 @@ function readDashFilters() {
   return Object.fromEntries(dashFilterFields.map(([key, id]) => [key, $(id).value]).filter(([key, value]) => value && (key !== "period" || value !== "all")));
 }
 function updateDashUrl() {
-  const params = new URLSearchParams(); params.set("view", "data-dashboard");
+  const params = new URLSearchParams(); params.set("view", "opportunities"); params.set("tab", "analysis");
   for (const [key, value] of Object.entries(readDashFilters())) params.set(key, value);
   history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
 }
@@ -478,7 +505,7 @@ async function loadOpportunities() {
     $("opportunityRows").innerHTML = state.items.map(item => {
       const sector = sectorLabel(item.sector), title = safe(item.title), status = statusLabel(item.status);
       const field = (key, label, value) => `<div class="opportunity-field" data-column="${key}"><span>${label}</span><b>${value}</b></div>`;
-      const area = item.area !== null && item.area !== undefined && item.area !== "" ? `${Number(item.area).toLocaleString("en-US")} ${safe(item.area_unit || "م²")}` : "—";
+      const area = areaMarkup(item);
       const statusTone = /منته|ملغ|تمت الترسية|أزيلت من المصدر|expired|cancel/i.test(item.status || "") ? " is-inactive" : " is-active";
       return `<article class="opportunity-card" role="listitem" data-opportunity-card="${safe(item.id)}">
         <div class="opportunity-sector-icon" aria-hidden="true">${sectorIconMarkup(item.sector)}</div>
@@ -952,7 +979,7 @@ async function showDetail(id) {
   try {
     const item = await api(`/api/opportunities/${id}`);
   const documentsMarkup = renderOpportunityDocuments(item);
-  $("modalBody").innerHTML = `<div class="detail-head"><div class="eyebrow">${safe(item.canonical_id)}</div><h2 id="modalTitle">${safe(item.title)}</h2><p>الجهة المالكة: ${safe(item.owner || "غير محددة")} · الحالة الموحدة: ${safe(statusLabel(item.status))}</p></div><div class="detail-grid">${[["القطاع", item.sector], ["النشاط", item.activity], ["النشاط الفرعي", item.sub_activity], ["نوع الفرصة", item.type], ["نموذج الاستثمار", item.investment_model], ["نوع الأصل أو الموقع", item.asset_facility_type || "غير محدد"], ["الدولة", item.geography?.country], ["المنطقة", item.geography?.region], ["المحافظة", item.geography?.governorate], ["المدينة / الموقع", item.geography?.locality || (item.geography?.confirmed ? item.geography?.governorate : item.geography?.status_ar)], ["الحي", item.geography?.district], ["حالة الموقع الجغرافي", item.geography?.status_ar], ["سبب المراجعة", item.geography?.reason], ["وصف الموقع", item.location], ["المساحة", item.area !== null && item.area !== undefined ? Number(item.area).toLocaleString("en-US") + " " + (item.area_unit || "م²") : null], ["القيمة الاستثمارية", item.investment_value !== null && item.investment_value !== undefined ? Number(item.investment_value).toLocaleString("en-US") + (item.currency ? " " + item.currency : "") : null], ["مدة العقد", item.duration !== null && item.duration !== undefined ? item.duration + " " + (item.duration_unit === "year" ? "سنة" : item.duration_unit) : null], ["آخر موعد للتقديم", item.deadline || "غير محدد"], ["الرقم المرجعي", item.reference], ["مستوى ثقة الموقع", Math.round((item.confidence || 0) * 100) + "٪"], ["عدد المصادر", item.source_count]].map(([label, value]) => `<div class="detail-field"><small>${label}</small><b>${safe(value === null || value === undefined || value === "" ? "غير منشور" : value)}</b></div>`).join("")}</div>${documentsMarkup}<div class="detail-sources"><h3>النشر حسب المصدر</h3>${(item.sources || []).map(source => `<article>${sourceAnnouncementMarkup(source)}<small class="source-location-evidence">جهة النشر: ${safe(source.publishing_entity || "غير محددة في سجل المصدر")} · مشغل المنصة: ${safe(source.source_operator || "غير محدد")}</small>${source.source_external_id ? `<small class="source-location-evidence">معرّف المصدر التقني: ${safe(source.source_external_id)}</small>` : ""}<small class="source-location-evidence">الحالة: ${safe(statusLabel(source.canonical_status))} · كما وردت في المصدر: ${safe(source.raw_status ? statusLabel(source.raw_status) : "غير محددة")}</small>${source.status_review_flags?.length ? `<small class="source-location-evidence">تنبيه مراجعة: ${safe(source.status_review_flags.map(flag => ahdaLabel("status_review_flag", flag)).join("، "))}</small>` : ""}${source.raw_location ? `<small class="source-location-evidence">الموقع كما ورد: ${safe(source.raw_location)}</small>` : ""}</article>`).join("") || "—"}</div><div class="detail-changes"><h3>سجل التغييرات</h3>${item.changes?.length ? item.changes.map(change => `<p>${safe(change.field)}: ${safe(change.before || "—")} ← ${safe(change.after || "—")} · ${date(change.date)}</p>`).join("") : "<p>لا توجد تغييرات مسجلة.</p>"}</div>`;
+  $("modalBody").innerHTML = `<div class="detail-head"><div class="eyebrow">${safe(item.canonical_id)}</div><h2 id="modalTitle">${safe(item.title)}</h2><p>الجهة المالكة: ${safe(item.owner || "غير محددة")} · الحالة الموحدة: ${safe(statusLabel(item.status))}</p></div><div class="detail-grid">${[["القطاع", item.sector], ["النشاط", item.activity], ["النشاط الفرعي", item.sub_activity], ["نوع الفرصة", item.type], ["نموذج الاستثمار", item.investment_model], ["نوع الأصل أو الموقع", item.asset_facility_type || "غير محدد"], ["الدولة", item.geography?.country], ["المنطقة", item.geography?.region], ["المحافظة", item.geography?.governorate], ["المدينة / الموقع", item.geography?.locality || (item.geography?.confirmed ? item.geography?.governorate : item.geography?.status_ar)], ["الحي", item.geography?.district], ["حالة الموقع الجغرافي", item.geography?.status_ar], ["سبب المراجعة", item.geography?.reason], ["وصف الموقع", item.location], ["المساحة", item.area !== null && item.area !== undefined ? areaText(item) : null], ["القيمة الاستثمارية", item.investment_value !== null && item.investment_value !== undefined ? Number(item.investment_value).toLocaleString("en-US") + (item.currency ? " " + item.currency : "") : null], ["مدة العقد", item.duration !== null && item.duration !== undefined ? item.duration + " " + (item.duration_unit === "year" ? "سنة" : item.duration_unit) : null], ["آخر موعد للتقديم", item.deadline || "غير محدد"], ["الرقم المرجعي", item.reference], ["مستوى ثقة الموقع", Math.round((item.confidence || 0) * 100) + "٪"], ["عدد المصادر", item.source_count]].map(([label, value]) => `<div class="detail-field"><small>${label}</small><b>${safe(value === null || value === undefined || value === "" ? "غير منشور" : value)}</b></div>`).join("")}</div>${documentsMarkup}<div class="detail-sources"><h3>النشر حسب المصدر</h3>${(item.sources || []).map(source => `<article>${sourceAnnouncementMarkup(source)}<small class="source-location-evidence">جهة النشر: ${safe(source.publishing_entity || "غير محددة في سجل المصدر")} · مشغل المنصة: ${safe(source.source_operator || "غير محدد")}</small>${source.source_external_id ? `<small class="source-location-evidence">معرّف المصدر التقني: ${safe(source.source_external_id)}</small>` : ""}<small class="source-location-evidence">الحالة: ${safe(statusLabel(source.canonical_status))} · كما وردت في المصدر: ${safe(source.raw_status ? statusLabel(source.raw_status) : "غير محددة")}</small>${source.status_review_flags?.length ? `<small class="source-location-evidence">تنبيه مراجعة: ${safe(source.status_review_flags.map(flag => ahdaLabel("status_review_flag", flag)).join("، "))}</small>` : ""}${source.raw_location ? `<small class="source-location-evidence">الموقع كما ورد: ${safe(source.raw_location)}</small>` : ""}</article>`).join("") || "—"}</div><div class="detail-changes"><h3>سجل التغييرات</h3>${item.changes?.length ? item.changes.map(change => `<p>${safe(change.field)}: ${safe(change.before || "—")} ← ${safe(change.after || "—")} · ${date(change.date)}</p>`).join("") : "<p>لا توجد تغييرات مسجلة.</p>"}</div>`;
     $("modal").classList.add("show"); $("modal").setAttribute("aria-hidden", "false"); $("modalClose").focus();
   } catch (error) { toast(error.message); }
 }
@@ -1003,7 +1030,7 @@ $("alertStatus").onchange = loadAlerts; $("adminRefresh").onclick = loadAdmin;
 $("dqRunNow").onclick = async () => { const button=$("dqRunNow");button.disabled=true;button.textContent="جارٍ الفحص…";try{await api("/api/admin/data-quality/run?scope=full",{method:"POST"});toast("اكتمل فحص جودة البيانات");await loadAdmin();}catch(error){toast(error.message);}finally{button.disabled=false;button.textContent="تشغيل فحص كامل";} };
 document.querySelectorAll("[data-operation]").forEach(button => button.onclick = async () => { const action = button.dataset.operation; if (!window.confirm(action === "pause-schedules" ? "إيقاف جداول المزامنة لجميع المصادر؟" : "استئناف جداول المزامنة لجميع المصادر؟")) return; try { await api(`/api/admin/operations/${action}`, { method: "POST" }); toast("تم تحديث حالة الجداول"); loadAdmin(); } catch (error) { toast(error.message); } });
 $("userCreateForm").onsubmit = async event => { event.preventDefault(); const payload = Object.fromEntries(new FormData(event.currentTarget).entries()); try { await api("/api/admin/users", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }); event.currentTarget.reset(); toast("تم إنشاء المستخدم"); loadAdmin(); } catch (error) { toast(error.message); } };
-$("refreshBtn").onclick = () => { loadDashboard(); if (state.view === "data-dashboard") loadDataDashboard(); toast("تم تحديث لوحة المؤشرات"); };
+$("refreshBtn").onclick = () => { loadDashboard(); if (state.view === "opportunities" && state.tab === "analysis") loadDataDashboard(); toast("تم تحديث لوحة المؤشرات"); };
 ["syncAll", "syncAll2", "syncAll3", "firstSync"].forEach(id => { if ($(id)) $(id).onclick = syncAll; });
 $("alertStatus").value = "OPEN";
 $("loginDialog").addEventListener("click", event => { if (event.target === $("loginDialog")) $("loginDialog").close(); });
@@ -1015,7 +1042,7 @@ async function initialize() {
   if (state.user?.role === "admin") api("/api/admin/alerts/summary").then(summary => { $("alertCount").textContent = Number(summary.open_high_critical || 0).toLocaleString("en-US-u-nu-latn"); }).catch(() => {});
   ["syncAll", "syncAll2", "syncAll3", "firstSync"].forEach(id => { if ($(id)) $(id).onclick = syncAll; });
   const initialView = new URLSearchParams(location.search).get("view");
-  if (initialView && $("view-" + initialView)) view(initialView);
+  if (initialView && resolveRoute(initialView)) view(initialView, new URLSearchParams(location.search).get("tab") || undefined);
   else if (!initialView) await loadDashboard();
 }
 initialize();

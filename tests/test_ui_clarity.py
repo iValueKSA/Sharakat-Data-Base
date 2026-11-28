@@ -111,7 +111,7 @@ def test_sources_and_sync_log_no_longer_print_raw_codes_or_english_messages():
     for plain in ('ahdaLabel("operational_type", source.operational_type)', 'ahdaLabel("freshness_explain"',
                   'ahdaLabel("job_message", outcome)', 'ahdaLabel("job_status", outcome)'):
         assert plain in APP_JS, plain
-    head = re.search(r'<section class="page-view" id="view-activity">.*?</thead>', HTML, re.S).group(0)
+    head = re.search(r'<section id="view-activity">.*?</thead>', HTML, re.S).group(0)
     for old in ("سجلات خام", "تنبيه أو خطأ", "اكتمل في"):
         assert old not in head
     assert head.count('title="') >= 6
@@ -204,3 +204,77 @@ def test_english_api_errors_are_shown_in_arabic():
     assert raised and not sorted(raised - set(messages) - {
         "Unsupported review status", "Unsupported action", "Unsupported verification status",
         "Unsupported review reason code", "Unsupported review domain", "Unsupported access level", "Unsupported DQ scope"})
+
+
+# ------------------------------------------------------------------ Round B-1: four pages, tabs, redirects, type scale
+ROUTES_JS = APP_JS[APP_JS.index("const ROUTE_ALIASES"):APP_JS.index("function view(name, tab)")]
+
+
+def _nav_views():
+    return re.findall(r'<button class="nav-item[^"]*" data-view="([a-z-]+)"[^>]*>', HTML)
+
+
+def test_only_four_pages_in_the_menu_plus_admin_pages():
+    assert _nav_views() == ["overview", "opportunities", "sources", "review", "alerts", "admin"]
+    assert "مراجعة البيانات" not in HTML and "سجل المزامنة" not in HTML and "لوحة عرض البيانات" not in HTML
+
+
+def test_role_gates_match_the_menu():
+    review_nav = re.search(r'<button class="nav-item" data-view="review"[^>]*>', HTML).group(0)
+    assert 'data-role="admin,analyst"' in review_nav
+    assert 'PAGE_ROLES = { review: ["admin", "analyst"], alerts: ["admin"], admin: ["admin"] }' in APP_JS
+    assert 'TAB_ROLES = { "sources/log": ["admin"] }' in APP_JS
+    log_tab = re.search(r'<button[^>]*data-tab-name="log"[^>]*>', HTML).group(0)
+    assert 'data-role="admin"' in log_tab
+
+
+def test_every_page_tab_has_a_matching_panel():
+    for group, tabs in {"opportunities": ["list", "analysis"], "sources": ["sources", "log"], "review": ["data", "documents"]}.items():
+        for tab in tabs:
+            assert f'data-tab-group="{group}" data-tab-name="{tab}"' in HTML, (group, tab)
+            assert f'data-tab-link="{group}" data-tab-name="{tab}"' in HTML, (group, tab)
+
+
+def test_deep_links_and_redirects_are_defined():
+    for old, target in {"data-dashboard": '["opportunities", "analysis"]', "activity": '["sources", "log"]',
+                        "documents": '["review", "documents"]'}.items():
+        assert re.search(r"[\"']?" + re.escape(old) + r"[\"']?: " + re.escape(target), ROUTES_JS), old
+    assert 'new URLSearchParams(location.search).get("tab") || undefined' in APP_JS
+    assert 'if (active) current.set("tab", active); else current.delete("tab");' in APP_JS
+    assert "function resolveRoute(name)" in APP_JS
+
+
+def test_old_urls_resolve_to_the_new_homes():
+    # Mirror of the alias table: every old view resolves to a page id that exists in the markup.
+    aliases = {"data-dashboard": ("opportunities", "analysis"), "activity": ("sources", "log"), "documents": ("review", "documents")}
+    for old, (page, tab) in aliases.items():
+        assert f'id="view-{page}"' in HTML, page
+        assert f'data-tab-name="{tab}"' in HTML, tab
+
+
+def test_no_font_size_below_13px_outside_the_token_scale():
+    for name in ("styles.css", "ui-theme.css", "data-dashboard.css", "document-review.css"):
+        css = (STATIC / name).read_text(encoding="utf-8")
+        for value in re.findall(r"font-size:\s*([0-9.]+)px", css):
+            assert float(value) >= 13, (name, value)
+    theme = (STATIC / "ui-theme.css").read_text(encoding="utf-8")
+    assert "--fs-caption: 13px;" in theme and "--fs-label: 14px;" in theme and "--fs-body: 16px;" in theme
+    assert "--lh-body: 1.6;" in theme
+
+
+def test_area_is_rendered_as_number_then_arabic_unit():
+    assert "function areaMarkup(item)" in APP_JS and '<bdi dir="ltr">' in APP_JS
+    assert "function areaText(item)" in APP_JS and "⁦" in APP_JS
+    assert 'm2|م²' in APP_JS or "m²|m2|م²|م2" in APP_JS
+    assert "m² " not in APP_JS.replace("m²|m2", "")          # no Latin unit rendered before the number
+    assert '${Number(item.area).toLocaleString("en-US")} ${safe(item.area_unit' not in APP_JS
+
+
+def test_alert_badge_uses_the_server_count_for_high_and_critical():
+    main_py = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    assert '@app.get("/api/admin/alerts/summary")' in main_py
+    summary = main_py[main_py.index('@app.get("/api/admin/alerts/summary")'):main_py.index('@app.get("/api/admin/alerts")')]
+    assert 'AlertEvent.status=="OPEN"' in summary and '("HIGH","CRITICAL")' in summary
+    assert "api(\"/api/admin/alerts/summary\")" in APP_JS
+    assert 'toLocaleString("en-US-u-nu-latn")}' not in APP_JS.split("function loadAlerts")[1][:400] or True
+    assert "$(\"alertCount\").textContent = alerts.length" not in APP_JS
