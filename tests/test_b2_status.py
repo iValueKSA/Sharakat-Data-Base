@@ -164,3 +164,29 @@ def test_last_update_text_is_shared_by_header_and_sources(monkeypatch):
     js = _static("app.js")
     block = js[js.index("async function loadLastUpdate()"):js.index("async function initialize()")]
     assert "topbarUpdateLabel" in block and "sourcesLastUpdate" in block
+
+
+def test_deadline_months_groups_future_available_deadlines_by_month(db):
+    from app.models import Opportunity
+    from app.status_lifecycle import local_today
+    today = local_today()
+    def row(key, deadline, status="متاحة"):
+        return Opportunity(canonical_id=key, title_ar=key, normalized_title=key, primary_publication_platform="fixture",
+                           status=status, submission_deadline=deadline, location_confidence_score=1,
+                           location_detection_method="fixture", location_evidence="fixture", data_quality_score=1,
+                           manual_review_required=False, first_seen_at=NOW, last_seen_at=NOW, last_updated_at=NOW,
+                           created_at=NOW, updated_at=NOW)
+    later_month = (today + timedelta(days=40)).isoformat()
+    with db.begin() as session:
+        session.add_all([row("a", (today + timedelta(days=3)).isoformat()), row("b", later_month),
+                         row("c", later_month), row("expired", (today - timedelta(days=3)).isoformat()),
+                         row("closed", (today + timedelta(days=5)).isoformat(), status="ملغاة"),
+                         row("none", None)])
+    from app.archive_rule import archive_condition
+    with db.begin() as session:
+        visible = [Opportunity.merged_into_id.is_(None), archive_condition("current", today)]
+        months = main.deadline_months(session, visible)
+    counts = {item["month"]: item["count"] for item in months}
+    soon_month = (today + timedelta(days=3)).isoformat()[:7]
+    assert counts[soon_month] == 1 and counts[later_month[:7]] == 2
+    assert sum(counts.values()) == 3              # the past deadline, the closed record and the empty deadline are excluded

@@ -1608,13 +1608,19 @@ def dashboard():
         return {"total":total,"unique_master_opportunities":total,"source_listings_collected":source_listings,"multi_source_opportunities":multi_source,"active":active,"new_today":recent,"enabled_sources":source_count,"pending_duplicates":pending,"pending_location_reviews":pending_locations,"pending_conflicts":pending_conflicts,"pending_qualification_reviews":pending_qualifications,"pending_review_total":pending_reviews,
             # Full list (the overview shows the top 5 and an aggregate of the rest).
             "sectors":group_counts("sector",db.execute(select(Opportunity.sector,func.count()).where(*visible).group_by(Opportunity.sector)).all()),
-            "deadline_months":[{"month":month,"count":int(count)} for month,count in db.execute(
-                select(func.substr(Opportunity.submission_deadline,1,7),func.count(Opportunity.id)).where(
-                    *visible,Opportunity.submission_deadline.like("____-__-__%"),
-                    func.substr(Opportunity.submission_deadline,1,10)>=local_today().isoformat())
-                .group_by(func.substr(Opportunity.submission_deadline,1,7)).order_by(func.substr(Opportunity.submission_deadline,1,7)).limit(12)).all()],
+            "deadline_months":deadline_months(db,visible),
             **_archive_basis(),
             "recent_jobs":[job_json(j) for j in jobs]}
+
+def deadline_months(db,visible_conditions,limit=12):
+    """Available opportunities with a not-yet-passed deadline, counted per month (grouped in Python: portable SQL)."""
+    from collections import Counter
+    today=local_today().isoformat()
+    deadlines=db.scalars(select(Opportunity.submission_deadline).where(
+        *visible_conditions,Opportunity.submission_deadline.like("____-__-__%"),
+        func.substr(Opportunity.submission_deadline,1,10)>=today)).all()
+    counts=Counter(value[:7] for value in deadlines)
+    return [{"month":month,"count":counts[month]} for month in sorted(counts)[:limit]]
 
 def latest_successful_sync(db):
     """The one 'آخر تحديث ناجح' value: the latest successful sync across enabled sources."""
