@@ -20,7 +20,7 @@
     if (!panel || !region || !governorate || !city) return { enabled: false };
     try {
       const catalog = await json("/api/geography/catalog");
-      if (catalog.reference_ready !== true) { region.disabled = true; governorate.disabled = true; return { enabled: false }; }
+      if (catalog.reference_ready !== true) { panel.hidden = true; region.disabled = true; governorate.disabled = true; return { enabled: false }; }
       const options = await json("/api/geography/filter-options");
       const regions = [...(options.regions || [])].sort((a, b) => {
         const ai = Number(a.id), bi = Number(b.id);
@@ -76,7 +76,7 @@
         async reset() { region.value = ""; updateGovernorates(); updateCities(); }
       };
     } catch {
-      region.disabled = true; governorate.disabled = true;
+      panel.hidden = true; region.disabled = true; governorate.disabled = true;
       return { enabled: false };
     }
   }

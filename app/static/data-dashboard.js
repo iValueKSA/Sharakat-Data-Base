@@ -191,6 +191,7 @@
   function renderSparkMetrics(data) {
     const k = data.kpis || {}, total = Number(k.total || 0), active = Number(k.active || 0);
     $("rdHeroTotal").textContent = n(total); $("rdHeroActive").textContent = n(active);
+    const basis = $("rdHeroTotal").previousElementSibling; if (basis) basis.textContent = data.count_basis || "الفرص المتاحة";
     $("rdActiveValue").textContent = n(active); $("rdSourceValue").textContent = n(k.enabled_sources);
     renderActiveRing(data);
     const sources = data.sources || [], healthy = sources.filter((source) => source.health === "HEALTHY").length;
