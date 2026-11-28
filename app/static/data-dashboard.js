@@ -97,12 +97,6 @@
   function chartTooltipMarkup() { return '<div class="rd-tooltip" role="status" hidden></div>'; }
   function setBusy(id, busy) { const node = $(id); if (node) node.setAttribute("aria-busy", String(busy)); }
 
-  function renderActiveRing(data) {
-    const total = Number(data.kpis?.total || 0), active = Number(data.kpis?.active || 0);
-    const share = total ? Math.min(100, active / total * 100) : 0;
-    const radius = 28, circumference = 2 * Math.PI * radius;
-    $("rdActiveRing").innerHTML = `<svg viewBox="0 0 76 76" role="img" aria-label="${pct(share)} من الفرص نشطة"><circle class="rd-ring-track" cx="38" cy="38" r="${radius}"/><circle class="rd-ring-progress" cx="38" cy="38" r="${radius}" stroke-dasharray="${circumference * share / 100} ${circumference}" transform="rotate(-90 38 38)"/><text x="38" y="41" text-anchor="middle">${pct(share)}</text></svg>`;
-  }
 
   function topWithRemainder(rows, labelText) {
     const source = (rows || []).filter((row) => Number(row.count || 0) > 0).slice();
@@ -174,8 +168,6 @@
 
   function renderSparkMetrics(data) {
     const k = data.kpis || {}, active = Number(k.active || 0);
-    $("rdActiveValue").textContent = n(active);
-    renderActiveRing(data);
     $("rdDeadlineTotal").textContent = n(k.deadline_distribution_total ?? active);
     const buckets = data.deadline_buckets || [], maxBucket = Math.max(1, ...buckets.map((row) => Number(row.count || 0)));
     $("rdDeadlineBuckets").innerHTML = buckets.map((row) => {

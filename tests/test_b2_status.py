@@ -127,9 +127,9 @@ def test_overview_has_at_most_two_charts_and_top_five_sectors_with_percentages()
 def test_analysis_keeps_only_the_approved_widgets_and_follows_the_list_filters():
     html = _static("index.html")
     analysis = html[html.index('id="view-data-dashboard"'):html.index('<section class="page-view" id="view-sources">')]
-    for kept in ("rdSectorChart", "rdDeadlineCard", "rdOwnerRank", "rdOpportunityMap", "rdActiveRing"):
+    for kept in ("rdSectorChart", "rdDeadlineCard", "rdOwnerRank", "rdOpportunityMap"):
         assert kept in analysis or kept in html, kept
-    for removed in ("rdStatusDonut", "rdSourceMix", "rdSourceList", "rdRecentRows", "rdQuality", "rdUpcomingList",
+    for removed in ("rdActiveRing", "rdActiveValue", "rdStatusDonut", "rdSourceMix", "rdSourceList", "rdRecentRows", "rdQuality", "rdUpcomingList",
                     "rdMultiCount", "rdFilterPanel", "dashSearch", "rdHeroTotal", "rdSourceValue"):
         assert f'id="{removed}"' not in html, removed
     js = _static("app.js")

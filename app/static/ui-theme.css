@@ -539,3 +539,11 @@ body, .content { line-height: var(--lh-body); }
 .kpi-value { font-size: var(--fs-kpi); line-height: 1.2; }
 .kpi-tile small { font-size: var(--fs-caption); color: var(--ui-dim); }
 .overview-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-top: 8px; }
+
+/* Opportunity kind (Round B-3) and the sources note. */
+.kind-badge { display: inline-block; padding: 3px 9px; border: 1px solid var(--ui-line); border-radius: 999px;
+  font-size: var(--fs-caption); font-weight: 700; white-space: nowrap; }
+.kind-tender { color: var(--ui-amber); border-color: rgba(251, 191, 36, .45); }
+.kind-open { color: var(--ui-emerald); border-color: rgba(52, 211, 153, .45); }
+.kind-uncertain { color: var(--ui-muted); }
+.sources-note { margin: 12px 0 0; font-size: var(--fs-label); color: var(--ui-muted); }

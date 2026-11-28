@@ -32,6 +32,7 @@ from .geographic_references import SCOPES as GEOGRAPHIC_SCOPES, evaluate_referen
 from .geography_flags import geographic_feature_state
 from .asset_facility_types import ASSET_FACILITY_TYPE_MISSING_ID, ASSET_FACILITY_TYPE_MISSING_LABEL
 from .status_lifecycle import local_today
+from .opportunity_kind import KIND_LABELS, KINDS, kind_condition, kind_for
 from .archive_rule import ARCHIVE_VIEW_LABELS, archive_condition, resolve_archive_view
 from .rcu_review_safety import rcu_conflict_source_value_is_promotable
 from .deadline_distribution import ACTIVE_OPPORTUNITY_STATUSES, DEADLINE_BUCKETS, classify_deadline_population
@@ -675,7 +676,7 @@ def _archive_basis():
     return {"archive_view":view,"count_basis":ARCHIVE_VIEW_LABELS[view]}
 
 
-def _opportunity_filter_conditions(db, *, q="", sector="", activity="", sub_activity="", status="", owner="", source="", location="", opportunity_type="", investment_model="", asset_facility_type="", subsector="", lifecycle="", country_id="", region_id="", governorate_id="", city_id="", geographic_scope=""):
+def _opportunity_filter_conditions(db, *, q="", sector="", activity="", sub_activity="", status="", owner="", source="", location="", opportunity_type="", investment_model="", asset_facility_type="", subsector="", lifecycle="", country_id="", region_id="", governorate_id="", city_id="", geographic_scope="", kind="", booklet=""):
     conditions=[Opportunity.merged_into_id.is_(None),_archive_visibility_condition()]
     if geographic_scope:
         normalized_scope={"LOCATION_UNSPECIFIED":"UNSPECIFIED",
@@ -722,6 +723,12 @@ def _opportunity_filter_conditions(db, *, q="", sector="", activity="", sub_acti
     if lifecycle == "active": conditions.append(Opportunity.status.in_(ACTIVE_STATUSES))
     elif lifecycle == "historical": conditions.append(Opportunity.status.in_(HISTORICAL_STATUSES))
     elif lifecycle: raise HTTPException(422,"نطاق الحالة غير مدعوم")
+    if kind:
+        if kind not in KINDS: raise HTTPException(422,"نوع الفرصة غير مدعوم")
+        conditions.append(kind_condition(kind,Opportunity,SourceOpportunity,Source))
+    if booklet:
+        if booklet not in BOOKLET_FILTERS: raise HTTPException(422,"قيمة مرشح الكراسة غير صالحة")
+        conditions.append(Opportunity.id.in_(_published_booklet_opportunities(BOOKLET_FILTERS[booklet])))
     return conditions
 
 
@@ -1637,7 +1644,7 @@ def last_update_status():
         return {"last_successful_sync":value.isoformat() if value else None,"scope":"enabled_sources"}
 
 @app.get("/api/data-dashboard")
-def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activity:str="",sub_activity:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str=""):
+def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activity:str="",sub_activity:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str=""):
     """Return SQL-aggregated executive analytics over non-merged Master Opportunities."""
     now=datetime.now(timezone.utc)
     period_start=_period_start(period)
@@ -1647,7 +1654,7 @@ def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activit
     today=local_today()
     today_iso=today.isoformat()
     with SessionLocal() as db:
-        conditions.extend(_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,owner=owner,source=source,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)[1:])
+        conditions.extend(_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,owner=owner,source=source,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)[1:])
         master_ids=select(Opportunity.id).where(*conditions)
         global_total=db.scalar(select(func.count(Opportunity.id)).where(Opportunity.merged_into_id.is_(None),_archive_visibility_condition())) or 0
         total=db.scalar(select(func.count(Opportunity.id)).where(*conditions)) or 0
@@ -1771,13 +1778,13 @@ def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activit
             "completeness":completeness,"area_by_sector":area_by_sector,"latest_source_update":last_update.isoformat() if last_update else None}
 
 @app.get("/api/opportunities")
-def opportunities(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str="",sort_by:str="",sort_order:str="desc",booklet:str="",limit:int=Query(50,ge=1,le=500),offset:int=Query(0,ge=0)):
+def opportunities(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str="",sort_by:str="",sort_order:str="desc",booklet:str="",limit:int=Query(50,ge=1,le=500),offset:int=Query(0,ge=0)):
     if booklet and booklet not in BOOKLET_FILTERS:
         raise HTTPException(422,"قيمة مرشح الكراسة غير صالحة")
     with SessionLocal() as db:
         query=select(Opportunity).where(Opportunity.merged_into_id.is_(None)).options(selectinload(Opportunity.source_records).selectinload(SourceOpportunity.source),selectinload(Opportunity.asset_facility_type_assignments).selectinload(OpportunityAssetFacilityType.asset_type))
         count_query=select(func.count(func.distinct(Opportunity.id))).select_from(Opportunity).where(Opportunity.merged_into_id.is_(None))
-        filters=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,owner=owner,source=source,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
+        filters=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,owner=owner,source=source,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
         if deadline_status: filters.extend(_deadline_status_conditions(db,deadline_status))
         if sector_values: filters.append(_sector_values_filter_condition(db,sector_values))
         period_start=_period_start(period)
@@ -1787,8 +1794,6 @@ def opportunities(q:str="",sector:str="",sector_values:str="",activity:str="",su
             except ValueError: raise HTTPException(422,"معرّفات الخريطة غير صالحة")
             if not selected_map_ids: raise HTTPException(422,"معرّفات الخريطة غير صالحة")
             filters.append(Opportunity.id.in_(selected_map_ids))
-        if booklet:
-            filters.append(Opportunity.id.in_(_published_booklet_opportunities(BOOKLET_FILTERS[booklet])))
         for condition in filters[1:]: query=query.where(condition);count_query=count_query.where(condition)
         if created_after:
             try: boundary=datetime.fromisoformat(created_after).replace(tzinfo=timezone.utc)
@@ -1855,12 +1860,12 @@ def _booklet_summary_by_master(db,master_ids:list[int])->dict[int,dict]:
     return summary
 
 @app.get("/api/data-dashboard/geography")
-def data_dashboard_geography(q:str="",period:str="all",status:str="",sector:str="",activity:str="",sub_activity:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str=""):
+def data_dashboard_geography(q:str="",period:str="all",status:str="",sector:str="",activity:str="",sub_activity:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str=""):
     """Keep the existing local map unless an explicitly gated national map is ready."""
     period_start=_period_start(period)
     geometry=_alahsa_boundary_geometry()
     with SessionLocal() as db:
-        conditions=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,owner=owner,source=source,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
+        conditions=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,owner=owner,source=source,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
         if period_start: conditions.append(Opportunity.first_seen_at>=period_start)
         dataset,readiness=_geographic_reference_readiness(db)
         _,features=_geographic_feature_state(db)
@@ -3613,11 +3618,11 @@ def resolve_qualification_review(review_id:int,action:str,payload:ReviewDecision
         db.commit();return {"ok":True,"status":review.status}
 
 @app.get("/api/export.csv")
-def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str=""):
+def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str=""):
     headers=["اسم الفرصة","الجهة المالكة","القطاع","النشاط","النشاط الفرعي","القطاع الفرعي","نوع الفرصة","المدينة","الحي / الموقع","المواقع التفصيلية","مرحلة المشروع","نموذج الاستثمار","نوع الأصل أو الموقع","المساحة (م²)","القيمة الاستثمارية","العملة","مدة العقد (سنة)","تاريخ النشر","آخر موعد للتقديم","الحالة","الرقم المرجعي الرسمي","معرّفات المصدر التقنية","المصدر الرئيسي","عدد المصادر","المصادر","رابط الفرصة","الدولة","المنطقة","المحافظة","المدينة / الموقع","الحي","حالة الموقع الجغرافي"]
     def generate():
         with SessionLocal() as db:
-            conditions=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,source=source,owner=owner,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
+            conditions=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,source=source,owner=owner,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
             if deadline_status: conditions.extend(_deadline_status_conditions(db,deadline_status))
             if sector_values: conditions.append(_sector_values_filter_condition(db,sector_values))
             if map_ids:
@@ -3660,7 +3665,7 @@ def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_a
     return StreamingResponse(generate(),media_type="text/csv; charset=utf-8",headers={"Content-Disposition":"attachment; filename=al-ahsa-opportunities.csv"})
 
 @app.get("/api/export.xlsx")
-def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str=""):
+def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str=""):
     try:
         acquire_export_slot()
     except ExportCapacityBusy:
@@ -3674,7 +3679,7 @@ def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_
             if db.get_bind().dialect.name == "postgresql":
                 db.connection(execution_options={"isolation_level":"REPEATABLE READ"})
                 db.execute(text("SET TRANSACTION READ ONLY"))
-            conditions=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,source=source,owner=owner,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
+            conditions=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,source=source,owner=owner,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
             if deadline_status: conditions.extend(_deadline_status_conditions(db,deadline_status))
             if sector_values: conditions.append(_sector_values_filter_condition(db,sector_values))
             if map_ids:
@@ -3815,6 +3820,12 @@ def source_publishing_entity(record):
         direct=(raw.get("attributes") or {}).get("ENTITIESNAME") or direct
     return str(direct).strip() if direct not in (None,"") else None
 def job_json(j): return {"id":j.id,"source_id":j.source_id,"started_at":dt(j.started_at),"queued_at":dt(j.queued_at),"finished_at":dt(j.finished_at),"status":j.status,"job_state":j.job_state,"trigger_type":j.trigger_type,"worker_id":j.worker_id,"correlation_id":j.correlation_id,"attempt_number":j.attempt_number,"heartbeat_at":dt(j.heartbeat_at),"pages_scanned":j.pages_scanned,"pages_requested":j.pages_requested,"pages_successful":j.pages_successful,"source_total_reported":j.source_total_reported,"records_received":j.records_received,"records_parsed":j.records_parsed,"unique_records":j.unique_records,"collection_completeness_percent":j.collection_completeness_percent,"pagination_complete":j.pagination_complete,"active_count":j.active_count,"expired_count":j.expired_count,"duplicate_items_between_pages":j.duplicate_items_between_pages,"raw_count":j.raw_count,"ahsa_count":j.ahsa_count,"new_count":j.new_count,"duplicate_count":j.duplicate_count,"duplicate_candidates_count":j.duplicate_candidates_count,"merged_records_count":j.merged_records_count,"update_count":j.update_count,"unchanged_count":j.unchanged_count,"rejected_count":j.rejected_count,"location_review_count":j.location_review_count,"removed_records_count":j.removed_records_count,"metrics":j.metrics_json or {},"error":j.error_message}
+def _kind_fields(o):
+    """Kind of a Master (see app/opportunity_kind.py); uses the already-loaded source links."""
+    types=[record.source.source_type for record in o.source_records if record.source is not None]
+    kind=kind_for(o.submission_deadline,o.status,types)
+    return {"kind":kind,"kind_label":KIND_LABELS[kind]}
+
 def opp_json(o, geography=None):
     from .entity_resolution import lifecycle_status
     canonical_status=canonical_value("status",o.status)
@@ -3829,4 +3840,4 @@ def opp_json(o, geography=None):
     for r in o.source_records:
         link=resolve_source_link(r,r.source)
         sources.append({"name":r.source.source_name_ar,"publication_platform":r.source.source_name_ar,"publishing_entity":source_publishing_entity(r),"source_operator":r.source.organization_name,"url":link["url"],"historical_url":link["historical_url"],"checked_url":link["checked_url"],"link_health":link["link_health"],"link_checked_at":link["checked_at"],"url_repaired":link["url_repaired"],"key":r.source.source_key,"source_external_id":r.source_opportunity_id,"title":r.source_title,"raw_location":r.raw_location,"raw_status":r.raw_status,"canonical_status":canonical_value("status",r.canonical_status),"status_review_flags":((((r.standardized_data_json or {}).get("fields") or {}).get("status") or {}).get("review_flags") or []),"project_stage":(r.raw_data_json or {}).get("project_stage"),"investment_model":((((r.standardized_data_json or {}).get("fields") or {}).get("investment_model") or {}).get("canonical_label") if (((r.standardized_data_json or {}).get("fields") or {}).get("investment_model") or {}).get("mapping_status") == "MAPPED" else None),"qualification_reason":(r.raw_data_json or {}).get("qualification_reason"),"location_scope":(r.raw_data_json or {}).get("location_scope"),"opportunity_locations":[x.location_name for x in r.opportunity_locations] or (r.raw_data_json or {}).get("opportunity_locations",[])})
-    return {"id":o.id,"canonical_id":o.canonical_id,"title":o.title_ar,"owner":canonical_value("owner",o.opportunity_owner),"sector":canonical_value("sector",o.sector),"activity":canonical_value("activity",o.activity),"sub_activity":canonical_value("sub_activity",o.sub_activity) if o.sub_activity else None,"subsector":canonical_value("subsector",o.subsector) if o.subsector else None,"type":canonical_value("opportunity_type",o.opportunity_type),"investment_model":canonical_value("investment_model",o.investment_model),"asset_facility_types":asset_types,"asset_facility_type":(" | ".join(item["label"] for item in asset_types) if asset_types else ASSET_FACILITY_TYPE_MISSING_LABEL),"city":display_city,"location":o.location_description if confirmed else None,"geography":{**geography,"status_ar":location_status_ar},"area":o.land_area_sqm,"area_unit":"m²" if o.land_area_sqm is not None else None,"investment_value":o.investment_value,"currency":o.currency if o.investment_value is not None else None,"duration":o.contract_duration_years,"duration_unit":"year" if o.contract_duration_years is not None else None,"deadline":o.submission_deadline,"status":canonical_status,"lifecycle_status":lifecycle_status(o.status),"reference":o.reference_number,"source_facts":source_fact_summary(o),"sources":sources,"source_count":len(o.source_records),"confidence":o.location_confidence_score,"first_seen":dt(o.first_seen_at),"updated_at":dt(o.last_updated_at)}
+    return {**_kind_fields(o),"id":o.id,"canonical_id":o.canonical_id,"title":o.title_ar,"owner":canonical_value("owner",o.opportunity_owner),"sector":canonical_value("sector",o.sector),"activity":canonical_value("activity",o.activity),"sub_activity":canonical_value("sub_activity",o.sub_activity) if o.sub_activity else None,"subsector":canonical_value("subsector",o.subsector) if o.subsector else None,"type":canonical_value("opportunity_type",o.opportunity_type),"investment_model":canonical_value("investment_model",o.investment_model),"asset_facility_types":asset_types,"asset_facility_type":(" | ".join(item["label"] for item in asset_types) if asset_types else ASSET_FACILITY_TYPE_MISSING_LABEL),"city":display_city,"location":o.location_description if confirmed else None,"geography":{**geography,"status_ar":location_status_ar},"area":o.land_area_sqm,"area_unit":"m²" if o.land_area_sqm is not None else None,"investment_value":o.investment_value,"currency":o.currency if o.investment_value is not None else None,"duration":o.contract_duration_years,"duration_unit":"year" if o.contract_duration_years is not None else None,"deadline":o.submission_deadline,"status":canonical_status,"lifecycle_status":lifecycle_status(o.status),"reference":o.reference_number,"source_facts":source_fact_summary(o),"sources":sources,"source_count":len(o.source_records),"confidence":o.location_confidence_score,"first_seen":dt(o.first_seen_at),"updated_at":dt(o.last_updated_at)}
