@@ -1,6 +1,6 @@
 from __future__ import annotations
 import asyncio, csv, io, os, json, logging, time, uuid
-import hashlib
+import hashlib, re
 from urllib.parse import quote
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone, date
@@ -619,12 +619,41 @@ def _geography_master_membership_counts(db, dataset_id:int, units:list[Geographi
             "city":{key:len(value) for key,value in city_members.items()}}
 
 
+# Arabic search normalization, applied identically to the query (Python) and the columns (SQL):
+# alef variants -> ا, ة -> ه, ى -> ي, tashkeel and tatweel removed, case-insensitive.
+_SEARCH_FOLD=(("أ","ا"),("إ","ا"),("آ","ا"),("ٱ","ا"),("ة","ه"),("ى","ي"))
+_SEARCH_STRIP=("ً","ٌ","ٍ","َ","ُ","ِ","ّ","ْ","ـ")
+_SEARCH_TOKEN=re.compile(r"[\w؀-ۿ]+",re.UNICODE)
+
+
+def normalize_search_text(value:str|None)->str:
+    text=(value or "").casefold()
+    for source,target in _SEARCH_FOLD: text=text.replace(source,target)
+    for mark in _SEARCH_STRIP: text=text.replace(mark,"")
+    return text
+
+
+def search_tokens(q:str|None)->list[str]:
+    """Meaningful tokens of a query: punctuation, brackets, quotes and ellipses are separators."""
+    tokens=[token for token in _SEARCH_TOKEN.findall(normalize_search_text(q)) if len(token)>=2 or token.isdigit()]
+    return list(dict.fromkeys(tokens))[:12]
+
+
+def _normalized_column(column):
+    expression=func.lower(func.coalesce(column,""))
+    for source,target in _SEARCH_FOLD: expression=func.replace(expression,source,target)
+    for mark in _SEARCH_STRIP: expression=func.replace(expression,mark,"")
+    return expression
+
+
 def _opportunity_search_condition(q):
-    if not q:
+    tokens=search_tokens(q)
+    if not tokens:
         return None
-    like=f"%{q}%"
-    return or_(Opportunity.title_ar.ilike(like),Opportunity.reference_number.ilike(like),
-               Opportunity.location_description.ilike(like),Opportunity.opportunity_owner.ilike(like))
+    columns=[_normalized_column(column) for column in (Opportunity.title_ar,Opportunity.reference_number,
+             Opportunity.location_description,Opportunity.opportunity_owner)]
+    # Every meaningful token must appear in at least one searchable field (any order).
+    return and_(*[or_(*[column.like(f"%{token}%") for column in columns]) for token in tokens])
 
 
 def _opportunity_filter_conditions(db, *, q="", sector="", activity="", sub_activity="", status="", owner="", source="", location="", opportunity_type="", investment_model="", asset_facility_type="", subsector="", lifecycle="", country_id="", region_id="", governorate_id="", city_id="", geographic_scope=""):
