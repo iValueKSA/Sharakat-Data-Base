@@ -32,7 +32,7 @@ from .geographic_references import SCOPES as GEOGRAPHIC_SCOPES, evaluate_referen
 from .geography_flags import geographic_feature_state
 from .asset_facility_types import ASSET_FACILITY_TYPE_MISSING_ID, ASSET_FACILITY_TYPE_MISSING_LABEL
 from .status_lifecycle import local_today
-from .opportunity_kind import KIND_LABELS, KINDS, kind_condition, kind_for
+from .opportunity_kind import KIND_LABELS, KINDS, OPEN_NO_DEADLINE_TEXT, UNDATED_TEXT, UNVERIFIED_DEADLINE_TEXT, kind_condition, kind_for
 from .archive_rule import ARCHIVE_VIEW_LABELS, archive_condition, resolve_archive_view
 from .rcu_review_safety import rcu_conflict_source_value_is_promotable
 from .deadline_distribution import ACTIVE_OPPORTUNITY_STATUSES, DEADLINE_BUCKETS, classify_deadline_population
@@ -3822,9 +3822,16 @@ def source_publishing_entity(record):
 def job_json(j): return {"id":j.id,"source_id":j.source_id,"started_at":dt(j.started_at),"queued_at":dt(j.queued_at),"finished_at":dt(j.finished_at),"status":j.status,"job_state":j.job_state,"trigger_type":j.trigger_type,"worker_id":j.worker_id,"correlation_id":j.correlation_id,"attempt_number":j.attempt_number,"heartbeat_at":dt(j.heartbeat_at),"pages_scanned":j.pages_scanned,"pages_requested":j.pages_requested,"pages_successful":j.pages_successful,"source_total_reported":j.source_total_reported,"records_received":j.records_received,"records_parsed":j.records_parsed,"unique_records":j.unique_records,"collection_completeness_percent":j.collection_completeness_percent,"pagination_complete":j.pagination_complete,"active_count":j.active_count,"expired_count":j.expired_count,"duplicate_items_between_pages":j.duplicate_items_between_pages,"raw_count":j.raw_count,"ahsa_count":j.ahsa_count,"new_count":j.new_count,"duplicate_count":j.duplicate_count,"duplicate_candidates_count":j.duplicate_candidates_count,"merged_records_count":j.merged_records_count,"update_count":j.update_count,"unchanged_count":j.unchanged_count,"rejected_count":j.rejected_count,"location_review_count":j.location_review_count,"removed_records_count":j.removed_records_count,"metrics":j.metrics_json or {},"error":j.error_message}
 def _kind_fields(o):
     """Kind of a Master (see app/opportunity_kind.py); uses the already-loaded source links."""
-    types=[record.source.source_type for record in o.source_records if record.source is not None]
-    kind=kind_for(o.submission_deadline,o.status,types)
-    return {"kind":kind,"kind_label":KIND_LABELS[kind]}
+    keys=[record.source.source_key if record.source is not None else None for record in o.source_records]
+    kind=kind_for(o.submission_deadline,o.status,keys)
+    return {"kind":kind,"kind_label":KIND_LABELS[kind],"deadline_label":deadline_label_for(kind,o.submission_deadline,o.status)}
+
+def deadline_label_for(kind,deadline,status):
+    """What the card shows where a deadline would be (None when a valid deadline exists)."""
+    if deadline: return None
+    if kind=="open": return OPEN_NO_DEADLINE_TEXT
+    if status in ACTIVE_OPPORTUNITY_STATUSES and kind=="tender": return UNDATED_TEXT
+    return UNVERIFIED_DEADLINE_TEXT
 
 def opp_json(o, geography=None):
     from .entity_resolution import lifecycle_status

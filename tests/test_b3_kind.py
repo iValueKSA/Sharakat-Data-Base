@@ -20,16 +20,26 @@ NOW = datetime(2026, 11, 28, 9, 0, tzinfo=timezone.utc)
 TODAY = local_today()
 FUTURE = (TODAY + timedelta(days=20)).isoformat()
 
-# key: (status, deadline, source keys)
+# key: (status, deadline, source keys) -- expectations follow the B-4 per-source rule
 MASTERS = {
-    "furas_open": ("متاحة", None, ["furas"]),
-    "invest_open": ("متاحة", None, ["invest-saudi"]),
-    "invest_unknown": ("غير محددة", None, ["invest-saudi"]),       # uncertain: status not confirmed
-    "kfu_uncertain": ("حالة غير معروفة", None, ["kfu"]),           # Master 326 type: never open
-    "ahda_unknown": ("غير محددة", None, ["ahda"]),                 # uncertain: publisher, not promotion
-    "alahsa_tender": ("متاحة", FUTURE, ["alahsa-opportunities"]),   # tender: has a deadline
-    "furas_tender": ("متاحة", FUTURE, ["furas"]),                   # tender: deadline wins over source
-    "double_open": ("متاحة", None, ["ahda", "furas"]),              # open through its promotion link
+    "furas_no_deadline": ("متاحة", None, ["furas"]),                 # tender source: always a tender
+    "invest_open": ("متاحة", None, ["invest-saudi"]),                # promotion, no deadline, not closed -> open
+    "invest_unknown": ("غير محددة", None, ["invest-saudi"]),         # promotion, unknown status (not closed) -> open
+    "invest_closed": ("ملغاة", None, ["invest-saudi"]),              # promotion but explicitly cancelled -> uncertain
+    "ahda_unknown": ("غير محددة", None, ["ahda"]),                   # promotion, unknown status -> open
+    "kfu_uncertain": ("حالة غير معروفة", None, ["kfu"]),             # Master 326 shape: tender, shown as unverified
+    "alahsa_tender": ("متاحة", FUTURE, ["alahsa-opportunities"]),    # tender with a deadline
+    "promotion_dated": ("متاحة", FUTURE, ["invest-saudi"]),          # promotion record with a deadline -> tender
+    "mixed_tender_wins": ("متاحة", None, ["ahda", "furas"]),         # mixed tender + promotion -> tender
+    "unlisted_source": ("متاحة", None, ["unlisted-portal"]),         # unclassified source -> uncertain
+    "no_source": ("متاحة", None, []),                                # no linked source -> uncertain
+}
+# Closed fixtures are outside the available set (archive rule); their kind is still checked by the rule.
+AVAILABLE_KEYS = [key for key, (status, _d, _s) in MASTERS.items() if status not in ("ملغاة", "منتهية", "تمت الترسية")]
+EXPECTED = {
+    "furas_no_deadline": TENDER, "invest_open": OPEN, "invest_unknown": OPEN, "invest_closed": UNCERTAIN,
+    "ahda_unknown": OPEN, "kfu_uncertain": TENDER, "alahsa_tender": TENDER, "promotion_dated": TENDER,
+    "mixed_tender_wins": TENDER, "unlisted_source": UNCERTAIN, "no_source": UNCERTAIN,
 }
 SOURCE_TYPES = {
     "furas": "structured_opportunity_platform",
@@ -37,6 +47,7 @@ SOURCE_TYPES = {
     "kfu": "announcement_driven_local_source",
     "ahda": "unstructured_opportunity_publisher",
     "alahsa-opportunities": "local_opportunity_platform",
+    "unlisted-portal": "unstructured_opportunity_publisher",
 }
 
 
@@ -80,35 +91,44 @@ def _client():
 
 def _python_kind(key):
     status, deadline, source_keys = MASTERS[key]
-    return kind_for(deadline, status, [SOURCE_TYPES[k] for k in source_keys])
+    return kind_for(deadline, status, source_keys)
 
 
-# ------------------------------------------------------------------ the rule
-@pytest.mark.parametrize("key,expected", [
-    ("furas_open", OPEN), ("invest_open", OPEN), ("double_open", OPEN),
-    ("invest_unknown", UNCERTAIN), ("kfu_uncertain", UNCERTAIN), ("ahda_unknown", UNCERTAIN),
-    ("alahsa_tender", TENDER), ("furas_tender", TENDER),
-])
-def test_python_rule_per_source_type(key, expected):
-    assert _python_kind(key) == expected
+# ------------------------------------------------------------------ the rule (per-source configuration)
+@pytest.mark.parametrize("key", sorted(MASTERS))
+def test_python_rule_matches_the_documented_expectation(key):
+    assert _python_kind(key) == EXPECTED[key], key
 
 
-def test_a_deadline_makes_a_tender_regardless_of_source():
-    assert kind_for("2026-12-20", "متاحة", ["structured_opportunity_platform"]) == TENDER
-    assert kind_for("", "متاحة", ["structured_opportunity_platform"]) == OPEN
-    assert kind_for("not-a-date", "متاحة", ["structured_opportunity_platform"]) == OPEN
+def test_per_source_configuration_is_explicit():
+    from app.opportunity_kind import SOURCE_KIND_CONFIG, TENDER_SOURCES, PROMOTION_SOURCES
+    assert set(TENDER_SOURCES) == {"furas", "alahsa-opportunities", "kfu"}
+    assert set(PROMOTION_SOURCES) == {"invest-saudi", "ahda"}
+    assert SOURCE_KIND_CONFIG == {"furas": "tender", "alahsa-opportunities": "tender", "kfu": "tender",
+                                  "invest-saudi": "promotion", "ahda": "promotion"}
 
 
-def test_an_uncertain_record_is_never_labelled_open():
-    for key, (status, deadline, source_keys) in MASTERS.items():
-        if _python_kind(key) == UNCERTAIN:
-            assert status not in ("متاحة",) or not any(SOURCE_TYPES[k] in
-                   ("structured_opportunity_platform", "national_opportunity_platform") for k in source_keys), key
+def test_a_tender_source_is_never_labelled_open():
+    for status in ("متاحة", "غير محددة", "حالة غير معروفة", "ملغاة", None):
+        for deadline in (None, "2026-12-20"):
+            for key in ("furas", "alahsa-opportunities", "kfu"):
+                assert kind_for(deadline, status, [key]) == TENDER, (key, status, deadline)
 
 
-def test_master_326_shape_is_uncertain_not_open():
-    # A KFU tender with an unknown status and no deadline (Master 326 in the dev data).
-    assert kind_for(None, "حالة غير معروفة", ["announcement_driven_local_source"]) == UNCERTAIN
+def test_a_mixed_source_master_is_a_tender():
+    assert kind_for(None, "متاحة", ["invest-saudi", "furas"]) == TENDER
+    assert kind_for(None, "متاحة", ["ahda", "kfu"]) == TENDER
+
+
+def test_an_unclassified_source_is_uncertain_until_configured():
+    assert kind_for(None, "متاحة", ["unlisted-portal"]) == UNCERTAIN
+    assert kind_for(None, "متاحة", ["invest-saudi", "unlisted-portal"]) == UNCERTAIN
+    assert kind_for(None, "متاحة", []) == UNCERTAIN
+
+
+def test_closed_promotion_record_is_not_open():
+    for status in ("ملغاة", "منتهية", "تمت الترسية"):
+        assert kind_for(None, status, ["invest-saudi"]) == UNCERTAIN, status
 
 
 # ------------------------------------------------------------------ SQL form agrees with Python form
@@ -122,9 +142,9 @@ def test_sql_and_python_forms_agree_and_counts_sum_to_available(db):
         total = session.scalar(select(func.count(Opportunity.id)).where(*visible))
         ids_by_kind = {kind: set(session.scalars(select(Opportunity.canonical_id).where(
             *visible, kind_condition(kind, Opportunity, SourceOpportunity, Source))).all()) for kind in KINDS}
-    assert sum(counts.values()) == total == len(MASTERS)
-    for key in MASTERS:
-        expected = _python_kind(key)
+    assert sum(counts.values()) == total == len(AVAILABLE_KEYS)
+    for key in AVAILABLE_KEYS:
+        expected = EXPECTED[key]
         assert f"KIND-{key}" in ids_by_kind[expected], key
         for other in KINDS:
             if other != expected:
@@ -137,7 +157,7 @@ def test_list_filter_by_kind_and_card_badges(db):
         for kind in KINDS:
             body = client.get("/api/opportunities", params={"kind": kind, "limit": 200}).json()
             titles = {item["title"] for item in body["items"]}
-            assert titles == {f"فرصة {k}" for k in MASTERS if _python_kind(k) == kind}, kind
+            assert titles == {f"فرصة {k}" for k in AVAILABLE_KEYS if EXPECTED[k] == kind}, kind
             assert all(item["kind"] == kind for item in body["items"])
         open_card = next(item for item in client.get("/api/opportunities", params={"kind": OPEN, "limit": 200}).json()["items"])
         assert open_card["kind_label"] == "فرصة مفتوحة"
@@ -149,7 +169,7 @@ def test_dashboard_and_list_kind_counts_match(db):
         dashboard_kinds = {kind: client.get("/api/data-dashboard", params={"kind": kind}).json()["kpis"]["total"] for kind in KINDS}
         list_kinds = {kind: client.get("/api/opportunities", params={"kind": kind, "limit": 1}).json()["total"] for kind in KINDS}
     assert dashboard_kinds == list_kinds
-    assert sum(list_kinds.values()) == len(MASTERS)
+    assert sum(list_kinds.values()) == len(AVAILABLE_KEYS)
 
 
 # ------------------------------------------------------------------ analysis follows the booklet filter
@@ -180,4 +200,4 @@ def test_uncertain_card_never_shows_an_open_label():
     from pathlib import Path
     js = (Path(__file__).resolve().parents[1] / "app" / "static" / "app.js").read_text(encoding="utf-8")
     deadline = js[js.index('${field("deadline", item.kind === "open"'):][:260]
-    assert '(item.kind === "open" ? "مفتوحة لإبداء الاهتمام" : "الموعد غير محدد — قيد التحقق")' in deadline
+    assert "item.deadline_label" in deadline

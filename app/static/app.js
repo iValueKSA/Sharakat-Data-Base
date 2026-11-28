@@ -504,7 +504,7 @@ async function loadOpportunities() {
             ${field("sub_activity","النشاط الفرعي",safe(item.sub_activity || "—"))}
             ${field("asset_facility_type","نوع الأصل أو الموقع",safe(item.asset_facility_type || "غير محدد"))}
             ${field("area","المساحة",area)}
-            ${field("deadline", item.kind === "open" && !item.deadline ? "الموعد" : "آخر موعد", safe(item.deadline || (item.kind === "open" ? "مفتوحة لإبداء الاهتمام" : "الموعد غير محدد — قيد التحقق")))}
+            ${field("deadline", item.kind === "open" && !item.deadline ? "الموعد" : "آخر موعد", safe(item.deadline || item.deadline_label || "الموعد غير محدد"))}
             <div class="opportunity-field" data-column="status"><span>الحالة</span><b><span class="tag opportunity-status${statusTone}">${safe(status)}</span></b></div>
             <div class="opportunity-field" data-column="sources"><span>المصادر</span><b><span class="source-pill">${Number(item.source_count || 0).toLocaleString("en-US-u-nu-latn")} مصادر</span></b></div>
           </div>
