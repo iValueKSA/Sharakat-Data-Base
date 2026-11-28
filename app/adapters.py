@@ -621,11 +621,11 @@ class FurasAdapter(BaseSourceAdapter):
                 # meaning varies across opportunity types, so preserve it in
                 # raw attributes and do not project it as contract years.
                 duration=None
-                # Furas official pages distinguish booklet purchase, bid
-                # submission, and envelope opening, but the GIS schema does not
-                # conclusively map these raw date keys to those visible labels.
-                # Preserve every field in raw attributes; none is a canonical
-                # submission deadline without field-specific evidence.
+                # ENDDATE is NOT the submission deadline. Evidence: the same value
+                # (2027-10-16) on 236 records, record 163 (stored 2026-11-16 vs
+                # ENDDATE 2026-12-14), and no deadline shown on the official Furas
+                # pages. Every date stays in the raw attributes only. It may be
+                # re-enabled only with external confirmation of its meaning.
                 deadline=None
                 # STARTDATE has the official alias "Start Date" but no verified
                 # publication-date semantics. CREATED_DATE is record metadata;
