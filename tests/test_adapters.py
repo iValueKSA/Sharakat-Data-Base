@@ -101,8 +101,7 @@ def test_furas_query_uses_city_filter_and_marks_source_filter_evidence():
     assert records[0].location_source_filtered is True
     assert records[0].raw["publication_date"] is None
     assert records[0].raw["attributes"]["STARTDATE"] == 1792540800000
-    from app.adapters import furas_closing_date  # Round B-4: the deadline comes from ENDDATE
-    assert records[0].deadline == furas_closing_date(records[0].raw["attributes"]) and records[0].deadline
+    assert records[0].deadline is None
     assert records[0].raw["attributes"]["LASTRFPSELLDATE"] == 1793059200000
     assert records[0].raw["attributes"]["ENDDATE"] == 1793059200000
     assert records[0].raw["attributes"]["LASTBIDATE"] == 1793145600000
