@@ -482,16 +482,6 @@ class AlAhsaOpportunitiesAdapter(BaseSourceAdapter):
             "active_count":active_count,"expired_count":expired_count,"page_size":page_size}
         return result,pages_successful
 
-def furas_closing_date(attributes):
-    """ISO date of Furas ENDDATE (ArcGIS epoch milliseconds, read in Riyadh time), or None."""
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-    value = (attributes or {}).get("ENDDATE")
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
-        return None
-    return datetime.fromtimestamp(value / 1000, ZoneInfo("Asia/Riyadh")).date().isoformat()
-
-
 class FurasAdapter(BaseSourceAdapter):
     key = "furas"
     url = "https://furas.momah.gov.sa/ar/list-opportunities"
@@ -631,11 +621,12 @@ class FurasAdapter(BaseSourceAdapter):
                 # meaning varies across opportunity types, so preserve it in
                 # raw attributes and do not project it as contract years.
                 duration=None
-                # ENDDATE is the closing date of the Furas opportunity (Round B-4 evidence: on the
-                # records that already carry a deadline it equals the stored submission deadline).
-                # LASTBIDATE is present but null in the stored payloads, so it is not used.
-                # Every raw field is still kept in the raw attributes.
-                deadline=furas_closing_date(attrs)
+                # Furas official pages distinguish booklet purchase, bid
+                # submission, and envelope opening, but the GIS schema does not
+                # conclusively map these raw date keys to those visible labels.
+                # Preserve every field in raw attributes; none is a canonical
+                # submission deadline without field-specific evidence.
+                deadline=None
                 # STARTDATE has the official alias "Start Date" but no verified
                 # publication-date semantics. CREATED_DATE is record metadata;
                 # neither is promoted to the canonical publication date.
