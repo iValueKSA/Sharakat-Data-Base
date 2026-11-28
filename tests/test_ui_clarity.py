@@ -162,17 +162,14 @@ def test_archive_toggle_is_admin_and_analyst_only():
     assert 'archive: $("archiveFilter").value' in APP_JS and '["archive", "dashArchive", "العرض"]' in APP_JS
 
 
-# ------------------------------------------------------------------ B3 geography filters
-def test_geography_panels_start_hidden_and_only_open_when_the_gate_is_ready():
-    for panel in ("dashNationalGeoFilters", "tableNationalGeoFilters"):
-        tag = re.search(rf'<section id="{panel}"[^>]*>', HTML).group(0)
-        assert " hidden" in tag, panel
-    not_ready = GEO_JS.index("catalog.reference_ready !== true")
-    assert "panel.hidden = true" in GEO_JS[not_ready:not_ready + 120]
-    assert GEO_JS.count("panel.hidden = false") == 1
-    assert GEO_JS.index("panel.hidden = false") > not_ready          # only reachable after the gate passed
-    catch = GEO_JS.index("} catch {")
-    assert "panel.hidden = true" in GEO_JS[catch:catch + 80]
+# ------------------------------------------------------------------ geographic filters (removed: single governorate)
+def test_geographic_filters_are_removed_from_the_ui():
+    for element_id in ("dashNationalGeoFilters", "tableNationalGeoFilters", "dashRegionFilter", "dashGovernorateFilter",
+                       "dashLocation", "tableRegionFilter", "tableGovernorateFilter", "locationFilter"):
+        assert f'id="{element_id}"' not in HTML, element_id
+        assert f'"{element_id}"' not in APP_JS, element_id
+    assert "NationalGeographyUI.init" in APP_JS          # the script stays, but returns disabled without its panel
+    assert "if (!panel || !region || !governorate || !city) return { enabled: false };" in GEO_JS
 
 
 @pytest.mark.parametrize("ready", [False, True])

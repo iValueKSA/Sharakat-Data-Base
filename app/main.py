@@ -1562,6 +1562,14 @@ def retry_failed_job(job_id:int,x_admin_token:str|None=Header(default=None)):
     from .tasks import enqueue_source
     return enqueue_source(source_key,"retry",request_context.get().get("correlation_id"))
 
+@app.get("/api/admin/alerts/summary")
+def alerts_summary(x_admin_token:str|None=Header(default=None)):
+    """Sidebar badge: open alerts that need attention (HIGH or CRITICAL). Read-only."""
+    admin_auth(x_admin_token)
+    with SessionLocal() as db:
+        count=db.scalar(select(func.count(AlertEvent.id)).where(AlertEvent.status=="OPEN",AlertEvent.severity.in_(("HIGH","CRITICAL")))) or 0
+        return {"open_high_critical":int(count),"badge_severities":["HIGH","CRITICAL"]}
+
 @app.get("/api/admin/alerts")
 def alerts(x_admin_token:str|None=Header(default=None),status_filter:str=Query("OPEN",alias="status")):
     admin_auth(x_admin_token)
