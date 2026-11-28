@@ -860,7 +860,7 @@ async def security_and_correlation(request:Request,call_next):
     correlation_id=request.headers.get("X-Request-ID") or str(uuid.uuid4())
     identity=user_for_session(request.cookies.get(SESSION_COOKIE))
     context_token=request_context.set({"correlation_id":correlation_id,"user":identity,"path":request.url.path,"method":request.method,
-                                       "archive":request.query_params.get("archive","")})
+                                       "archive":request.query_params.get("archive",""),"client_host":(request.client.host if request.client else "")})
     started=time.perf_counter();status=500
     try:
         body_limit=os.getenv("MAX_REQUEST_BODY_BYTES","")
@@ -920,7 +920,29 @@ def admin_auth(token:str|None):
         raise HTTPException(403,"Insufficient permissions")
     if protected: raise HTTPException(401,"Authentication required")
     expected=os.getenv("ADMIN_TOKEN","")
-    if expected and token!=expected: raise HTTPException(401,"رمز الإدارة غير صحيح")
+    if expected:
+        if token!=expected: raise HTTPException(401,"رمز الإدارة غير صحيح")
+        return None
+    # No session and no admin token: refuse unless the explicit local development fallback applies.
+    if dev_auth_fallback_allowed(): return {"id":None,"role":"admin","actor":DEV_FALLBACK_ACTOR}
+    raise HTTPException(401,"Authentication required")
+
+DEV_FALLBACK_ACTOR="system:dev-fallback"
+DEV_FALLBACK_OPT_IN="SHARAKAT_DEV_AUTH_FALLBACK"
+LOOPBACK_HOSTS=("127.0.0.1","::1")
+
+def dev_auth_fallback_allowed():
+    """Anonymous admin access exists only for a local developer who opted in explicitly.
+
+    All of these must hold: the explicit opt-in variable, a development/test environment
+    (never production, staging or the native local_user runtime), no ADMIN_TOKEN, and a
+    loopback client address.
+    """
+    if os.getenv(DEV_FALLBACK_OPT_IN,"")!="1": return False
+    if os.getenv("ENVIRONMENT",os.getenv("ENV","development")).lower() not in ("development","test"): return False
+    if os.getenv("ADMIN_TOKEN",""): return False
+    client=request_context.get().get("client_host","")
+    return client in LOOPBACK_HOSTS
 
 def review_write_auth(token:str|None):
     """Require an authenticated reviewer or a configured admin token for decisions."""
@@ -1213,7 +1235,12 @@ def create_user(payload:UserCreatePayload,x_admin_token:str|None=Header(default=
         email=payload.email.strip().lower()
         if db.scalar(select(User.id).where(User.email==email)):raise HTTPException(409,"User already exists")
         user=User(email=email,display_name=payload.display_name.strip(),role=payload.role,password_hash=hash_password(payload.password),is_active=True,created_at=utcnow())
-        db.add(user);db.flush();audit(db,"USER_CREATED",(identity or {}).get("id"),"user",str(user.id),after={"email":email,"role":payload.role});db.commit()
+        db.add(user);db.flush()
+        # Never a blank actor: a request without a session is attributed to the fallback actor it used.
+        actor_id=(identity or {}).get("id")
+        audit(db,"USER_CREATED",actor_id,"user",str(user.id),after={"email":email,"role":payload.role},
+              metadata={"actor":(identity or {}).get("actor") or ("user:"+str(actor_id) if actor_id else DEV_FALLBACK_ACTOR)})
+        db.commit()
         return {"id":user.id,"email":user.email,"role":user.role}
 
 @app.post("/api/admin/users/{user_id}/disable")

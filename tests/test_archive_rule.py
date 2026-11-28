@@ -205,3 +205,18 @@ def test_the_rule_never_changes_or_deletes_rows(archive_db):
             client.get("/api/export.xlsx", params={"archive": archive}, cookies=admin)
         client.get("/api/dashboard"); client.get("/api/sources")
     assert snapshot() == before
+
+
+def test_fallback_uses_the_deadline_before_first_seen(archive_db):
+    """Closed, no status history: the deadline decides (step 1), not the first-seen date."""
+    factory, ids = archive_db
+    with factory.begin() as db:
+        row = Opportunity(canonical_id="ARCH-fb-deadline", title_ar="فرصة اختبار fb_deadline", normalized_title="fb",
+                          primary_publication_platform="fixture", status="ملغاة", submission_deadline=_day(-40),
+                          location_confidence_score=1, location_detection_method="fixture", location_evidence="fixture",
+                          data_quality_score=1, manual_review_required=False,
+                          first_seen_at=NOW - timedelta(days=2), last_seen_at=NOW, last_updated_at=NOW,
+                          created_at=NOW, updated_at=NOW)
+        db.add(row)
+    assert "fb-deadline" in _bucket(factory, "archive")        # deadline 40 days ago, though first seen 2 days ago
+    assert "fb-deadline" not in _bucket(factory, "recent")

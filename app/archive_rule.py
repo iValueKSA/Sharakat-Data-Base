@@ -66,8 +66,13 @@ def archive_parts(today: date | None = None):
                           .where(ChangeHistory.opportunity_id == Opportunity.id,
                                  ChangeHistory.changed_field == "status")
                           .correlate(Opportunity).scalar_subquery())
-    status_since = func.coalesce(last_status_change, Opportunity.first_seen_at)
-    closed_archived = and_(closed, status_since < archive_moment)
+    # Fallback chain when no status-change history exists: (1) the submission deadline,
+    # (2) a source-reported closing date (not yet used: raw_dates keys are unverified),
+    # (3) the first-seen date.
+    without_history = or_(and_(has_deadline, _deadline_day() < archive_iso),
+                          and_(not_(has_deadline), Opportunity.first_seen_at < archive_moment))
+    closed_archived = and_(closed, or_(and_(last_status_change.is_not(None), last_status_change < archive_moment),
+                                       and_(last_status_change.is_(None), without_history)))
     expired = or_(deadline_passed, closed)
     archived = or_(deadline_archived, closed_archived)
     return expired, archived
