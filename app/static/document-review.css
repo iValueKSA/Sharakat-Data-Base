@@ -1,6 +1,6 @@
 /* مراجعة الوثائق — scoped to the new page only; reuses the dark Bento theme tokens (ui-theme.css). */
 #view-documents { direction: rtl; }
-#view-documents .doc-muted { color: var(--ui-muted); font-size: 12px; margin: 6px 0; }
+#view-documents .doc-muted { color: var(--ui-muted); font-size:var(--fs-caption); margin: 6px 0; }
 #view-documents .doc-table td, #view-documents .doc-table th { vertical-align: middle; }
 #view-documents .doc-table tr.is-selected td { background: rgba(34, 211, 238, .07); }
 #view-documents .doc-link-button {
@@ -11,7 +11,7 @@
 #view-documents .doc-open:focus-visible { outline: 2px solid var(--ui-cyan); outline-offset: 2px; border-radius: 6px; }
 #view-documents .doc-chip {
   display: inline-block; padding: 3px 9px; border: 1px solid var(--ui-line); border-radius: 999px;
-  background: var(--ui-raised); color: var(--ui-text); font-size: 12px; white-space: nowrap;
+  background: var(--ui-raised); color: var(--ui-text); font-size:var(--fs-caption); white-space: nowrap;
 }
 #view-documents .doc-chip-level { border-color: rgba(52, 211, 153, .45); color: var(--ui-emerald); }
 #view-documents .doc-chip-warn { border-color: rgba(251, 191, 36, .45); color: var(--ui-amber); }
@@ -19,17 +19,17 @@
 #view-documents .doc-review-approved { color: var(--ui-emerald); }
 #view-documents .doc-review-rejected { color: #fca5a5; }
 #view-documents .doc-price { display: inline-flex; flex-direction: column; gap: 2px; }
-#view-documents .doc-price small { color: var(--ui-muted); font-size: 11px; }
+#view-documents .doc-price small { color: var(--ui-muted); font-size:var(--fs-caption); }
 #view-documents .doc-price-ok { color: var(--ui-emerald); font-weight: 700; }
 #view-documents .doc-price-raw { color: var(--ui-muted); }
 #view-documents .doc-state { margin: 14px 0; padding: 14px 16px; border: 1px solid var(--ui-line); border-radius: 12px;
-  background: var(--ui-raised); color: var(--ui-text); font-size: 13px; }
+  background: var(--ui-raised); color: var(--ui-text); font-size:var(--fs-caption); }
 #view-documents .doc-state-error { border-color: rgba(248, 113, 113, .5); color: #fecaca; }
 #view-documents .doc-state-ok { border-color: rgba(52, 211, 153, .5); color: #bbf7d0; }
 #view-documents .doc-state-loading { color: var(--ui-muted); }
 #view-documents .doc-detail { margin-top: 16px; padding: 18px; }
 #view-documents .doc-detail-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-#view-documents .doc-detail-head h2 { margin: 0; color: var(--ui-text); font-size: 16px; line-height: 1.7; }
+#view-documents .doc-detail-head h2 { margin: 0; color: var(--ui-text); font-size:var(--fs-body); line-height: 1.7; }
 #view-documents .doc-links { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; }
 #view-documents .doc-external {
   display: inline-flex; align-items: center; gap: 6px; padding: 9px 14px; border: 1px solid rgba(34, 211, 238, .45);
@@ -38,10 +38,10 @@
 }
 #view-documents .doc-external:hover { background: rgba(34, 211, 238, .16); }
 #view-documents .doc-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; margin: 0; }
-#view-documents .doc-facts dt { color: var(--ui-muted); font-size: 11px; }
-#view-documents .doc-facts dd { margin: 2px 0 8px; color: var(--ui-text); font-size: 13px; overflow-wrap: anywhere; }
-#view-documents .doc-subtitle { margin: 16px 0 6px; color: var(--ui-text); font-size: 14px; }
-#view-documents .doc-history { margin: 0; padding-inline-start: 18px; color: var(--ui-text); font-size: 12px; }
+#view-documents .doc-facts dt { color: var(--ui-muted); font-size:var(--fs-caption); }
+#view-documents .doc-facts dd { margin: 2px 0 8px; color: var(--ui-text); font-size:var(--fs-caption); overflow-wrap: anywhere; }
+#view-documents .doc-subtitle { margin: 16px 0 6px; color: var(--ui-text); font-size:var(--fs-label); }
+#view-documents .doc-history { margin: 0; padding-inline-start: 18px; color: var(--ui-text); font-size:var(--fs-caption); }
 #view-documents .doc-history li { margin: 4px 0; }
 #view-documents .doc-actions { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--ui-line); }
 #view-documents .doc-actions label { display: block; margin-bottom: 6px; color: var(--ui-text); font-weight: 700; }
