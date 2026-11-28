@@ -1,3 +1,4 @@
+from sqlalchemy import true
 from datetime import datetime, timedelta, timezone
 import io
 import json
@@ -14,6 +15,8 @@ from app.models import Base, DuplicateCandidate, LocationReview, Opportunity, Op
 
 
 def test_data_dashboard_aggregates_distinct_masters_and_exposes_scoped_filters(monkeypatch):
+    # This test covers aggregation over every Master; the archive rule has its own tests (test_archive_rule.py).
+    monkeypatch.setattr(main, "archive_condition", lambda view: true())
     test_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(test_engine)
     factory = sessionmaker(bind=test_engine, expire_on_commit=False)

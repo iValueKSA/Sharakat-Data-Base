@@ -32,6 +32,7 @@ from .geographic_references import SCOPES as GEOGRAPHIC_SCOPES, evaluate_referen
 from .geography_flags import geographic_feature_state
 from .asset_facility_types import ASSET_FACILITY_TYPE_MISSING_ID, ASSET_FACILITY_TYPE_MISSING_LABEL
 from .status_lifecycle import local_today
+from .archive_rule import ARCHIVE_VIEW_LABELS, archive_condition, resolve_archive_view
 from .rcu_review_safety import rcu_conflict_source_value_is_promotable
 from .deadline_distribution import ACTIVE_OPPORTUNITY_STATUSES, DEADLINE_BUCKETS, classify_deadline_population
 from .source_links import resolve_preferred_source_link, resolve_source_link
@@ -656,8 +657,26 @@ def _opportunity_search_condition(q):
     return and_(*[or_(*[column.like(f"%{token}%") for column in columns]) for token in tokens])
 
 
+def _archive_view():
+    """Archive bucket for this request; public/viewer callers are always limited to current opportunities."""
+    context=request_context.get()
+    try:
+        return resolve_archive_view((context.get("user") or {}).get("role"),context.get("archive"))
+    except ValueError:
+        raise HTTPException(422,"عرض الأرشيف غير مدعوم")
+
+
+def _archive_visibility_condition():
+    return archive_condition(_archive_view())
+
+
+def _archive_basis():
+    view=_archive_view()
+    return {"archive_view":view,"count_basis":ARCHIVE_VIEW_LABELS[view]}
+
+
 def _opportunity_filter_conditions(db, *, q="", sector="", activity="", sub_activity="", status="", owner="", source="", location="", opportunity_type="", investment_model="", asset_facility_type="", subsector="", lifecycle="", country_id="", region_id="", governorate_id="", city_id="", geographic_scope=""):
-    conditions=[Opportunity.merged_into_id.is_(None)]
+    conditions=[Opportunity.merged_into_id.is_(None),_archive_visibility_condition()]
     if geographic_scope:
         normalized_scope={"LOCATION_UNSPECIFIED":"UNSPECIFIED",
                           "MULTIPLE_LOCATIONS":"MULTIPLE_VERIFIED_LOCATIONS"}.get(geographic_scope,geographic_scope)
@@ -840,7 +859,8 @@ async def security_and_correlation(request:Request,call_next):
     global _request_count,_request_errors,_request_seconds
     correlation_id=request.headers.get("X-Request-ID") or str(uuid.uuid4())
     identity=user_for_session(request.cookies.get(SESSION_COOKIE))
-    context_token=request_context.set({"correlation_id":correlation_id,"user":identity,"path":request.url.path,"method":request.method})
+    context_token=request_context.set({"correlation_id":correlation_id,"user":identity,"path":request.url.path,"method":request.method,
+                                       "archive":request.query_params.get("archive","")})
     started=time.perf_counter();status=500
     try:
         body_limit=os.getenv("MAX_REQUEST_BODY_BYTES","")
@@ -1536,9 +1556,10 @@ def update_alert(alert_id:int,action:str,x_admin_token:str|None=Header(default=N
 @app.get("/api/dashboard")
 def dashboard():
     with SessionLocal() as db:
-        total=db.scalar(select(func.count(Opportunity.id)).where(Opportunity.merged_into_id.is_(None))) or 0
-        active=db.scalar(select(func.count(Opportunity.id)).where(Opportunity.merged_into_id.is_(None),Opportunity.status.in_(ACTIVE_STATUSES))) or 0
-        recent=db.scalar(select(func.count(Opportunity.id)).where(Opportunity.merged_into_id.is_(None),Opportunity.first_seen_at>=datetime.now(timezone.utc).replace(hour=0,minute=0,second=0,microsecond=0))) or 0
+        visible=[Opportunity.merged_into_id.is_(None),_archive_visibility_condition()]
+        total=db.scalar(select(func.count(Opportunity.id)).where(*visible)) or 0
+        active=db.scalar(select(func.count(Opportunity.id)).where(*visible,Opportunity.status.in_(ACTIVE_STATUSES))) or 0
+        recent=db.scalar(select(func.count(Opportunity.id)).where(*visible,Opportunity.first_seen_at>=datetime.now(timezone.utc).replace(hour=0,minute=0,second=0,microsecond=0))) or 0
         source_count=db.scalar(select(func.count(Source.id)).where(Source.enabled==True)) or 0
         pending=db.scalar(select(func.count(DuplicateCandidate.id)).where(DuplicateCandidate.status=="PENDING")) or 0
         pending_conflicts=db.scalar(select(func.count(OpportunityConflict.id)).where(OpportunityConflict.status=="OPEN")) or 0
@@ -1550,7 +1571,8 @@ def dashboard():
         pending_reviews=pending+pending_locations+pending_conflicts+pending_qualifications
         jobs=db.scalars(select(SyncJob).order_by(SyncJob.started_at.desc()).limit(5)).all()
         return {"total":total,"unique_master_opportunities":total,"source_listings_collected":source_listings,"multi_source_opportunities":multi_source,"active":active,"new_today":recent,"enabled_sources":source_count,"pending_duplicates":pending,"pending_location_reviews":pending_locations,"pending_conflicts":pending_conflicts,"pending_qualification_reviews":pending_qualifications,"pending_review_total":pending_reviews,
-            "sectors":group_counts("sector",db.execute(select(Opportunity.sector,func.count()).where(Opportunity.merged_into_id.is_(None)).group_by(Opportunity.sector)).all())[:8],
+            "sectors":group_counts("sector",db.execute(select(Opportunity.sector,func.count()).where(*visible).group_by(Opportunity.sector)).all())[:8],
+            **_archive_basis(),
             "recent_jobs":[job_json(j) for j in jobs]}
 
 @app.get("/api/data-dashboard")
@@ -1566,7 +1588,7 @@ def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activit
     with SessionLocal() as db:
         conditions.extend(_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,owner=owner,source=source,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)[1:])
         master_ids=select(Opportunity.id).where(*conditions)
-        global_total=db.scalar(select(func.count(Opportunity.id)).where(Opportunity.merged_into_id.is_(None))) or 0
+        global_total=db.scalar(select(func.count(Opportunity.id)).where(Opportunity.merged_into_id.is_(None),_archive_visibility_condition())) or 0
         total=db.scalar(select(func.count(Opportunity.id)).where(*conditions)) or 0
         active=db.scalar(select(func.count(Opportunity.id)).where(*conditions,Opportunity.status.in_(ACTIVE_STATUSES))) or 0
         historical=db.scalar(select(func.count(Opportunity.id)).where(*conditions,Opportunity.status.in_(HISTORICAL_STATUSES))) or 0
@@ -1680,7 +1702,7 @@ def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activit
         sources=[{"key":key,"name":name} for key,name in db.execute(select(Source.source_key,Source.source_name_ar).order_by(Source.priority)).all()]
         options={"sectors":sectors,"statuses":statuses,"sources":sources,"owners":owners,"locations":locations,"location_hierarchy":location_hierarchy,"types":types,"activities":activities,"sub_activities":sub_activities,"investment_models":investment_models,"asset_facility_types":asset_facility_types,"subsectors":subsectors}
         option_ids={"sectors":sector_ids,"statuses":status_ids,"owners":owner_ids,"locations":location_ids,"types":type_ids,"activities":activity_ids,"sub_activities":sub_activity_ids,"investment_models":investment_model_ids,"asset_facility_types":asset_facility_type_ids,"subsectors":subsector_ids,"sources":{source["name"]:source["key"] for source in sources}}
-        return {"generated_at":now.isoformat(),"as_of_date":today_iso,"global_total":int(global_total),"filters":{"q":q,"period":period,"status":status,"sector":sector,"activity":activity,"sub_activity":sub_activity,"source":source,"owner":owner,"location":location,"opportunity_type":opportunity_type,"investment_model":investment_model,"asset_facility_type":asset_facility_type,"subsector":subsector,"lifecycle":lifecycle,"country_id":country_id,"region_id":region_id,"governorate_id":governorate_id,"city_id":city_id,"geographic_scope":geographic_scope},"options":options,"option_ids":option_ids,
+        return {"generated_at":now.isoformat(),"as_of_date":today_iso,"global_total":int(global_total),**_archive_basis(),"filters":{"q":q,"period":period,"status":status,"sector":sector,"activity":activity,"sub_activity":sub_activity,"source":source,"owner":owner,"location":location,"opportunity_type":opportunity_type,"investment_model":investment_model,"asset_facility_type":asset_facility_type,"subsector":subsector,"lifecycle":lifecycle,"country_id":country_id,"region_id":region_id,"governorate_id":governorate_id,"city_id":city_id,"geographic_scope":geographic_scope},"options":options,"option_ids":option_ids,
             "kpis":{"total":total,"active":active,"new_30d":new_30d,"historical":historical,"sources":source_count,"enabled_sources":len(source_list),"deadline_30d":int(deadline_30d),"deadline_distribution_total":int(active),"multi_source":multi_count,"multi_source_percent":round(multi_count*100/total,1) if total else 0},
             "by_sector":by_sector,"by_status":by_status,"by_activity":by_activity,"by_sub_activity":by_sub_activity,"by_type":by_type,"by_investment_model":by_investment_model,"investment_model_coverage":investment_model_coverage,"by_source":by_source,"by_owner":by_owner,"by_location":by_location,"timeline":timeline,"deadlines":deadlines,"deadline_buckets":deadline_buckets,"deadline_trend":deadline_trend,
             "multi_source_examples":[{"id":item[0],"title":item[1],"owner":item[2]} for item in multi_examples],"recent_opportunities":[{"id":row[0],"title":row[1],"owner":row[2],"sector":canonical_value("sector",row[3]),"status":canonical_value("status",row[4]),"deadline":row[5]} for row in recent_opportunities],"source_health":source_health,"source_coverage":source_coverage,"sources":source_list,
@@ -1742,7 +1764,7 @@ def opportunities(q:str="",sector:str="",sector_values:str="",activity:str="",su
             item=opp_json(row,_opportunity_geography(db,row,pending,source_locations))
             item["booklet"]=booklets.get(row.id)
             items.append(item)
-        return {"items":items,"total":count,"limit":limit,"offset":offset}
+        return {"items":items,"total":count,"limit":limit,"offset":offset,**_archive_basis()}
 
 def _published_booklet_rows():
     """Published booklets bound to their exact source record and current Master (as the detail view requires)."""
@@ -2179,13 +2201,20 @@ def sources():
         jobs_by_source={}
         for job in all_jobs: jobs_by_source.setdefault(job.source_id,[]).append(job)
         result=[]
+        visible=and_(Opportunity.merged_into_id.is_(None),_archive_visibility_condition())
         for source in db.scalars(select(Source).order_by(Source.priority)).all():
             count=db.scalar(select(func.count(SourceOpportunity.id)).where(SourceOpportunity.source_id==source.id)) or 0
             latest=jobs_by_source.get(source.id,[None])[0]
             matches=db.scalar(select(func.count(func.distinct(SourceOpportunity.master_opportunity_id))).where(SourceOpportunity.source_id==source.id,SourceOpportunity.master_opportunity_id.in_(select(multi_source_ids.c.master_opportunity_id)))) or 0
             content_change=db.scalar(select(func.max(ChangeHistory.detected_at)).where(ChangeHistory.source_id==source.id))
             freshness=evaluate_source_jobs(source,jobs_by_source.get(source.id,[]),now=now,last_content_change=content_change)
-            result.append(source_json(source,count,latest,matches,freshness))
+            item=source_json(source,count,latest,matches,freshness)
+            # Opportunities from this source that the caller may see under the archive rule.
+            item["available_count"]=db.scalar(select(func.count(func.distinct(Opportunity.id))).join(
+                SourceOpportunity,SourceOpportunity.master_opportunity_id==Opportunity.id).where(
+                SourceOpportunity.source_id==source.id,visible)) or 0
+            item.update(_archive_basis())
+            result.append(item)
         return result
 
 @app.get("/api/source-coverage")

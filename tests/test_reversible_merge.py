@@ -1,3 +1,4 @@
+from sqlalchemy import true
 from datetime import datetime, timezone
 
 from fastapi.testclient import TestClient
@@ -11,6 +12,9 @@ from app.merge import merge_candidate
 
 
 def test_admin_merge_and_undo_restores_master_and_child_ownership(monkeypatch):
+    # This test covers aggregation over every Master; the archive rule has its own tests (test_archive_rule.py).
+    from app import main as archive_main
+    monkeypatch.setattr(archive_main, "archive_condition", lambda view: true())
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)

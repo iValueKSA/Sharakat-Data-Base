@@ -1,0 +1,84 @@
+"""Display-only archive rule for Master Opportunities (nothing is deleted or changed in the DB).
+
+Buckets, evaluated on the Riyadh calendar day:
+- current  ("الفرص المتاحة"): the submission deadline has not passed and the status is not closed.
+           A Master without a deadline stays current unless its status is closed.
+- recent   ("منتهية حديثاً (حتى 30 يوماً)"): expired, but not more than 30 days ago.
+- archive  ("الأرشيف (أكثر من 30 يوماً)"): the deadline passed more than 30 days ago, OR the status is
+           closed/cancelled/awarded and the last status change happened more than 30 days ago.
+
+The last status change is the latest `status` row in opportunity_change_history; a Master that has
+never changed status since it was first seen uses first_seen_at (it was already closed by then).
+Public and viewer requests always get `current`; admin/analyst may ask for `recent` or `archive`.
+"""
+from __future__ import annotations
+
+from datetime import date, datetime, time, timedelta, timezone
+
+from sqlalchemy import and_, func, not_, or_, select
+
+from .models import ChangeHistory, Opportunity
+from .status_lifecycle import SAUDI_TZ, local_today
+
+ARCHIVE_DAYS = 30
+ARCHIVE_VIEWS = ("current", "recent", "archive")
+ARCHIVE_VIEW_LABELS = {
+    "current": "الفرص المتاحة",
+    "recent": "منتهية حديثاً (حتى 30 يوماً)",
+    "archive": "الأرشيف (أكثر من 30 يوماً)",
+}
+ARCHIVE_PRIVILEGED_ROLES = frozenset({"admin", "analyst"})
+CLOSED_STATUSES = ("منتهية", "منتهي", "ملغاة", "ملغي", "تمت الترسية", "تم الترسية", "مغلقة", "مغلق",
+                   "أزيلت من المصدر", "REMOVED_FROM_SOURCE", "EXPIRED", "CLOSED", "CANCELLED", "AWARDED",
+                   "DELETED_FROM_SOURCE")
+
+
+def resolve_archive_view(role: str | None, requested: str | None) -> str:
+    """Public/viewer requests are always limited to current opportunities."""
+    if role not in ARCHIVE_PRIVILEGED_ROLES:
+        return "current"
+    value = (requested or "current").strip().lower()
+    if value not in ARCHIVE_VIEWS:
+        raise ValueError(value)
+    return value
+
+
+def _cutoffs(today: date | None):
+    as_of = today or local_today()
+    archive_day = as_of - timedelta(days=ARCHIVE_DAYS)
+    # A status change before the start (Riyadh time) of the day 30 days ago is "more than 30 days".
+    archive_moment = datetime.combine(archive_day, time.min, SAUDI_TZ).astimezone(timezone.utc)
+    return as_of.isoformat(), archive_day.isoformat(), archive_moment
+
+
+def _deadline_day():
+    return func.substr(Opportunity.submission_deadline, 1, 10)
+
+
+def archive_parts(today: date | None = None):
+    today_iso, archive_iso, archive_moment = _cutoffs(today)
+    has_deadline = and_(Opportunity.submission_deadline.is_not(None),
+                        Opportunity.submission_deadline.like("____-__-__%"))
+    deadline_passed = and_(has_deadline, _deadline_day() < today_iso)
+    deadline_archived = and_(has_deadline, _deadline_day() < archive_iso)
+    closed = func.coalesce(Opportunity.status, "").in_(CLOSED_STATUSES)
+    last_status_change = (select(func.max(ChangeHistory.detected_at))
+                          .where(ChangeHistory.opportunity_id == Opportunity.id,
+                                 ChangeHistory.changed_field == "status")
+                          .correlate(Opportunity).scalar_subquery())
+    status_since = func.coalesce(last_status_change, Opportunity.first_seen_at)
+    closed_archived = and_(closed, status_since < archive_moment)
+    expired = or_(deadline_passed, closed)
+    archived = or_(deadline_archived, closed_archived)
+    return expired, archived
+
+
+def archive_condition(view: str, today: date | None = None):
+    expired, archived = archive_parts(today)
+    if view == "current":
+        return not_(expired)
+    if view == "recent":
+        return and_(expired, not_(archived))
+    if view == "archive":
+        return archived
+    raise ValueError(view)
