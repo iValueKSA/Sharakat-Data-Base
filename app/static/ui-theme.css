@@ -7,7 +7,7 @@
   --ui-line: rgba(148, 163, 184, .16);
   --ui-text: #f8fafc;
   --ui-muted: #a1aab9;
-  --ui-dim: #737f91;
+  --ui-dim: #8592a6; /* WCAG AA >= 4.5:1 on --ui-raised (was #737f91, 4.25:1) */
   --ui-indigo: #818cf8;
   --ui-cyan: #22d3ee;
   --ui-emerald: #34d399;
