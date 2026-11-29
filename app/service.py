@@ -1203,7 +1203,12 @@ def reconcile_furas_missing_records(db:Session,source:Source,seen_ids:set[str],c
         return [],guard
     if not seen_ids:
         return [],{**guard,"safe":False,"reason":"EMPTY_ENUMERATION_NEVER_RECONCILES"}
-    return reconcile_missing_records(db,source,seen_ids,checked_at),guard
+    # Previously listed records that the listing scan no longer returns are verified by identifier
+    # first: still Announced at the source -> NOT_LISTED_AT_SOURCE (never aged toward removal).
+    from .furas_listing import verify_listed_absences
+    verification=verify_listed_absences(db,source,set(seen_ids),checked_at)
+    metrics["furas_identifier_verification"]=verification["summary"]
+    return reconcile_missing_records(db,source,set(seen_ids)|verification["keep_present"],checked_at),guard
 
 
 def acquire_sync_ingestion_lock(db:Session)->bool:
