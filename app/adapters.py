@@ -516,8 +516,13 @@ class FurasAdapter(BaseSourceAdapter):
         from .status_lifecycle import local_today
         national_enabled=flag_enabled("FURAS_NATIONAL_ENUMERATION_ENABLED")
         enumeration_scope="SAUDI_NATIONAL_V1" if national_enabled else "AL_AHSA_SUBSET_V1"
-        filters=["LASTRFPSELLDATE >= DATE '"+local_today().isoformat()+"'",
-                 "OPPORTUNITYACTIVESTATUS='Announced'","QualifyingOpportunity=0"]
+        # The scan filters on the source status and scope only. A date filter on
+        # LASTRFPSELLDATE was removed: that field holds the same value as ENDDATE
+        # (STARTDATE + ~360 days in the stored payloads), so it is not a reliable
+        # sale-period signal. Gate 0 found records with a passed LASTRFPSELLDATE still
+        # purchasable on the official pages ("شراء الكراسة"); the filter wrongly dropped
+        # them from the scan and the absence rule then aged them out.
+        filters=["OPPORTUNITYACTIVESTATUS='Announced'","QualifyingOpportunity=0"]
         if not national_enabled:
             filters.insert(0,"CITY_ID IN ("+",".join("'"+city_id+"'" for city_id in self.ahsa_city_ids)+")")
         where=" AND ".join(filters)

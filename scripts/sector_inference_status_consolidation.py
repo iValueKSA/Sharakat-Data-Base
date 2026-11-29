@@ -35,7 +35,7 @@ from app.standardization import (
     _SECTOR_WRONG_DIMENSION_KEYS, canonical_id, canonical_value, comparison_key,
 )
 from app.status_lifecycle import (
-    AVAILABLE, AWARDED, CANCELLED, EXPIRED, PUBLISHED, REMOVED,
+    AVAILABLE, AWARDED, CANCELLED, DELETED, EXPIRED, PUBLISHED, REMOVED,
     STATUS_REVIEW, UNKNOWN, UNSPECIFIED,
 )
 
@@ -322,6 +322,7 @@ def build_status_plan(live):
         awarded = [row for row in rows if comparison_key(row["canonical_status"]) == comparison_key(AWARDED)]
         expired = [row for row in rows if comparison_key(row["canonical_status"]) == comparison_key(EXPIRED)]
         removed = [row for row in rows if comparison_key(row["canonical_status"]) == comparison_key(REMOVED)]
+        deleted = [row for row in rows if comparison_key(row["canonical_status"]) == comparison_key(DELETED)]
         if cancelled and live_sources:
             state, reason = STATUS_REVIEW, "EXPLICIT_CANCEL_AND_CURRENT_SOURCE_DISAGREE"
         elif cancelled:
@@ -338,6 +339,8 @@ def build_status_plan(live):
             state, reason = EXPIRED, "EXPLICIT_EXPIRED_SOURCE"
         elif removed:
             state, reason = REMOVED, "SOURCE_REMOVAL_PRESERVED_AS_HISTORICAL"
+        elif deleted and not live_sources:
+            state, reason = DELETED, "SOURCE_DELETION_PRESERVED_AS_HISTORICAL"
         elif live_sources:
             state, reason = AVAILABLE, "CURRENT_LISTED_SOURCE_WITHOUT_CONTRARY_LIFECYCLE_EVIDENCE"
         elif rows:

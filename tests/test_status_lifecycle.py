@@ -2,7 +2,7 @@ from sqlalchemy import true
 from datetime import date, datetime, timezone
 
 from app.status_lifecycle import (
-    AVAILABLE, PUBLISHED, EXPIRED, CANCELLED, AWARDED, REMOVED, UNKNOWN,
+    AVAILABLE, PUBLISHED, EXPIRED, CANCELLED, AWARDED, REMOVED, DELETED, UNKNOWN,
     UNSPECIFIED, STATUS_REVIEW, aggregate_master_status, canonical_source_status,
     local_today, parse_deadline,
 )
@@ -25,7 +25,7 @@ def test_source_status_aliases_and_unknown_are_distinct_from_missing():
     assert canonical_source_status("alahsa-opportunities", "متاحة")[0] == AVAILABLE
     assert canonical_source_status("ncp", "EXPIRED")[0] == EXPIRED
     assert canonical_source_status("ncp", "AWARDED")[0] == AWARDED
-    assert canonical_source_status("furas", "Deleted")[0] == REMOVED
+    assert canonical_source_status("furas", "Deleted")[0] == DELETED
     assert canonical_source_status("ncp", "UNKNOWN")[0] == UNKNOWN
     assert canonical_source_status("ncp", None)[0] == UNSPECIFIED
     assert canonical_source_status("ncp", "mystery-status")[0] == UNKNOWN
@@ -35,7 +35,7 @@ def test_source_status_aliases_and_unknown_are_distinct_from_missing():
 
 
 def test_deletion_and_deadline_never_become_cancellation():
-    assert canonical_source_status("furas", "Deleted")[0] == REMOVED
+    assert canonical_source_status("furas", "Deleted")[0] == DELETED
     assert canonical_source_status("furas", "EXPIRED")[0] == EXPIRED
     assert canonical_source_status("furas", "ملغاة")[0] == CANCELLED
     assert canonical_source_status("ncp", None, "2020-01-01", now=datetime(2026, 10, 19, tzinfo=timezone.utc))[0] == EXPIRED
@@ -104,7 +104,7 @@ def test_published_status_adjudication_preserves_expiry_removal_cancellation_and
     cases = [
         ("CURRENT", [{"source_record_id":1,"source_key":"furas","raw_status":"Announced","canonical_status":"منشورة"}], AVAILABLE),
         ("EXPIRED", [{"source_record_id":2,"source_key":"source","raw_status":"منتهية","canonical_status":"منتهية"}], EXPIRED),
-        ("REMOVED", [{"source_record_id":3,"source_key":"source","raw_status":"Deleted","canonical_status":"أزيلت من المصدر"}], REMOVED),
+        ("DELETED", [{"source_record_id":3,"source_key":"source","raw_status":"Deleted","canonical_status":"محذوفة من المصدر"}], DELETED),
         ("CANCELLED", [{"source_record_id":4,"source_key":"source","raw_status":"Cancelled","canonical_status":"ملغاة"}], CANCELLED),
         ("CONFLICT", [
             {"source_record_id":5,"source_key":"furas","raw_status":"Announced","canonical_status":"منشورة"},

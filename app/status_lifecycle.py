@@ -15,6 +15,8 @@ EXPIRED = "منتهية"
 CANCELLED = "ملغاة"
 AWARDED = "تمت الترسية"
 REMOVED = "أزيلت من المصدر"
+# Furas raw "Deleted": the source withdrew the record. Distinct from REMOVED (absence-based).
+DELETED = "محذوفة من المصدر"
 UNKNOWN = "حالة غير معروفة"
 UNSPECIFIED = "غير محددة"
 STATUS_REVIEW = "قيد مراجعة الحالة"
@@ -27,8 +29,8 @@ _EXPLICIT = {
     "expired": EXPIRED, "closed": EXPIRED, "منتهية": EXPIRED, "منتهي": EXPIRED,
     "ملغاة": CANCELLED, "ملغي": CANCELLED, "cancelled": CANCELLED, "canceled": CANCELLED,
     "award": AWARDED, "awarded": AWARDED, "تم الترسية": AWARDED, "مرسى": AWARDED,
-    "deleted": REMOVED, "deleted from source": REMOVED, "removed from source": REMOVED,
-    "removed_from_source": REMOVED, "deleted_from_source": REMOVED,
+    "deleted": DELETED, "deleted from source": DELETED, "deleted_from_source": DELETED,
+    "removed from source": REMOVED, "removed_from_source": REMOVED,
 }
 _EXPLICIT_CANCEL = {"cancelled", "canceled", "cancel", "ملغاة", "ملغي", "ملغى"}
 
@@ -140,6 +142,8 @@ def aggregate_master_status(statuses: list[str]) -> tuple[str, list[str]]:
         return EXPIRED, flags
     if REMOVED in states:
         return REMOVED, flags
+    if DELETED in states:
+        return DELETED, flags
     if UNKNOWN in states:
         return UNKNOWN, flags
     return UNSPECIFIED, flags
@@ -150,4 +154,4 @@ def status_is_active(status: str | None) -> bool:
 
 
 def status_is_historical(status: str | None) -> bool:
-    return status in {EXPIRED, CANCELLED, AWARDED, REMOVED}
+    return status in {EXPIRED, CANCELLED, AWARDED, REMOVED, DELETED}
