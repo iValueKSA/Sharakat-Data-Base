@@ -818,9 +818,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_server)
     p = sub.add_parser("collect-documents", help="Run the in-process document collection runner (see --help after it)")
     p.add_argument("runner_args", nargs=argparse.REMAINDER); p.set_defaults(func=cmd_collect_documents)
+    p = sub.add_parser("promote-furas", help="Furas promotion plan: dry run only, writes nothing")
+    p.add_argument("--dry-run", action="store_true", required=True)
+    p.add_argument("--out", required=True, help="output directory outside the repository")
+    p.set_defaults(func=cmd_promote_furas)
     p = sub.add_parser("supervise")   # internal: used by start and service managers
     p.add_argument("--dev", action="store_true"); p.set_defaults(func=cmd_supervise)
     return parser
+
+
+def cmd_promote_furas(args) -> int:
+    """Run the Furas promotion dry run with the platform's environment. No real run is exposed."""
+    import subprocess
+    settings = load(resolve_layout())
+    completed = subprocess.run([sys.executable, "-m", "app.furas_promotion", "--dry-run", "--out", args.out],
+                               env=app_environment(settings), cwd=PROJECT_ROOT)
+    return completed.returncode
 
 
 def main(argv=None) -> int:

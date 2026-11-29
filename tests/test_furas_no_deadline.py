@@ -7,11 +7,13 @@ DATE_ATTRIBUTES = ("ENDDATE", "LASTBIDATE", "LASTRFPSELLDATE", "ENVELOPESOPENDAT
 
 
 def _furas_section():
-    """The FurasAdapter class only (up to the next top-level definition)."""
+    """The module-level Furas record mapping (shared by sync and promotion) plus the FurasAdapter class."""
+    mapping_start = ADAPTERS.index("def furas_raw_from_feature")
     start = ADAPTERS.index("class FurasAdapter")
     rest = ADAPTERS[start + 1:]
     end = re.search(r"^(class |def )", rest, re.M)
-    return ADAPTERS[start:start + 1 + end.start()] if end else ADAPTERS[start:]
+    class_text = ADAPTERS[start:start + 1 + end.start()] if end else ADAPTERS[start:]
+    return ADAPTERS[mapping_start:start] + class_text
 
 
 def test_the_furas_adapter_sets_no_deadline():

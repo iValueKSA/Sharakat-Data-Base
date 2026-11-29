@@ -1,0 +1,276 @@
+"""Governed Furas promotion: public-listing Furas source rows that have no Master yet.
+
+Rows reach this step only because the checkpoint capture stored them with
+allow_master_creation=False. Promotion decides, per row, one of four outcomes:
+
+- CREATE  no exact evidence links the row to a Master and no Master has the same
+          normalized title -> a new Master through the validated record path
+          (_safe_record with match_existing=False, so no fuzzy matching runs).
+- LINK    exact evidence names exactly one Master: the same Furas OBJECTID on a
+          linked record, the same normalized official reference on a Master from
+          another source, or an active approved alias.
+- REVIEW  exact evidence names several Masters, or the normalized title equals an
+          existing Master without exact evidence (for example a re-tender series).
+          A review item is written; the platform never guesses.
+- BLOCKED a gate refused the row: identity quarantine, alias lookup-only,
+          outside the Al-Ahsa CITY_ID scope, or unusable raw data.
+
+Classification is read-only. apply() recomputes the classification before it writes,
+so a run never acts on a stale plan. Nothing here is exposed as a real run until the
+owner approves it after a backup.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import urllib.parse
+from collections import defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+from sqlalchemy import select
+
+from .adapters import FurasAdapter, furas_raw_from_feature
+from .furas_identity_quarantine import resolve_or_quarantine_furas_national
+from .furas_listing import PROXY, FurasLookupError, _get_json, layer_url
+from .models import Opportunity, QualificationReview, Source, SourceIdentityAlias, SourceOpportunity
+from .normalization import normalize_arabic
+from .security import audit
+from .source_identity_aliases import resolve_source_identity
+from .status_lifecycle import local_today
+
+ACTOR = "system:furas-promotion"
+CREATE, LINK, REVIEW, BLOCKED = "CREATE", "LINK", "REVIEW", "BLOCKED"
+OUTCOMES = (CREATE, LINK, REVIEW, BLOCKED)
+REVIEW_PROPOSED_TYPE = "FURAS_PROMOTION_MATCH_REVIEW"
+
+
+def _attributes(row: SourceOpportunity) -> dict:
+    return (row.raw_data_json or {}).get("attributes") or {}
+
+
+def scan_where(today=None) -> str:
+    """The public listing rule, restricted to the Al-Ahsa CITY_ID set (same as the sync scan)."""
+    today = today or local_today()
+    filters = ["CITY_ID IN (" + ",".join("'" + city + "'" for city in FurasAdapter.ahsa_city_ids) + ")",
+               "OPPORTUNITYACTIVESTATUS='Announced'", "QualifyingOpportunity=0",
+               f"LASTRFPSELLDATE >= DATE '{today.isoformat()}'"]
+    return " AND ".join(filters)
+
+
+def public_objectids(*, fetch=None) -> set[int]:
+    """Read-only: OBJECTIDs currently in the public listing (ids-only query, no records stored)."""
+    fetch = fetch or _get_json
+    query = f"{layer_url()}/query?f=json&returnIdsOnly=true&where={urllib.parse.quote(scan_where())}"
+    payload = fetch(PROXY + query)
+    if payload.get("error"):
+        raise FurasLookupError(str(payload.get("error"))[:200])
+    return {int(value) for value in payload.get("objectIds") or []}
+
+
+def _raw_for(row: SourceOpportunity):
+    """Rebuild the RawOpportunity from the stored layer attributes with the shared sync mapping."""
+    stored = row.raw_data_json or {}
+    return furas_raw_from_feature(stored.get("attributes") or {}, stored.get("geometry") or {},
+                                  layer=stored.get("source_endpoint") or "",
+                                  enumeration_scope=stored.get("enumeration_scope") or "AL_AHSA_SUBSET_V1",
+                                  where=stored.get("source_filter_where") or "",
+                                  ahsa_city_ids=FurasAdapter.ahsa_city_ids)
+
+
+def _gate(db, source, row):
+    """Return (raw, blocked_reason). Gates: validation, identity quarantine, alias, Al-Ahsa scope."""
+    raw = _raw_for(row)
+    if raw is None or not raw.external_id:
+        return None, "INVALID_RAW_RECORD"
+    identity, quarantine = resolve_or_quarantine_furas_national(db, source, raw)
+    if quarantine is not None:
+        return raw, "IDENTITY_QUARANTINE:" + str(quarantine.get("quarantine_reason"))
+    if identity is not None and identity.status == "ALIAS":
+        return raw, "ALIAS_LOOKUP_ONLY"
+    if str(_attributes(row).get("CITY_ID") or "").strip() not in FurasAdapter.ahsa_city_ids:
+        return raw, "OUTSIDE_AL_AHSA_SCOPE"
+    return raw, None
+
+
+def _exact_link_targets(db, source, row, oid) -> dict[int, str]:
+    """Master ids named by exact evidence, with the evidence kind. Never fuzzy."""
+    targets: dict[int, str] = {}
+    furas_rows = db.scalars(select(SourceOpportunity).join(Source, Source.id == SourceOpportunity.source_id).where(
+        Source.source_key == "furas", SourceOpportunity.master_opportunity_id.is_not(None),
+        SourceOpportunity.id != row.id)).all()
+    for other in furas_rows:
+        if oid is not None and _attributes(other).get("OBJECTID") == oid:
+            targets.setdefault(other.master_opportunity_id, "SAME_FURAS_OBJECTID")
+    normalized_ref = row.source_reference_number_normalized
+    if normalized_ref:
+        cross = db.scalars(select(SourceOpportunity).where(
+            SourceOpportunity.source_id != source.id, SourceOpportunity.master_opportunity_id.is_not(None),
+            SourceOpportunity.source_reference_number_normalized == normalized_ref)).all()
+        for other in cross:
+            targets.setdefault(other.master_opportunity_id, "SAME_OFFICIAL_REFERENCE")
+    alias = db.scalar(select(SourceIdentityAlias).where(
+        SourceIdentityAlias.source_id == source.id, SourceIdentityAlias.alias_provider_id == row.source_opportunity_id,
+        SourceIdentityAlias.status == "ACTIVE"))
+    if alias is not None and alias.target_source_opportunity_id:
+        target = db.get(SourceOpportunity, alias.target_source_opportunity_id)
+        if target is not None and target.master_opportunity_id:
+            targets.setdefault(target.master_opportunity_id, "APPROVED_ALIAS")
+    return targets
+
+
+def _same_title_masters(db, row) -> list[int]:
+    """Exact normalized-title equality only (no similarity scoring)."""
+    if not row.normalized_source_title:
+        return []
+    return list(db.scalars(select(Opportunity.id).where(
+        Opportunity.merged_into_id.is_(None), Opportunity.normalized_title == row.normalized_source_title)).all())
+
+
+def classify(db, source, public_ids: set[int]) -> list[dict]:
+    """Read-only plan: one entry per public-listing Furas row that has no Master."""
+    rows = db.scalars(select(SourceOpportunity).where(
+        SourceOpportunity.source_id == source.id, SourceOpportunity.master_opportunity_id.is_(None)).order_by(
+        SourceOpportunity.id)).all()
+    plan = []
+    for row in rows:
+        oid = _attributes(row).get("OBJECTID")
+        try:
+            oid = int(oid) if oid is not None else None
+        except (TypeError, ValueError):
+            oid = None
+        if oid is None or oid not in public_ids:
+            continue
+        entry = {"source_record_id": row.id, "source_opportunity_id": row.source_opportunity_id,
+                 "objectid": oid, "title": row.source_title or "", "outcome": None, "reason": "",
+                 "evidence": "", "master_ids": []}
+        raw, blocked = _gate(db, source, row)
+        if blocked:
+            entry.update(outcome=BLOCKED, reason=blocked)
+            plan.append(entry)
+            continue
+        targets = _exact_link_targets(db, source, row, oid)
+        if len(targets) == 1:
+            (master_id, evidence), = targets.items()
+            entry.update(outcome=LINK, master_ids=[master_id], evidence=evidence, reason="EXACT_EVIDENCE")
+        elif len(targets) > 1:
+            entry.update(outcome=REVIEW, master_ids=sorted(targets), evidence="; ".join(sorted(set(targets.values()))),
+                         reason="EXACT_EVIDENCE_NAMES_SEVERAL_MASTERS")
+        else:
+            same_title = _same_title_masters(db, row)
+            if same_title:
+                entry.update(outcome=REVIEW, master_ids=sorted(same_title),
+                             reason="SAME_NORMALIZED_TITLE_WITHOUT_EXACT_EVIDENCE")
+            else:
+                entry.update(outcome=CREATE, reason="NO_EXACT_EVIDENCE_NO_SAME_TITLE")
+        plan.append(entry)
+    return plan
+
+
+def summarize(plan: list[dict]) -> dict:
+    counts = {outcome: 0 for outcome in OUTCOMES}
+    for entry in plan:
+        counts[entry["outcome"]] += 1
+    return counts
+
+
+def apply(db, source, public_ids: set[int], *, now=None) -> dict:
+    """Owner-approved real run. Re-classifies first; idempotent (linked rows are skipped)."""
+    from .service import _safe_record  # validated record path; imported here to avoid a cycle
+    now = now or datetime.now(timezone.utc)
+    done = {CREATE: 0, LINK: 0, REVIEW: 0, BLOCKED: 0}
+    for entry in classify(db, source, public_ids):
+        row = db.get(SourceOpportunity, entry["source_record_id"])
+        if row is None or row.master_opportunity_id is not None:
+            continue
+        outcome = entry["outcome"]
+        if outcome == CREATE:
+            raw, _blocked = _gate(db, source, row)
+            _safe_record(db, source, raw, defaultdict(int), allow_master_creation=True, match_existing=False)
+            new_master = db.scalar(select(SourceOpportunity.master_opportunity_id).where(SourceOpportunity.id == row.id))
+            entry["master_ids"] = [new_master] if new_master else []
+        elif outcome == LINK:
+            row.master_opportunity_id = entry["master_ids"][0]
+        elif outcome == REVIEW:
+            existing = db.scalar(select(QualificationReview.id).where(
+                QualificationReview.source_id == source.id, QualificationReview.external_id == row.source_opportunity_id))
+            if existing is not None:
+                continue                    # the review item already exists: nothing new to record
+            db.add(QualificationReview(source_id=source.id, source_record_id=row.id,
+                                       external_id=row.source_opportunity_id, title=row.source_title or "",
+                                       source_url=(row.source_url or "")[:1200], proposed_type=REVIEW_PROPOSED_TYPE,
+                                       reason=entry["reason"] + ": " + ", ".join(str(m) for m in entry["master_ids"]),
+                                       status="PENDING", created_at=now))
+        else:
+            continue
+        audit(db, "FURAS_PROMOTION_" + outcome, None, "source_opportunity", str(row.id), before=None,
+              after={"outcome": outcome, "master_ids": entry["master_ids"]},
+              metadata={"actor": ACTOR, "reason": entry["reason"], "evidence": entry["evidence"],
+                        "objectid": entry["objectid"], "applied_at": now.isoformat()})
+        done[outcome] += 1
+    db.flush()
+    return done
+
+
+def write_plan_xlsx(plan: list[dict], path: Path) -> Path:
+    """Arabic, right-to-left workbook of the dry-run plan (one row per Furas record)."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font
+    labels = {CREATE: "إنشاء سجل جديد", LINK: "ربط بسجل موجود", REVIEW: "مراجعة", BLOCKED: "محجوب بالبوابة"}
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "خطة الترقية"
+    sheet.sheet_view.rightToLeft = True
+    headers = ["معرف فرص", "رقم الكائن", "العنوان", "النتيجة", "السبب", "الدليل", "السجل الموجود", "معرف السجل المصدر"]
+    sheet.append(headers)
+    for cell in sheet[1]:
+        cell.font = Font(bold=True)
+        cell.alignment = Alignment(horizontal="center")
+    for entry in sorted(plan, key=lambda item: (item["outcome"], item["source_opportunity_id"])):
+        sheet.append([entry["source_opportunity_id"], entry["objectid"], entry["title"], labels[entry["outcome"]],
+                      entry["reason"], entry["evidence"], ", ".join(str(m) for m in entry["master_ids"]),
+                      entry["source_record_id"]])
+    for column, width in zip("ABCDEFGH", (26, 14, 60, 22, 40, 28, 18, 18)):
+        sheet.column_dimensions[column].width = width
+    sheet.freeze_panes = "A2"
+    summary = book.create_sheet("الملخص")
+    summary.sheet_view.rightToLeft = True
+    summary.append(["النتيجة", "العدد"])
+    for outcome, count in summarize(plan).items():
+        summary.append([labels[outcome], count])
+    summary.column_dimensions["A"].width = 24
+    path.parent.mkdir(parents=True, exist_ok=True)
+    book.save(path)
+    return path
+
+
+def plan_json(plan: list[dict]) -> str:
+    return json.dumps({"counts": summarize(plan), "rows": plan}, ensure_ascii=False, indent=1, default=str)
+
+
+def main(argv=None) -> int:
+    """Dry run only. The real run is not exposed here until the owner approves it after a backup."""
+    from .database import SessionLocal
+    parser = argparse.ArgumentParser(prog="python -m app.furas_promotion")
+    parser.add_argument("--dry-run", action="store_true", required=True)
+    parser.add_argument("--out", required=True, help="directory outside the repository for plan.xlsx and plan.json")
+    parser.add_argument("--public-ids-file", help="optional JSON list of public OBJECTIDs (default: live listing query)")
+    args = parser.parse_args(argv)
+    if args.public_ids_file:
+        public_ids = {int(v) for v in json.loads(Path(args.public_ids_file).read_text(encoding="utf-8"))}
+    else:
+        public_ids = public_objectids()
+    out = Path(args.out)
+    with SessionLocal() as db:
+        source = db.scalar(select(Source).where(Source.source_key == "furas"))
+        plan = classify(db, source, public_ids)
+        db.rollback()                       # dry run: nothing is written
+    write_plan_xlsx(plan, out / "plan.xlsx")
+    (out / "plan.json").write_text(plan_json(plan), encoding="utf-8")
+    print(json.dumps({"public_objectids": len(public_ids), "rows": len(plan), "counts": summarize(plan),
+                      "plan_xlsx": str(out / "plan.xlsx")}, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

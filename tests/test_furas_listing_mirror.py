@@ -35,8 +35,14 @@ def test_the_scan_uses_the_listing_rule_with_the_date_clause():
     assert "main.js" in _furas_section() and "not a submission deadline" in _furas_section()
 
 
+def _furas_mapping_section():
+    """The per-record mapping lives in the shared module-level function, before the class."""
+    text = (ROOT / "app" / "adapters.py").read_text(encoding="utf-8")
+    return text[text.index("def furas_raw_from_feature"):text.index("class FurasAdapter")]
+
+
 def test_the_listing_date_clause_is_not_a_deadline():
-    section = _furas_section()
+    section = _furas_section() + _furas_mapping_section()
     assert "deadline=None" in section
     assert "furas_closing_date" not in section
 

@@ -685,7 +685,10 @@ def apply_sector_phase2_after_ingestion(db:Session, master:Opportunity, *, sourc
                 "raw_source_sector_values_preserved":True,
                 "inference_timestamp":detected_at.isoformat()}]}))
 
-def _safe_record(db,source,raw,counts,owner_alias_registry=None,allow_master_creation=True):
+def _safe_record(db,source,raw,counts,owner_alias_registry=None,allow_master_creation=True,match_existing=True):
+    # match_existing=False is used only by the governed Furas promotion step: rows it
+    # selects were already classified (exact evidence only) before this call, so the
+    # reference and fuzzy duplicate matching below must not attach them to a Master.
     identity=None
     if source.source_key=="furas":
         from .geography_flags import flag_enabled
@@ -805,7 +808,7 @@ def _safe_record(db,source,raw,counts,owner_alias_registry=None,allow_master_cre
     # A normalized reference is a lookup candidate, not by itself authorization
     # to attach a record. Require a source-verified official reference on both
     # sides and let the shared identity resolver reject contradictory evidence.
-    if not master and normalized_ref:
+    if match_existing and not master and normalized_ref:
         ref_masters=db.scalars(select(Opportunity).where(
             Opportunity.merged_into_id.is_(None),
             Opportunity.reference_number_normalized==normalized_ref).order_by(Opportunity.id)).all()
@@ -831,7 +834,7 @@ def _safe_record(db,source,raw,counts,owner_alias_registry=None,allow_master_cre
             candidates_for_review=reference_review_matches or safe_reference_matches
             candidate,features=max(candidates_for_review,key=lambda item:item[1]["current_duplicate_score"])
             possible_candidate=(candidate,features["current_duplicate_score"],features)
-    if not master:
+    if match_existing and not master:
         candidates=db.scalars(select(Opportunity).where(Opportunity.merged_into_id.is_(None)).order_by(Opportunity.last_seen_at.desc()).limit(1000)).all()
         for candidate in candidates:
             existing_records=db.scalars(select(SourceOpportunity).where(SourceOpportunity.master_opportunity_id==candidate.id)).all()

@@ -482,6 +482,60 @@ class AlAhsaOpportunitiesAdapter(BaseSourceAdapter):
             "active_count":active_count,"expired_count":expired_count,"page_size":page_size}
         return result,pages_successful
 
+def furas_raw_from_feature(attrs, geometry, *, layer, enumeration_scope, where, ahsa_city_ids):
+    """Map one Furas layer feature to a RawOpportunity. Shared by the sync and the promotion step."""
+    from .status_lifecycle import local_today
+    reference = str(attrs.get("OPPORTUNITYID") or "").strip()
+    object_id = str(attrs.get("OBJECTID") or "").strip()
+    external_id = reference or object_id
+    feature_geometry = geometry or {}
+    title=str(attrs.get("OPPORTUNITYDESCRIPTION") or reference or object_id).strip()
+    city=str(attrs.get("CITYNAME") or "").strip()
+    district=str(attrs.get("DISTRICT") or "").strip()
+    street=str(attrs.get("STREET") or "").strip()
+    # AMANA is the local municipality shown by the Furas map for these listings;
+    # ENTITIESNAME is retained raw as the participating/publishing entity.
+    owner=str(attrs.get("AMANA") or attrs.get("ENTITIESNAME") or "").strip() or None
+    location=" ".join(piece for piece in (city,district,street) if piece)
+    geometry=feature_geometry
+    latitude=geometry.get("y"); longitude=geometry.get("x")
+    # ArcGIS exposes an integer Duration with no unit metadata. Its
+    # meaning varies across opportunity types, so preserve it in
+    # raw attributes and do not project it as contract years.
+    duration=None
+    # ENDDATE is NOT the submission deadline. Evidence: the same value
+    # (2027-10-16) on 236 records, record 163 (stored 2026-11-16 vs
+    # ENDDATE 2026-12-14), and no deadline shown on the official Furas
+    # pages. Every date stays in the raw attributes only. It may be
+    # re-enabled only with external confirmation of its meaning.
+    deadline=None
+    # STARTDATE has the official alias "Start Date" but no verified
+    # publication-date semantics. CREATED_DATE is record metadata;
+    # neither is promoted to the canonical publication date.
+    published=None
+    activity_type=str(attrs.get("ACTIVITYTYPE") or "").strip().strip('"') or None
+    if normalize_arabic(activity_type or "").strip().casefold() in {"الساحات الميادين","العربات المتنقلة","المباني"}:
+        activity_type=None  # Furas treats these as asset/format categories, not activities.
+    city_id=str(attrs.get("CITY_ID") or "").strip()
+    local_scope_verified=city_id in ahsa_city_ids
+    raw_record={"attributes":attrs,"geometry":geometry,"publication_date":published,"source_endpoint":layer,
+        "enumeration_scope":enumeration_scope,"scope_fingerprint":f"furas:{enumeration_scope}:announced:qualifying0:deadline-from-{local_today().isoformat()}",
+        "source_scope":"SOURCE_SCOPE_AL_AHSA" if local_scope_verified else "NATIONAL_ENUMERATION_ONLY",
+        "location_detection_method":"FURAS_VERIFIED_CITY_ID" if local_scope_verified else "UNVERIFIED_NATIONAL_LOCATION",
+        "location_evidence":f"Furas CITY_ID={city_id} is in the reviewed Al-Ahsa locality ID set." if local_scope_verified else "National source record retained; geography not promoted without a verified administrative reference."}
+    return RawOpportunity(
+    
+            external_id=external_id,title=title,url=furas_detail_url(reference, attrs.get("OPPORTUNITYTYPE")) or "",
+            owner=owner,location=location,area_text=str(attrs.get("TOTALSPACEINMETERS") or "") or None,
+            activity=activity_type,
+            sub_activity=str(attrs.get("SUBACTIVITYTYPE") or "").strip() or None,
+            contract_text=duration,deadline=deadline,status=str(attrs.get("OPPORTUNITYACTIVESTATUS") or attrs.get("STATUS") or "") or None,
+            reference=reference,description=title,latitude=latitude,longitude=longitude,
+            raw={**raw_record,"city_filter_ids":list(ahsa_city_ids) if local_scope_verified else [],"source_filter_where":where},
+            location_source_filtered=local_scope_verified,
+    )
+
+
 class FurasAdapter(BaseSourceAdapter):
     key = "furas"
     url = "https://furas.momah.gov.sa/ar/list-opportunities"
@@ -615,50 +669,9 @@ class FurasAdapter(BaseSourceAdapter):
                     batch_errors.append({"type":"DUPLICATE_OFFICIAL_SOURCE_ID","source_id":external_id,"offset":offset})
                     continue
                 seen.add(external_id)
-                title=str(attrs.get("OPPORTUNITYDESCRIPTION") or reference or object_id).strip()
-                city=str(attrs.get("CITYNAME") or "").strip()
-                district=str(attrs.get("DISTRICT") or "").strip()
-                street=str(attrs.get("STREET") or "").strip()
-                # AMANA is the local municipality shown by the Furas map for these listings;
-                # ENTITIESNAME is retained raw as the participating/publishing entity.
-                owner=str(attrs.get("AMANA") or attrs.get("ENTITIESNAME") or "").strip() or None
-                location=" ".join(piece for piece in (city,district,street) if piece)
-                geometry=feature.get("geometry") or {}
-                latitude=geometry.get("y"); longitude=geometry.get("x")
-                # ArcGIS exposes an integer Duration with no unit metadata. Its
-                # meaning varies across opportunity types, so preserve it in
-                # raw attributes and do not project it as contract years.
-                duration=None
-                # ENDDATE is NOT the submission deadline. Evidence: the same value
-                # (2027-10-16) on 236 records, record 163 (stored 2026-11-16 vs
-                # ENDDATE 2026-12-14), and no deadline shown on the official Furas
-                # pages. Every date stays in the raw attributes only. It may be
-                # re-enabled only with external confirmation of its meaning.
-                deadline=None
-                # STARTDATE has the official alias "Start Date" but no verified
-                # publication-date semantics. CREATED_DATE is record metadata;
-                # neither is promoted to the canonical publication date.
-                published=None
-                activity_type=str(attrs.get("ACTIVITYTYPE") or "").strip().strip('"') or None
-                if normalize_arabic(activity_type or "").strip().casefold() in {"الساحات الميادين","العربات المتنقلة","المباني"}:
-                    activity_type=None  # Furas treats these as asset/format categories, not activities.
-                city_id=str(attrs.get("CITY_ID") or "").strip()
-                local_scope_verified=city_id in self.ahsa_city_ids
-                raw_record={"attributes":attrs,"geometry":geometry,"publication_date":published,"source_endpoint":layer,
-                    "enumeration_scope":enumeration_scope,"scope_fingerprint":f"furas:{enumeration_scope}:announced:qualifying0:deadline-from-{local_today().isoformat()}",
-                    "source_scope":"SOURCE_SCOPE_AL_AHSA" if local_scope_verified else "NATIONAL_ENUMERATION_ONLY",
-                    "location_detection_method":"FURAS_VERIFIED_CITY_ID" if local_scope_verified else "UNVERIFIED_NATIONAL_LOCATION",
-                    "location_evidence":f"Furas CITY_ID={city_id} is in the reviewed Al-Ahsa locality ID set." if local_scope_verified else "National source record retained; geography not promoted without a verified administrative reference."}
-                page_records.append(RawOpportunity(
-                    external_id=external_id,title=title,url=furas_detail_url(reference, attrs.get("OPPORTUNITYTYPE")) or "",
-                    owner=owner,location=location,area_text=str(attrs.get("TOTALSPACEINMETERS") or "") or None,
-                    activity=activity_type,
-                    sub_activity=str(attrs.get("SUBACTIVITYTYPE") or "").strip() or None,
-                    contract_text=duration,deadline=deadline,status=str(attrs.get("OPPORTUNITYACTIVESTATUS") or attrs.get("STATUS") or "") or None,
-                    reference=reference,description=title,latitude=latitude,longitude=longitude,
-                    raw={**raw_record,"city_filter_ids":list(self.ahsa_city_ids) if local_scope_verified else [],"source_filter_where":where},
-                    location_source_filtered=local_scope_verified,
-                ))
+                raw_opportunity = furas_raw_from_feature(attrs, feature.get("geometry") or {}, layer=layer,
+                    enumeration_scope=enumeration_scope, where=where, ahsa_city_ids=self.ahsa_city_ids)
+                page_records.append(raw_opportunity)
             result.extend(page_records)
             candidate=dict(state)
             candidate["batch_sha256s"]=list(page_hashes)
