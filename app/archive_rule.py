@@ -29,7 +29,7 @@ ARCHIVE_VIEW_LABELS = {
 }
 ARCHIVE_PRIVILEGED_ROLES = frozenset({"admin", "analyst"})
 CLOSED_STATUSES = ("منتهية", "منتهي", "ملغاة", "ملغي", "تمت الترسية", "تم الترسية", "مغلقة", "مغلق",
-                   "محذوفة من المصدر", "Deleted", "DELETED",
+                   "محذوفة من المصدر", "Deleted", "DELETED", "لم تعد معروضة على منصة فرص", "NOT_LISTED_AT_SOURCE",
                    "أزيلت من المصدر", "REMOVED_FROM_SOURCE", "EXPIRED", "CLOSED", "CANCELLED", "AWARDED",
                    "DELETED_FROM_SOURCE")
 

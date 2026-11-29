@@ -17,6 +17,8 @@ AWARDED = "تمت الترسية"
 REMOVED = "أزيلت من المصدر"
 # Furas raw "Deleted": the source withdrew the record. Distinct from REMOVED (absence-based).
 DELETED = "محذوفة من المصدر"
+# Announced at the source but not in the official public listing: admin-only, never public.
+NOT_LISTED = "لم تعد معروضة على منصة فرص"
 UNKNOWN = "حالة غير معروفة"
 UNSPECIFIED = "غير محددة"
 STATUS_REVIEW = "قيد مراجعة الحالة"
@@ -144,6 +146,8 @@ def aggregate_master_status(statuses: list[str]) -> tuple[str, list[str]]:
         return REMOVED, flags
     if DELETED in states:
         return DELETED, flags
+    if NOT_LISTED in states:
+        return NOT_LISTED, flags
     if UNKNOWN in states:
         return UNKNOWN, flags
     return UNSPECIFIED, flags
@@ -154,4 +158,4 @@ def status_is_active(status: str | None) -> bool:
 
 
 def status_is_historical(status: str | None) -> bool:
-    return status in {EXPIRED, CANCELLED, AWARDED, REMOVED, DELETED}
+    return status in {EXPIRED, CANCELLED, AWARDED, REMOVED, DELETED, NOT_LISTED}

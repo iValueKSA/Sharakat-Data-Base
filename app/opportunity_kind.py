@@ -42,7 +42,7 @@ PROMOTION_SOURCES = ("invest-saudi", "ahda")
 SOURCE_KIND_CONFIG = {**{key: "tender" for key in TENDER_SOURCES}, **{key: "promotion" for key in PROMOTION_SOURCES}}
 
 CLOSED_STATUSES = ("منتهية", "منتهي", "ملغاة", "ملغي", "تمت الترسية", "تم الترسية", "أزيلت من المصدر",
-                   "محذوفة من المصدر", "Deleted",
+                   "محذوفة من المصدر", "Deleted", "لم تعد معروضة على منصة فرص", "NOT_LISTED_AT_SOURCE",
                    "EXPIRED", "CANCELLED", "AWARDED", "REMOVED_FROM_SOURCE", "DELETED_FROM_SOURCE")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")
 

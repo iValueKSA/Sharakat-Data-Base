@@ -516,13 +516,16 @@ class FurasAdapter(BaseSourceAdapter):
         from .status_lifecycle import local_today
         national_enabled=flag_enabled("FURAS_NATIONAL_ENUMERATION_ENABLED")
         enumeration_scope="SAUDI_NATIONAL_V1" if national_enabled else "AL_AHSA_SUBSET_V1"
-        # The scan filters on the source status and scope only. A date filter on
-        # LASTRFPSELLDATE was removed: that field holds the same value as ENDDATE
-        # (STARTDATE + ~360 days in the stored payloads), so it is not a reliable
-        # sale-period signal. Gate 0 found records with a passed LASTRFPSELLDATE still
-        # purchasable on the official pages ("شراء الكراسة"); the filter wrongly dropped
-        # them from the scan and the absence rule then aged them out.
-        filters=["OPPORTUNITYACTIVESTATUS='Announced'","QualifyingOpportunity=0"]
+        # The scan mirrors the official public listing of Furas (the investor-facing view).
+        # The listing's own script (gisapps.balady.gov.sa/opportunities/main.js) sends
+        # STATUS='Announced' AND QualifyingOpportunity=0 AND LASTRFPSELLDATE >= today, plus
+        # the city scope. Reproducing it exactly gives the same 434 Al-Ahsa records.
+        # LASTRFPSELLDATE is used ONLY for this listing rule. It is never shown or used as
+        # a submission deadline: it is not a submission deadline (ENDDATE and LASTRFPSELLDATE hold the same values).
+        # Announced records that the listing no longer shows are verified by identifier
+        # in the reconciliation (NOT_LISTED_AT_SOURCE); they are not aged toward removal.
+        filters=["OPPORTUNITYACTIVESTATUS='Announced'","QualifyingOpportunity=0",
+                 "LASTRFPSELLDATE >= DATE '"+local_today().isoformat()+"'"]
         if not national_enabled:
             filters.insert(0,"CITY_ID IN ("+",".join("'"+city_id+"'" for city_id in self.ahsa_city_ids)+")")
         where=" AND ".join(filters)

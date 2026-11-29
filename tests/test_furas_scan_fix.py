@@ -31,13 +31,8 @@ def _adapter_section():
 
 
 # ------------------------------------------------------------------ the scan
-def test_the_furas_scan_no_longer_filters_by_lastrfpselldate():
-    section = _adapter_section()
-    scan = re.search(r"filters=\[(.*?)\]", section, re.S).group(1)
-    assert "LASTRFPSELLDATE" not in scan
-    assert "OPPORTUNITYACTIVESTATUS='Announced'" in scan and "QualifyingOpportunity=0" in scan
-    assert "CITY_ID IN" in section                           # the Al-Ahsa scope is kept
-    assert "LASTRFPSELLDATE" in section and "not a reliable" in section   # the reason is recorded in the comment
+# (The date-clause removal this test pinned was reverted: the scan mirrors the public listing again.
+#  See tests/test_furas_listing_mirror.py.)
 
 
 # ------------------------------------------------------------------ the status mapping
