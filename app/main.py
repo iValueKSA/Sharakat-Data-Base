@@ -3720,26 +3720,30 @@ def executive_summary_api(request:Request,sector:str="",owner:str="",kind:str=""
             "last_update":last_sync.isoformat() if last_sync else None,
             "last_update_display":last_sync.astimezone(riyadh).strftime("%Y/%m/%d %H:%M") if last_sync else "غير متوفر"}
 
-@app.get("/api/export/executive.html")
-def export_executive_html(request:Request):
-    """Single-file executive dashboard (admin or analyst). Anonymous requests get 401."""
+@app.get("/api/export/executive.pdf")
+def export_executive_pdf(request:Request):
+    """Interactive investment-dashboard PDF (one click from the overview). Any signed-in role. Anonymous gets 401."""
     identity=user_for_session(request.cookies.get(SESSION_COOKIE))
     if not identity: raise HTTPException(401,"Authentication required")
-    if identity.get("role") not in ("admin","analyst"): raise HTTPException(403,"Insufficient permissions")
-    from zoneinfo import ZoneInfo
-    from .dashboard_workbook import gather
-    from .executive_export import build_html
-    from .executive_summary import rows_for_snapshot
-    from .status_lifecycle import local_today
-    riyadh=ZoneInfo("Asia/Riyadh")
-    today=local_today()
+    from .executive_pdf import ChromeUnavailable, document_for_database, render_pdf
     with SessionLocal() as db:
-        rows=rows_for_snapshot(gather(db,today=today))
-        last_sync=latest_successful_sync(db)
-    last_display=last_sync.astimezone(riyadh).strftime("%Y/%m/%d %H:%M") if last_sync else "غير متوفر"
-    html=build_html(rows,as_of=today.isoformat(),last_update=last_display)
-    return Response(content=html,media_type="text/html; charset=utf-8",
-        headers={"Content-Disposition":"attachment; filename=ahda-executive-dashboard.html","Cache-Control":"no-store"})
+        document=document_for_database(db)
+    try:
+        pdf=render_pdf(document)
+    except ChromeUnavailable as error:
+        raise HTTPException(503,f"{error}. استخدم عرض الطباعة وحفظه كملف PDF.")
+    return Response(content=pdf,media_type="application/pdf",
+        headers={"Content-Disposition":"attachment; filename=ahda-investment-dashboard.pdf","Cache-Control":"no-store"})
+
+@app.get("/api/export/executive-print.html")
+def export_executive_print(request:Request):
+    """Print view for servers without Chrome: open it and use the browser's Save as PDF. Any signed-in role."""
+    identity=user_for_session(request.cookies.get(SESSION_COOKIE))
+    if not identity: raise HTTPException(401,"Authentication required")
+    from .executive_pdf import document_for_database
+    with SessionLocal() as db:
+        document=document_for_database(db)
+    return Response(content=document,media_type="text/html; charset=utf-8",headers={"Cache-Control":"no-store"})
 
 @app.get("/api/export/data-appendix.xlsx")
 @app.get("/api/export/dashboard.xlsx")

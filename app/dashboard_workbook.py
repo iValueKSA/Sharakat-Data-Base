@@ -206,10 +206,19 @@ def gather(db, *, today: date):
                 OpportunityDocument.opportunity_id.in_(ids)).order_by(OpportunityDocument.id)).all():
             booklets.setdefault(oid, url)
     keys_by_master: dict[int, list[str]] = {}
+    official: dict[int, tuple[str, str]] = {}   # master id -> (official page url, official reference)
     if ids:
-        for master_id, key in db.execute(select(SourceOpportunity.master_opportunity_id, Source.source_key).join(
-                Source, Source.id == SourceOpportunity.source_id).where(SourceOpportunity.master_opportunity_id.in_(ids))).all():
-            keys_by_master.setdefault(master_id, []).append(key)
+        from .source_links import resolve_source_link
+        for record, source in db.execute(select(SourceOpportunity, Source).join(
+                Source, Source.id == SourceOpportunity.source_id).where(SourceOpportunity.master_opportunity_id.in_(ids))
+                .order_by(SourceOpportunity.id)).all():
+            keys_by_master.setdefault(record.master_opportunity_id, []).append(source.source_key)
+            # Prefer the Furas record (the official listing); otherwise the first record in id order.
+            preferred = official.get(record.master_opportunity_id)
+            if preferred is None or (source.source_key == "furas" and preferred[2] != "furas"):
+                url = resolve_source_link(record, source).get("url") or ""
+                reference = record.source_reference_number or record.source_opportunity_id or ""
+                official[record.master_opportunity_id] = (url, reference, source.source_key)
     out = []
     for m in masters:
         kind = kind_for(m.submission_deadline, m.status, keys_by_master.get(m.id, []))
@@ -230,6 +239,8 @@ def gather(db, *, today: date):
             "assets": "؛ ".join(sorted(set(assets.get(m.id, [])))),
             "platform_id": m.canonical_id,
             "booklet": booklets.get(m.id, ""),
+            "url": official.get(m.id, ("", "", ""))[0],
+            "reference": official.get(m.id, ("", "", ""))[1],
             "days": days,
         })
     return out

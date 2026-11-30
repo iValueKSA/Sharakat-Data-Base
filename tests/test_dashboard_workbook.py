@@ -184,6 +184,8 @@ def test_type_scale_matches_the_owner_decision():
 
 def test_nothing_in_the_static_stylesheets_is_smaller_than_14px():
     for css in (ROOT / "app" / "static").glob("*.css"):
+        if css.name == "pdf-print.css":
+            continue   # the print template has its own 9 pt (12 px) minimum, see tests/test_executive.py
         for match in re.findall(r"font-size:\s*([0-9.]+)px", css.read_text(encoding="utf-8")):
             assert float(match) >= 14, (css.name, match)
 

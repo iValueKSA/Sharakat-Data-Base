@@ -195,7 +195,7 @@ function setUserLabel() {
 
 const pageNames = { overview: "نظرة عامة", opportunities: "الفرص الاستثمارية", sources: "المصادر", review: "المراجعة", alerts: "التنبيهات", admin: "إعدادات المنصة" };
 // Old views now live inside the four pages (or in the admin pages). Old links keep working through these redirects.
-const ROUTE_ALIASES = { "data-dashboard": ["opportunities", "analysis"], activity: ["sources", "log"], documents: ["review", "documents"] };
+const ROUTE_ALIASES = { "data-dashboard": ["opportunities", "analysis"], activity: ["sources", "log"], documents: ["review", "documents"], executive: ["overview"] };
 const PAGE_TABS = { opportunities: ["list", "analysis"], sources: ["sources", "log"], review: ["data", "documents"] };
 const PAGE_ROLES = { review: ["admin", "analyst"], alerts: ["admin"], admin: ["admin"] };
 const TAB_ROLES = { "sources/log": ["admin"] };
@@ -226,8 +226,22 @@ function view(name, tab) {
   if (name === "review") { if (active === "documents") window.loadDocumentReview?.(); else loadReview(); }
   if (name === "alerts") loadAlerts();
   if (name === "admin") loadAdmin();
-  if (name === "executive") mountExecutive();
 }
+// One-click PDF export from the overview. If the server has no Chrome (503), open the print view instead.
+document.querySelectorAll("[data-pdf-export]").forEach(link => link.addEventListener("click", async event => {
+  event.preventDefault();
+  try {
+    const response = await fetch(link.getAttribute("href"), { credentials: "same-origin" });
+    if (response.status === 503) { window.open("/api/export/executive-print.html", "_blank", "noopener"); return; }
+    if (!response.ok) { toast("تعذر إنشاء ملف PDF. حاول مرة أخرى."); return; }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const anchorEl = document.createElement("a");
+    anchorEl.href = url; anchorEl.download = "ahda-investment-dashboard.pdf";
+    document.body.appendChild(anchorEl); anchorEl.click(); anchorEl.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  } catch (error) { toast("تعذر إنشاء ملف PDF. حاول مرة أخرى."); }
+}));
 document.querySelectorAll("[data-tab-link]").forEach(button => button.addEventListener("click", () => view(button.dataset.tabLink, button.dataset.tabName)));
 document.querySelectorAll(".nav-item").forEach(button => button.addEventListener("click", () => view(button.dataset.view)));
 document.querySelectorAll("[data-goto]").forEach(button => button.addEventListener("click", () => view(button.dataset.goto)));
@@ -791,13 +805,6 @@ async function loadAlerts() {
   } catch (error) { toast(error.message); }
 }
 
-function mountExecutive() {
-  const root = $("executiveRoot");
-  if (!root || root.dataset.mounted || !window.AHDAExecutive) return;
-  root.dataset.mounted = "1";
-  window.AHDAExecutive.mount(root, { mode: "live" }).catch(() => { root.dataset.mounted = ""; });
-}
-
 async function loadAdmin() {
   api("/api/sources?scope=all").then(all => { const hidden = all.filter(source => source.al_ahsa_scope && !source.al_ahsa_scope.visible); $("hiddenSourcesList").innerHTML = hidden.length ? hidden.map(source => `<div class="admin-metric"><span>${safe(source.name)}</span><b>${safe(source.al_ahsa_scope.reason)} · مساهمات: ${Number(source.al_ahsa_scope.ever_masters).toLocaleString("en-US-u-nu-latn")}</b></div>`).join("") : "<div>لا توجد مصادر مخفية.</div>"; }).catch(() => {});
   try {
@@ -1052,6 +1059,7 @@ async function initialize() {
   if (state.user?.role === "admin") api("/api/admin/alerts/summary").then(summary => { $("alertCount").textContent = Number(summary.open_high_critical || 0).toLocaleString("en-US-u-nu-latn"); }).catch(() => {});
   ["syncAll", "syncAll2", "syncAll3", "firstSync"].forEach(id => { if ($(id)) $(id).onclick = syncAll; });
   const initialView = new URLSearchParams(location.search).get("view");
+  if (initialView === "executive") history.replaceState(null, "", `${location.pathname}?view=overview`);
   if (initialView && resolveRoute(initialView)) view(initialView, new URLSearchParams(location.search).get("tab") || undefined);
   else if (!initialView) await loadDashboard();
 }

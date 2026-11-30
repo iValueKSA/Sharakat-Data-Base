@@ -213,7 +213,7 @@ def _nav_views():
 
 
 def test_only_four_pages_in_the_menu_plus_admin_pages():
-    assert _nav_views() == ["overview", "opportunities", "sources", "executive", "review", "alerts", "admin"]
+    assert _nav_views() == ["overview", "opportunities", "sources", "review", "alerts", "admin"]
     assert "مراجعة البيانات" not in HTML and "سجل المزامنة" not in HTML and "لوحة عرض البيانات" not in HTML
 
 
