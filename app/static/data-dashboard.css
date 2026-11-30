@@ -374,6 +374,6 @@
 .national-geo-filters[hidden] { display: none !important; }
 .national-geo-filters { margin: 0 0 16px; }
 .national-geo-filters .filter-bar, .national-geo-filters .rd-filter-grid { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; padding: 14px; }
-.national-geo-filters label { display: grid; gap: 5px; min-width: 170px; color: #64747a; font-size: .82rem; }
+.national-geo-filters label { display: grid; gap: 5px; min-width: 170px; color: #64747a; font-size: var(--fs-caption); }
 .national-geo-filters select { min-height: 40px; padding: 7px 10px; border: 1px solid #d8e0df; border-radius: 8px; background: #fff; color: #273a3e; }
 .national-geo-quick { display: flex; flex-wrap: wrap; gap: 8px; }

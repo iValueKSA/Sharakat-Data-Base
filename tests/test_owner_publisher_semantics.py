@@ -62,9 +62,9 @@ def test_item_publisher_uses_explicit_source_field_and_stays_separate_from_owner
 
 
 def test_missing_owner_uses_the_approved_unspecified_bucket_without_collapsing_other():
-    assert canonical_value("owner", None) == "غير محدد"
-    assert canonical_value("owner", "قيمة مفقودة") == "غير محدد"
-    assert canonical_id("owner", None) == canonical_id("owner", "غير محدد") == "owner:missing"
+    assert canonical_value("owner", None) == "جهة غير محددة"
+    assert canonical_value("owner", "قيمة مفقودة") == "جهة غير محددة"
+    assert canonical_id("owner", None) == canonical_id("owner", "جهة غير محددة") == "owner:missing"
     assert canonical_value("owner", "أخرى") == "أخرى"
     assert canonical_id("owner", "أخرى") != "owner:missing"
     assert STANDARDIZATION_VERSION == "21"
@@ -97,12 +97,12 @@ def test_missing_owner_is_available_and_filterable_as_non_business_value(monkeyp
     client = TestClient(main.app)
     try:
         filters = client.get("/api/filters").json()
-        assert "غير محدد" in filters["owners"]
-        assert filters["option_counts"]["owners"]["غير محدد"] == 1
-        assert filters["option_ids"]["owners"]["غير محدد"] == "owner:missing"
+        assert "جهة غير محددة" in filters["owners"]
+        assert filters["option_counts"]["owners"]["جهة غير محددة"] == 1
+        assert filters["option_ids"]["owners"]["جهة غير محددة"] == "owner:missing"
         filtered = client.get("/api/opportunities", params={"owner": "owner:missing"}).json()
         assert filtered["total"] == 1
-        assert filtered["items"][0]["owner"] == "غير محدد"
+        assert filtered["items"][0]["owner"] == "جهة غير محددة"
     finally:
         client.close()
 

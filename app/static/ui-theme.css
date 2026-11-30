@@ -1,22 +1,25 @@
 /* Platform dark bento theme. The existing Ahda Text font and RTL document flow remain authoritative. */
 :root {
-  /* Type scale (Round B-1). Minimums on desktop and mobile: captions/badges 13px, labels 14px, body 16px.
-     Arabic body line-height >= 1.6. Every font-size in the app stylesheets uses these tokens. */
-  --fs-caption: 13px;
-  --fs-label: 14px;
-  --fs-body: 16px;
-  --fs-lead: 18px;
-  --fs-title: 22px;
-  --fs-display: 28px;
-  --fs-kpi: 32px;
-  --lh-body: 1.6;
+  /* Type scale (A3, owner-approved). Arabic glyphs read smaller than Latin at the same size, so the whole
+     scale is raised. Page titles 32px; section titles 24px; card titles 20px; body and table text 18px;
+     labels and secondary text 16px; badges, captions and footnotes 14px (nothing below 14px); sidebar menu 17px;
+     KPI numbers 40px. Arabic line-height 1.7. Every font-size uses these tokens. */
+  --fs-caption: 14px;
+  --fs-label: 16px;
+  --fs-body: 18px;
+  --fs-lead: 20px;
+  --fs-title: 24px;
+  --fs-display: 32px;
+  --fs-kpi: 40px;
+  --fs-nav: 17px;
+  --lh-body: 1.7;
   --font-size-display: var(--fs-display);
   --font-size-page-title: var(--fs-display);
   --font-size-section-title: var(--fs-title);
   --font-size-widget-title: var(--fs-lead);
   --font-size-body-large: var(--fs-body);
   --font-size-body: var(--fs-body);
-  --font-size-table: var(--fs-label);
+  --font-size-table: var(--fs-body);
   --font-size-metadata: var(--fs-caption);
   --font-size-caption: var(--fs-caption);
 
@@ -547,3 +550,14 @@ body, .content { line-height: var(--lh-body); }
 .kind-open { color: var(--ui-emerald); border-color: rgba(52, 211, 153, .45); }
 .kind-uncertain { color: var(--ui-muted); }
 .sources-note { margin: 12px 0 0; font-size: var(--fs-label); color: var(--ui-muted); }
+
+/* A3: Arabic line-height 1.7 for body copy; the sidebar menu uses the 17px navigation token. */
+body { line-height: 1.7; }
+.nav-item { font-size: var(--fs-nav); }
+
+/* Overview export: the workbook link sits above the overview content. */
+.overview-export { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin:0 0 12px; }
+.overview-export-note { color:var(--ui-muted); font-size:var(--fs-caption); }
+
+/* A3: superscripts (m²) and small text keep the 14px minimum instead of the browser's shrunken default. */
+sup, small { font-size: var(--fs-caption); line-height: 1; }

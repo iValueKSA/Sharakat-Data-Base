@@ -250,14 +250,14 @@ def test_old_urls_resolve_to_the_new_homes():
         assert f'data-tab-name="{tab}"' in HTML, tab
 
 
-def test_no_font_size_below_13px_outside_the_token_scale():
+def test_no_font_size_below_14px_outside_the_token_scale():
     for name in ("styles.css", "ui-theme.css", "data-dashboard.css", "document-review.css"):
         css = (STATIC / name).read_text(encoding="utf-8")
         for value in re.findall(r"font-size:\s*([0-9.]+)px", css):
-            assert float(value) >= 13, (name, value)
+            assert float(value) >= 14, (name, value)   # A3: nothing below 14px
     theme = (STATIC / "ui-theme.css").read_text(encoding="utf-8")
-    assert "--fs-caption: 13px;" in theme and "--fs-label: 14px;" in theme and "--fs-body: 16px;" in theme
-    assert "--lh-body: 1.6;" in theme
+    assert "--fs-caption: 14px;" in theme and "--fs-label: 16px;" in theme and "--fs-body: 18px;" in theme
+    assert "--lh-body: 1.7;" in theme
 
 
 def test_area_is_rendered_as_number_then_arabic_unit():

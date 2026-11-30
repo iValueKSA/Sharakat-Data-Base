@@ -134,7 +134,7 @@ def test_future_sync_canonicalizes_master_but_preserves_source_owner_status_and_
     collect(db,sources[0],source_raw)
     master=db.scalars(select(Opportunity)).one()
     source_record=db.scalars(select(SourceOpportunity)).one()
-    assert master.opportunity_owner=="أمانة الأحساء"
+    assert master.opportunity_owner=="أمانة محافظة الأحساء"
     assert master.sector=="أخرى"
     assert master.activity=="أخرى"
     assert master.opportunity_type is None

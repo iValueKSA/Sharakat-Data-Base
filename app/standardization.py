@@ -21,7 +21,7 @@ from .geography import canonical_geography_identity
 
 STANDARDIZATION_VERSION = "21"
 MISSING_LABEL = "قيمة مفقودة"
-OWNER_UNSPECIFIED_LABEL = "غير محدد"
+OWNER_UNSPECIFIED_LABEL = "جهة غير محددة"   # owner decision: empty owners are one unspecified entity
 SECTOR_UNSPECIFIED_LABEL = "غير محدد"
 ACTIVITY_UNSPECIFIED_LABEL = "غير محدد"
 OPPORTUNITY_TYPE_UNSPECIFIED_LABEL = "غير محدد"
@@ -255,12 +255,12 @@ _TECHNICAL_ACTIVITY_ENUMS = {comparison_key(value) for value in (
     "PROCUREMENT_LIKE",
 )}
 _OWNER_ALIASES = {
-    **{comparison_key(x): ("al_ahsa_municipality", "أمانة الأحساء")
+    **{comparison_key(x): ("al_ahsa_municipality", "أمانة محافظة الأحساء")
        for x in ("أمانة الأحساء", "أمانة محافظة الأحساء", "Al Ahsa Municipality")},
     comparison_key("the Ministry of Municipalities"): ("momah", "وزارة البلديات والإسكان"),
 }
-_OWNER_UNSPECIFIED_KEYS = {comparison_key(x) for x in ("غير محدد", "غير محددة", MISSING_LABEL, "N/A", "None", "Unknown")}
-_OWNER_ALIASES[comparison_key("أمانة الأحساء")] = ("al_ahsa_municipality", "أمانة الأحساء")
+_OWNER_UNSPECIFIED_KEYS = {comparison_key(x) for x in ("غير محدد", "غير محددة", "جهة غير محددة", MISSING_LABEL, "N/A", "None", "Unknown")}
+_OWNER_ALIASES[comparison_key("أمانة الأحساء")] = ("al_ahsa_municipality", "أمانة محافظة الأحساء")
 _OWNER_ALIASES[comparison_key("وزارة البلديات والإسكان")] = ("momah", "وزارة البلديات والإسكان")
 _LOCATION_ALIASES = {
     comparison_key(x): ("al_ahsa_governorate", "الأحساء")

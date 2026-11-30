@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import pathlib
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -121,7 +122,9 @@ def test_overview_has_at_most_two_charts_and_top_five_sectors_with_percentages()
     assert overview.count('<section class="panel"') == 2 and 'id="sectorChart"' in overview and 'id="deadlineMonths"' in overview
     js = _static("app.js")
     sector = js[js.index("function renderSectorChart("):js.index("function renderDeadlineMonths(")]
-    assert "slice(0, 5)" in sector and '"قطاعات أخرى"' in sector and "share" in sector
+    assert "AHDA_sectorChartRows" in sector and "share" in sector
+    rows = (pathlib.Path(__file__).resolve().parents[1] / "app" / "static" / "sector-rows.js").read_text(encoding="utf-8")
+    assert '"قطاعات أخرى"' in rows and "maxOthers" in rows
 
 
 def test_analysis_keeps_only_the_approved_widgets_and_follows_the_list_filters():

@@ -103,6 +103,7 @@
   function topWithRemainder(rows, labelText) {
     const source = (rows || []).filter((row) => Number(row.count || 0) > 0).slice();
     if (labelText === "القطاعات") {
+      if (window.AHDA_sectorChartRows) return window.AHDA_sectorChartRows(rows, { maxOthers: 6 });
       if (source.length <= 7) return source;
       const priority = (row) => ["sector:tourism", "sector:agriculture", "sector:logistics", "sector:culture"].includes(row.canonical_id);
       const pinned = source.filter(priority).map((row) => ({ ...row }));

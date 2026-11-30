@@ -38,7 +38,7 @@ def test_confirmed_canonical_dimensions_and_unmapped_values():
     assert canonical_value("sector", "فرصة استثمارية") == "غير محدد"
     assert canonical_id("sector", "فرصة استثمارية") == "sector:unspecified"
     assert canonical_value("activity", "اخرى") == canonical_value("activity", "أخرى")
-    assert canonical_identity("owner", "امانة الاحساء") == {"id": "al_ahsa_municipality", "label": "أمانة الأحساء"}
+    assert canonical_identity("owner", "امانة الاحساء") == {"id": "al_ahsa_municipality", "label": "أمانة محافظة الأحساء"}
     assert canonical_value("owner", "هيئة تطوير الأحساء") != canonical_value("owner", "أمانة الأحساء")
     assert canonical_id("owner", "أمانة تجريبية") != canonical_id("owner", "امانة تجريبية")
     assert canonical_value("activity", "أخرى") != canonical_value("activity", "غير محدد")
@@ -82,7 +82,7 @@ def test_standardize_opportunity_is_idempotent_and_retains_raw_provenance():
     standardized = standardize_opportunity(values, source_key="fixture", source_record=raw)
     again = standardize_opportunity(standardized["values"], source_key="fixture", source_record=raw)
     assert standardized["values"] == again["values"]
-    assert standardized["values"]["opportunity_owner"] == "أمانة الأحساء"
+    assert standardized["values"]["opportunity_owner"] == "أمانة محافظة الأحساء"
     assert standardized["values"]["sector"] == "أخرى"
     assert standardized["values"]["status"] == "Unknown"
     assert standardized["metadata"]["version"] == STANDARDIZATION_VERSION

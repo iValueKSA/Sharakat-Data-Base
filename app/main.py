@@ -28,6 +28,7 @@ from .security import SESSION_COOKIE, SESSION_HOURS, allow_login_attempt, allow_
 from .filter_canonicalization import ACTIVITY_UNSPECIFIED_LABEL, MISSING_LABEL, SECTOR_UNSPECIFIED_LABEL, canonical_id, canonical_value, comparison_key, matching_values, option_labels, group_counts
 from .standardization import OPPORTUNITY_TYPE_UNSPECIFIED_LABEL, INVESTMENT_MODEL_UNSPECIFIED_LABEL
 from .authority_sector import AUTHORITY_SECTOR, authority_label_for
+from .owner_entities import OWNER_ENTITY, canonical_owner_name
 from .geography import AL_AHSA_GOVERNORATE, EASTERN_REGION, canonical_geography_identity, geography_identity_by_id, geography_key, resolve_master_geography
 from .geographic_references import SCOPES as GEOGRAPHIC_SCOPES, evaluate_reference_readiness
 from .geography_flags import geographic_feature_state
@@ -728,7 +729,7 @@ def _opportunity_filter_conditions(db, *, q="", sector="", activity="", sub_acti
     if status: conditions.append(_canonical_filter_condition(db,Opportunity.status,"status",status))
     if source:
         conditions.append(Opportunity.id.in_(select(SourceOpportunity.master_opportunity_id).join(Source,Source.id==SourceOpportunity.source_id).where(Source.source_key==source,SourceOpportunity.master_opportunity_id.is_not(None))))
-    if owner: conditions.append(_canonical_filter_condition(db,Opportunity.opportunity_owner,"owner",owner))
+    if owner: conditions.append(_canonical_filter_condition(db,OWNER_ENTITY,"owner",owner))
     if subsector: conditions.append(_canonical_filter_condition(db,Opportunity.subsector,"subsector",subsector))
     if location:
         conditions.append(_location_filter_condition(db,location))
@@ -1704,7 +1705,7 @@ def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activit
             .order_by(func.count(func.distinct(SourceOpportunity.master_opportunity_id)).desc(),Source.priority)
         ).all()
         by_source=[{"key":key,"name":name,"count":int(count or 0),"share_percent":round((int(count or 0)*100/total),1) if total else 0} for key,name,count in source_count_rows]
-        by_owner=group_counts("owner",db.execute(select(Opportunity.opportunity_owner,func.count(Opportunity.id)).where(Opportunity.id.in_(select(master_subquery.c.id))).group_by(Opportunity.opportunity_owner)).all())[:10]
+        by_owner=group_counts("owner",db.execute(select(OWNER_ENTITY,func.count(Opportunity.id)).where(Opportunity.id.in_(select(master_subquery.c.id))).group_by(OWNER_ENTITY)).all())[:10]
         confirmed_geo_ids=_confirmed_location_master_ids(db)
         by_location=group_counts("location",db.execute(select(location_value,func.count(Opportunity.id)).where(Opportunity.id.in_(select(master_subquery.c.id)),Opportunity.id.in_(confirmed_geo_ids or [-1])).group_by(location_value)).all())[:12]
         # The request session can be rebound in tests or auxiliary contexts;
@@ -1780,7 +1781,7 @@ def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activit
         last_update=latest_successful_sync(db)
         sectors,_,sector_ids=_canonical_option_data(db,AUTHORITY_SECTOR,"sector")
         statuses,_,status_ids=_canonical_option_data(db,Opportunity.status,"status")
-        owners,_,owner_ids=_canonical_option_data(db,Opportunity.opportunity_owner,"owner")
+        owners,_,owner_ids=_canonical_option_data(db,OWNER_ENTITY,"owner")
         locations,location_counts,location_ids,location_hierarchy=_location_option_data(db)
         types,_,type_ids=_canonical_option_data(db,Opportunity.opportunity_type,"opportunity_type")
         activities,_,activity_ids=_canonical_option_data(db,Opportunity.activity,"activity")
@@ -2872,7 +2873,7 @@ def _workbench_detail(db, item:dict, *, include_raw:bool=False):
         master=db.get(Opportunity,master_id)
         if master:
             masters.append({"id":master.id,"canonical_id":master.canonical_id,"title":master.title_ar,"status":master.status,
-                "owner":master.opportunity_owner,"publisher":None,"publication_platform":master.primary_publication_platform,"sector":authority_label_for(master),"source_sector":canonical_value("sector",master.sector),
+                "owner":canonical_owner_name(master.opportunity_owner),"owner_source":master.opportunity_owner,"publisher":None,"publication_platform":master.primary_publication_platform,"sector":authority_label_for(master),"source_sector":canonical_value("sector",master.sector),
                 "activity":master.activity,"sub_activity":master.sub_activity,"location":master.location_description,
                 "city":master.city,"district":master.district,"latitude":master.latitude,"longitude":master.longitude,
                 "area":master.land_area_sqm,"area_unit":"m²" if master.land_area_sqm is not None else None,
@@ -3685,6 +3686,24 @@ def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_a
                 chunk=io.StringIO();csv.writer(chunk).writerow([spreadsheet_safe(v) for v in values]);yield chunk.getvalue()
     return StreamingResponse(generate(),media_type="text/csv; charset=utf-8",headers={"Content-Disposition":"attachment; filename=al-ahsa-opportunities.csv"})
 
+@app.get("/api/export/dashboard.xlsx")
+def export_dashboard_workbook(request:Request):
+    """Dashboard workbook (Deliverable 2): admin or analyst only. Anonymous requests get 401."""
+    identity=user_for_session(request.cookies.get(SESSION_COOKIE))
+    if not identity:
+        raise HTTPException(401,"Authentication required")
+    if identity.get("role") not in ("admin","analyst"):
+        raise HTTPException(403,"Insufficient permissions")
+    from zoneinfo import ZoneInfo
+    from .dashboard_workbook import build as build_dashboard_workbook
+    riyadh=ZoneInfo("Asia/Riyadh")
+    with SessionLocal() as db:
+        last_sync=latest_successful_sync(db)
+        content=build_dashboard_workbook(db,now_label=datetime.now(riyadh).strftime("%Y/%m/%d %H:%M"),
+            last_update_label=last_sync.astimezone(riyadh).strftime("%Y/%m/%d %H:%M") if last_sync else "غير متوفر")
+    return Response(content=content,media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition":"attachment; filename=ahda-dashboard.xlsx","Cache-Control":"no-store"})
+
 @app.get("/api/export.xlsx")
 def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str=""):
     try:
@@ -3782,7 +3801,7 @@ def filters():
     with SessionLocal() as db:
         sectors,sector_counts,sector_ids=_canonical_option_data(db,AUTHORITY_SECTOR,"sector")
         statuses,status_counts,status_ids=_canonical_option_data(db,Opportunity.status,"status")
-        owners,owner_counts,owner_ids=_canonical_option_data(db,Opportunity.opportunity_owner,"owner")
+        owners,owner_counts,owner_ids=_canonical_option_data(db,OWNER_ENTITY,"owner")
         locations,location_counts,location_ids,location_hierarchy=_location_option_data(db)
         types,type_counts,type_ids=_canonical_option_data(db,Opportunity.opportunity_type,"opportunity_type")
         activities,activity_counts,activity_ids=_canonical_option_data(db,Opportunity.activity,"activity")
@@ -3868,4 +3887,4 @@ def opp_json(o, geography=None):
     for r in o.source_records:
         link=resolve_source_link(r,r.source)
         sources.append({"name":r.source.source_name_ar,"publication_platform":r.source.source_name_ar,"publishing_entity":source_publishing_entity(r),"source_operator":r.source.organization_name,"url":link["url"],"historical_url":link["historical_url"],"checked_url":link["checked_url"],"link_health":link["link_health"],"link_checked_at":link["checked_at"],"url_repaired":link["url_repaired"],"key":r.source.source_key,"source_external_id":r.source_opportunity_id,"title":r.source_title,"raw_location":r.raw_location,"raw_status":r.raw_status,"canonical_status":canonical_value("status",r.canonical_status),"status_review_flags":((((r.standardized_data_json or {}).get("fields") or {}).get("status") or {}).get("review_flags") or []),"project_stage":(r.raw_data_json or {}).get("project_stage"),"investment_model":((((r.standardized_data_json or {}).get("fields") or {}).get("investment_model") or {}).get("canonical_label") if (((r.standardized_data_json or {}).get("fields") or {}).get("investment_model") or {}).get("mapping_status") == "MAPPED" else None),"qualification_reason":(r.raw_data_json or {}).get("qualification_reason"),"location_scope":(r.raw_data_json or {}).get("location_scope"),"opportunity_locations":[x.location_name for x in r.opportunity_locations] or (r.raw_data_json or {}).get("opportunity_locations",[])})
-    return {**_kind_fields(o),"id":o.id,"canonical_id":o.canonical_id,"title":o.title_ar,"owner":canonical_value("owner",o.opportunity_owner),"sector":authority_label_for(o),"source_sector":canonical_value("sector",o.sector),"activity":canonical_value("activity",o.activity),"sub_activity":canonical_value("sub_activity",o.sub_activity) if o.sub_activity else None,"subsector":canonical_value("subsector",o.subsector) if o.subsector else None,"type":canonical_value("opportunity_type",o.opportunity_type),"investment_model":canonical_value("investment_model",o.investment_model),"asset_facility_types":asset_types,"asset_facility_type":(" | ".join(item["label"] for item in asset_types) if asset_types else ASSET_FACILITY_TYPE_MISSING_LABEL),"city":display_city,"location":o.location_description if confirmed else None,"geography":{**geography,"status_ar":location_status_ar},"area":o.land_area_sqm,"area_unit":"m²" if o.land_area_sqm is not None else None,"investment_value":o.investment_value,"currency":o.currency if o.investment_value is not None else None,"duration":o.contract_duration_years,"duration_unit":"year" if o.contract_duration_years is not None else None,"deadline":o.submission_deadline,"status":canonical_status,"lifecycle_status":lifecycle_status(o.status),"reference":o.reference_number,"source_facts":source_fact_summary(o),"sources":sources,"source_count":len(o.source_records),"confidence":o.location_confidence_score,"first_seen":dt(o.first_seen_at),"updated_at":dt(o.last_updated_at)}
+    return {**_kind_fields(o),"id":o.id,"canonical_id":o.canonical_id,"title":o.title_ar,"owner":canonical_value("owner",canonical_owner_name(o.opportunity_owner)),"owner_source":o.opportunity_owner,"sector":authority_label_for(o),"source_sector":canonical_value("sector",o.sector),"activity":canonical_value("activity",o.activity),"sub_activity":canonical_value("sub_activity",o.sub_activity) if o.sub_activity else None,"subsector":canonical_value("subsector",o.subsector) if o.subsector else None,"type":canonical_value("opportunity_type",o.opportunity_type),"investment_model":canonical_value("investment_model",o.investment_model),"asset_facility_types":asset_types,"asset_facility_type":(" | ".join(item["label"] for item in asset_types) if asset_types else ASSET_FACILITY_TYPE_MISSING_LABEL),"city":display_city,"location":o.location_description if confirmed else None,"geography":{**geography,"status_ar":location_status_ar},"area":o.land_area_sqm,"area_unit":"m²" if o.land_area_sqm is not None else None,"investment_value":o.investment_value,"currency":o.currency if o.investment_value is not None else None,"duration":o.contract_duration_years,"duration_unit":"year" if o.contract_duration_years is not None else None,"deadline":o.submission_deadline,"status":canonical_status,"lifecycle_status":lifecycle_status(o.status),"reference":o.reference_number,"source_facts":source_fact_summary(o),"sources":sources,"source_count":len(o.source_records),"confidence":o.location_confidence_score,"first_seen":dt(o.first_seen_at),"updated_at":dt(o.last_updated_at)}

@@ -329,9 +329,9 @@ function renderSectorChart(sectors, available) {
   const counted = sectors.reduce((sum, row) => sum + Number(row.count || 0), 0);
   const total = Number(available || counted);
   const ranked = [...sectors].sort((a, b) => Number(b.count || 0) - Number(a.count || 0));
-  const top = ranked.slice(0, 5), restCount = ranked.slice(5).reduce((sum, row) => sum + Number(row.count || 0), 0);
+  const chartRows = window.AHDA_sectorChartRows ? window.AHDA_sectorChartRows(ranked, { maxOthers: 4 }) : ranked.slice(0, 5);
   const unclassified = Math.max(0, total - counted);
-  const rows = [...top.map(row => [sectorLabel(row.name), Number(row.count || 0)]), ...(restCount ? [["قطاعات أخرى", restCount]] : []), ...(unclassified ? [["بدون تصنيف قطاعي", unclassified]] : [])];
+  const rows = [...chartRows.map(row => [row.aggregate ? row.name : sectorLabel(row.name), Number(row.count || 0)]), ...(unclassified ? [["بدون تصنيف قطاعي", unclassified]] : [])];
   $("sectorChart").innerHTML = rows.length ? rows.map(([label, count]) => {
     const share = total ? count / total * 100 : 0;
     return `<div class="sector-item"><span>${safe(label)}</span><b>${Number(count).toLocaleString("en-US-u-nu-latn")} · ${share.toLocaleString("en-US-u-nu-latn", { maximumFractionDigits: 1 })}%</b><div class="sector-line"><span style="width:${Math.max(4, share)}%"></span></div></div>`;
