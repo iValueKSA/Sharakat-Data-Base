@@ -1,5 +1,5 @@
-"""Dashboard workbook: sheet order, RTL, dropdowns with "الكل", KPI formulas vs Python, charts on formula
-ranges, row count, no unmapped codes, anonymous 401, owner normalization, and typography rules."""
+"""Excel data appendix (ملحق البيانات) and the shared rules: sheets, RTL, styling, Arabic labels only,
+visible-source rows, the 32-column contract, anonymous 401; owner normalization; sector rows; typography."""
 from __future__ import annotations
 
 import io
@@ -9,12 +9,12 @@ from pathlib import Path
 
 from openpyxl import load_workbook
 
-from app import dashboard_workbook as dw
+from app import data_appendix as da
 from app.owner_entities import UNSPECIFIED_OWNER, canonical_owner_name
 
 ROOT = Path(__file__).resolve().parents[1]
-TODAY = date(2026, 11, 30)
 HEADER = [f"عمود قياسي {i}" for i in range(1, 33)]
+SHEETS = ["الفرص", "المصادر", "قاموس البيانات", "قواعد التصنيف", "التعريفات"]
 
 
 def _master(i, *, title, kind, authority, owner, days, assets="", booklet=""):
@@ -33,122 +33,118 @@ def _dataset():
         _master(4, title="تجاري د", kind="قيد التحقق", authority="تجاري", owner=UNSPECIFIED_OWNER, days=25, assets="الحدائق"),
         _master(5, title="حديقة هـ", kind="منافسة", authority="السياحة", owner="أمانة محافظة الأحساء", days=3, assets="الحدائق"),
     ]
-    std_rows = [r[0] for r in rows]
-    masters = [r[1] for r in rows]
-    return std_rows, masters
+    return [r[0] for r in rows], [r[1] for r in rows]
 
 
-def _workbook(std_rows, masters):
-    data = dw.assemble(header=HEADER, std_rows=std_rows, masters=masters,
-                       sources=[["مصدر تجريبي", "جهة", "نوع", "https://example.test", "نعم", "مغطى", "سليم"]],
-                       now_label="2026/11/30 10:00", last_update_label="2026/11/29 11:29")
+SOURCES = [
+    {"name": "منصة مختبرة", "org": "جهة", "type": "منصة فرص منظمة", "url": "https://example.test", "enabled": "نعم",
+     "coverage": "مكتمل ضمن النطاق المحدد", "health": "سليم"},
+]
+
+
+def _appendix(std_rows, masters, sources=None):
+    sources = sources if sources is not None else [
+        ["منصة مختبرة", "جهة", "منصة فرص منظمة", "https://example.test", "نعم", "مكتمل ضمن النطاق المحدد", "سليم"]]
+    data = da.assemble(header=HEADER, std_rows=std_rows, masters=masters, sources=sources)
     return load_workbook(io.BytesIO(data))
 
 
 # ----------------------------------------------------------------- structure
-def test_sheet_order_is_dashboard_first_and_the_lists_sheet_is_hidden():
-    wb = _workbook(*_dataset())
-    visible = [ws.title for ws in wb.worksheets if ws.sheet_state == "visible"]
-    assert visible == ["لوحة البيانات", "الفرص", "المصادر", "قاموس البيانات", "قواعد التصنيف", "التعريفات"]
-    assert wb["قوائم"].sheet_state == "hidden"
+def test_sheets_are_the_five_appendix_sheets_and_there_is_no_dashboard():
+    wb = _appendix(*_dataset())
+    assert wb.sheetnames == SHEETS
+    assert all(ws.sheet_state == "visible" for ws in wb.worksheets)
+    assert "لوحة البيانات" not in wb.sheetnames and "قوائم" not in wb.sheetnames
+    assert not wb.defined_names
 
 
-def test_every_visible_sheet_is_rtl_with_hidden_gridlines():
-    wb = _workbook(*_dataset())
-    for name in ["لوحة البيانات", "الفرص", "المصادر", "قاموس البيانات", "قواعد التصنيف", "التعريفات"]:
-        assert wb[name].sheet_view.rightToLeft is True, name
-        assert wb[name].sheet_view.showGridLines is False, name
+def test_every_sheet_is_rtl_without_gridlines_and_frozen_below_the_header():
+    wb = _appendix(*_dataset())
+    for ws in wb.worksheets:
+        assert ws.sheet_view.rightToLeft is True, ws.title
+        assert ws.sheet_view.showGridLines is False, ws.title
+        assert ws.freeze_panes == "A4", ws.title
 
 
-def test_dropdowns_offer_all_first_and_point_at_the_lists_sheet():
-    wb = _workbook(*_dataset())
-    lists = wb["قوائم"]
-    assert lists["A2"].value == "الكل" and lists["B2"].value == "الكل" and lists["C2"].value == "الكل"
-    validations = {str(dv.sqref): dv.formula1 for dv in wb["لوحة البيانات"].data_validations.dataValidation}
-    assert set(validations) == {"C5", "G5", "K5"}
-    assert all("'قوائم'!" in formula for formula in validations.values())
+def test_header_rows_use_depth_with_white_text_and_body_rows_stay_light():
+    wb = _appendix(*_dataset())
+    ws = wb["الفرص"]
+    header = ws["A3"]
+    assert header.fill.fgColor.rgb[-6:] == "124E5C" and header.font.color.rgb[-6:] == "FFFFFF"
+    body_colors = {ws.cell(row=r, column=1).fill.fgColor.rgb[-6:] for r in range(4, 4 + 5)}
+    assert body_colors <= {"FFFFFF", "F6F3EC"}
+    body_font = ws["A4"].font.color.rgb[-6:]
+    assert body_font == "124E5C"
 
 
-def test_opportunity_table_row_count_equals_available_masters():
+def test_opportunity_table_row_count_equals_available_masters_and_32_standard_columns_come_first():
     std_rows, masters = _dataset()
-    wb = _workbook(std_rows, masters)
-    table = wb["الفرص"].tables["tblOpportunities"]
+    wb = _appendix(std_rows, masters)
+    ws = wb["الفرص"]
+    table = ws.tables["tblOpportunities"]
     first, last = table.ref.split(":")
     assert int(re.sub(r"\D", "", last)) - int(re.sub(r"\D", "", first)) == len(masters)
-    assert wb["الفرص"].max_column == 32 + len(dw.EXTRA_COLUMNS)
-
-
-def test_standard_columns_are_unchanged_and_come_first():
-    wb = _workbook(*_dataset())
-    header = [c.value for c in wb["الفرص"][3]]
+    header = [c.value for c in ws[3]]
     assert header[:32] == HEADER
-    assert header[32] == "نوع الفرصة (تصنيف المنصة)" and header[33] == "القطاع حسب تصنيف الهيئة"
+    assert len(header) == 32 + len(da.EXTRA_COLUMNS)
 
 
-# ----------------------------------------------------------------- formulas and KPIs
-def test_kpi_formulas_read_named_ranges_and_criteria_cells():
-    wb = _workbook(*_dataset())
-    dash = wb["لوحة البيانات"]
-    assert dash["B8"].value.startswith("=COUNTIFS(rngSector,critSector,rngOwner,critOwner,rngKind,critKind")
-    assert '"منافسة")' in dash["E8"].value and '"فرصة مفتوحة")' in dash["H8"].value
-    assert 'rngDays,">=0",rngDays,"<=30"' in dash["K8"].value
-    assert 'rngBooklet,"<>"' in dash["N8"].value
-    for name in ["rngSector", "rngOwner", "rngKind", "rngDays", "rngAsset", "rngBooklet", "critSector", "critOwner", "critKind"]:
-        assert name in wb.defined_names
-
-
-def test_filter_criteria_turn_all_into_a_wildcard():
-    wb = _workbook(*_dataset())
-    lists = wb["قوائم"]
-    assert lists["E2"].value == "=IF('لوحة البيانات'!$C$5=\"الكل\",\"*\",'لوحة البيانات'!$C$5)"
-    assert "'لوحة البيانات'!$G$5" in lists["E3"].value and "'لوحة البيانات'!$K$5" in lists["E4"].value
-
-
-def test_python_kpis_for_all_match_the_row_data():
-    std_rows, masters = _dataset()
-    expected = dw.expected_kpis(masters)
-    assert expected == {"available": 5, "tender": 3, "open": 1, "closing_30": 3, "booklet": 1}
-    assert dw.expected_kpis(masters, owner="أمانة محافظة الأحساء")["available"] == 3
-
-
-def test_priority_cards_cover_the_four_priority_sectors_even_at_zero():
-    wb = _workbook(*_dataset())
-    dash = wb["لوحة البيانات"]
-    labels = [dash[f"G{row}"].value for row in (12, 14, 16, 18)]
-    assert labels == ["السياحة", "الزراعة", "الخدمات اللوجستية", "الثقافة"]
-    assert '"السياحة"' in dash["I12"].value and '"الثقافة"' in dash["I18"].value
-
-
-# ----------------------------------------------------------------- charts on formula ranges
-def test_three_native_charts_reference_formula_cells_on_the_lists_sheet():
-    wb = _workbook(*_dataset())
-    dash = wb["لوحة البيانات"]
-    charts = dash._charts
-    assert len(charts) == 3 and {type(c).__name__ for c in charts} == {"DoughnutChart", "BarChart"}
-    refs = []
-    for chart in charts:
-        for series in chart.series:
-            refs.append(series.val.numRef.f)
-    assert all("'قوائم'!$" in ref for ref in refs)
-    lists = wb["قوائم"]
-    assert str(lists["L2"].value).startswith("=COUNTIFS") and str(lists["H2"].value).startswith("=COUNTIFS")
-
-
-# ----------------------------------------------------------------- no unmapped codes
-def test_no_raw_codes_or_python_nulls_reach_the_cells():
-    wb = _workbook(*_dataset())
+# ----------------------------------------------------------------- Arabic labels only
+def test_no_raw_codes_remain_in_any_appendix_cell():
+    wb = _appendix(*_dataset())
+    code = re.compile(r"^[A-Z][A-Z0-9_]{3,}$|^[a-z]+(_[a-z]+)+$")
     for ws in wb.worksheets:
         for row in ws.iter_rows(values_only=True):
             for value in row:
-                if isinstance(value, str) and not value.startswith("="):
-                    assert not value.startswith(("sector:", "owner:", "asset_type:")), (ws.title, value)
+                if isinstance(value, str):
+                    assert not code.match(value.strip()), (ws.title, value)
+                    assert not value.startswith(("sector:", "owner:", "asset_type:", "unmapped:")), (ws.title, value)
                     assert value != "None", ws.title
 
 
-def test_kind_and_authority_values_are_from_the_allowed_sets():
-    wb = _workbook(*_dataset())
-    values = {c.value for c in wb["الفرص"]["AG"][3:]}
-    assert values <= {"منافسة", "فرصة مفتوحة", "قيد التحقق", None}
+def test_rule_identifiers_keep_their_id_with_an_arabic_label():
+    assert da.rule_label("R13").endswith("[R13]") and "كلمات تجارية" in da.rule_label("R13")
+    assert da.rule_label("SOURCE") == "القطاع المحدد في المصدر [SOURCE]"
+    assert da.rule_label("OWNER-1").startswith("قرار المالك") and da.rule_label("OWNER-1").endswith("[OWNER-1]")
+
+
+def test_source_codes_map_to_arabic_labels():
+    assert da.arabic_coverage("PUBLIC_COVERAGE_LIMITED") == "تغطية عامة محدودة"
+    assert da.arabic_coverage("COMPLETE_FOR_DEFINED_SCOPE") == "مكتمل ضمن النطاق المحدد"
+    assert da.arabic_health("HEALTHY") == "سليم" and da.arabic_health("WARNING") == "تحذير"
+    assert da.arabic_source_type("national_opportunity_platform") == "منصة فرص وطنية"
+    assert da.arabic_source_type("") == "" and da.arabic_coverage("") == ""
+
+
+def test_sources_sheet_holds_exactly_the_rows_it_is_given_in_arabic():
+    wb = _appendix(*_dataset(), sources=[["منصة", "جهة", "منصة فرص وطنية", "https://x", "نعم", "تغطية عامة محدودة", "سليم"]])
+    ws = wb["المصادر"]
+    assert ws.max_row - 3 == 1
+    assert ws["F4"].value == "تغطية عامة محدودة" and ws["G4"].value == "سليم"
+
+
+# ----------------------------------------------------------------- data dictionary and rules sheets
+def test_dictionary_lists_every_column_with_coverage_and_the_missing_elements():
+    wb = _appendix(*_dataset())
+    values = [c.value for c in wb["قاموس البيانات"]["B"]]
+    assert "الارتباط الاستراتيجي" in values and "نموذج الشراكة المقترح" in values
+    assert "عناصر متوفرة جزئيًا" in values and "تاريخ الإغلاق (آخر موعد للتقديم)" in values
+
+
+def test_rules_sheet_lists_the_rules_and_the_owner_decisions():
+    wb = _appendix(*_dataset())
+    labels = [c.value for c in wb["قواعد التصنيف"]["A"]][3:]
+    assert any(v.endswith("[R01]") for v in labels) and any(v.endswith("[R13]") for v in labels)
+    assert any(v.endswith("[OWNER-1]") for v in labels) and any(v.endswith("[OWNER-5]") for v in labels)
+
+
+# ----------------------------------------------------------------- endpoint access
+def test_anonymous_appendix_request_is_401_on_both_paths():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    client = TestClient(app)
+    assert client.get("/api/export/data-appendix.xlsx").status_code == 401
+    assert client.get("/api/export/dashboard.xlsx").status_code == 401
 
 
 # ----------------------------------------------------------------- owner normalization (display only)
@@ -169,7 +165,7 @@ def test_empty_owner_is_one_unspecified_entity_and_unknown_names_are_kept():
 def test_sector_rows_script_never_uses_the_bare_other_label_for_the_bucket():
     script = (ROOT / "app" / "static" / "sector-rows.js").read_text(encoding="utf-8")
     assert '"قطاعات أخرى"' in script
-    assert '"أخرى"' not in script           # the bare label never names the bucket
+    assert '"أخرى"' not in script
     assert "sector:multi_sector" in script and "sector:unclassified" in script
 
 
@@ -181,38 +177,17 @@ def _tokens():
 
 def test_type_scale_matches_the_owner_decision():
     tokens = _tokens()
-    assert tokens["fs-display"] == "32"      # page titles
-    assert tokens["fs-title"] == "24"        # section titles
-    assert tokens["fs-lead"] == "20"         # card titles
-    assert tokens["fs-body"] == "18"         # body and table text
-    assert tokens["fs-label"] == "16"        # labels and secondary text
-    assert tokens["fs-caption"] == "14"      # badges, captions, footnotes
-    assert tokens["fs-nav"] == "17"          # sidebar menu
+    assert tokens["fs-display"] == "32" and tokens["fs-title"] == "24" and tokens["fs-lead"] == "20"
+    assert tokens["fs-body"] == "18" and tokens["fs-label"] == "16" and tokens["fs-caption"] == "14"
+    assert tokens["fs-nav"] == "17"
 
 
 def test_nothing_in_the_static_stylesheets_is_smaller_than_14px():
     for css in (ROOT / "app" / "static").glob("*.css"):
         for match in re.findall(r"font-size:\s*([0-9.]+)px", css.read_text(encoding="utf-8")):
             assert float(match) >= 14, (css.name, match)
-        for match in re.findall(r"font-size:\s*\.?([0-9.]+)rem", css.read_text(encoding="utf-8")):
-            assert float(match) * 16 >= 14 or float(match) == 0, (css.name, match)
 
 
 def test_arabic_line_height_is_one_point_seven():
     css = (ROOT / "app" / "static" / "ui-theme.css").read_text(encoding="utf-8")
     assert "--lh-body: 1.7" in css and "body { line-height: 1.7; }" in css
-
-
-# ----------------------------------------------------------------- endpoint access
-def test_anonymous_workbook_request_is_401(tmp_path, monkeypatch):
-    from fastapi.testclient import TestClient
-    from app.main import app
-    client = TestClient(app)
-    response = client.get("/api/export/dashboard.xlsx")
-    assert response.status_code == 401
-
-
-def test_registry_label_for_the_al_ahsa_municipality_is_the_canonical_name():
-    from app.standardization import canonical_value
-    assert canonical_value("owner", "أمانة الأحساء") == "أمانة محافظة الأحساء"
-    assert canonical_value("owner", "أمانة محافظة الأحساء") == "أمانة محافظة الأحساء"

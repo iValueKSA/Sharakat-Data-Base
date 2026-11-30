@@ -193,7 +193,7 @@ function setUserLabel() {
   if (!state.user) closeAccountMenu();
 }
 
-const pageNames = { overview: "نظرة عامة", opportunities: "الفرص الاستثمارية", sources: "المصادر", review: "المراجعة", alerts: "التنبيهات", admin: "الإدارة" };
+const pageNames = { overview: "نظرة عامة", opportunities: "الفرص الاستثمارية", sources: "المصادر", review: "المراجعة", alerts: "التنبيهات", admin: "إعدادات المنصة" };
 // Old views now live inside the four pages (or in the admin pages). Old links keep working through these redirects.
 const ROUTE_ALIASES = { "data-dashboard": ["opportunities", "analysis"], activity: ["sources", "log"], documents: ["review", "documents"] };
 const PAGE_TABS = { opportunities: ["list", "analysis"], sources: ["sources", "log"], review: ["data", "documents"] };
@@ -226,6 +226,7 @@ function view(name, tab) {
   if (name === "review") { if (active === "documents") window.loadDocumentReview?.(); else loadReview(); }
   if (name === "alerts") loadAlerts();
   if (name === "admin") loadAdmin();
+  if (name === "executive") mountExecutive();
 }
 document.querySelectorAll("[data-tab-link]").forEach(button => button.addEventListener("click", () => view(button.dataset.tabLink, button.dataset.tabName)));
 document.querySelectorAll(".nav-item").forEach(button => button.addEventListener("click", () => view(button.dataset.view)));
@@ -790,7 +791,15 @@ async function loadAlerts() {
   } catch (error) { toast(error.message); }
 }
 
+function mountExecutive() {
+  const root = $("executiveRoot");
+  if (!root || root.dataset.mounted || !window.AHDAExecutive) return;
+  root.dataset.mounted = "1";
+  window.AHDAExecutive.mount(root, { mode: "live" }).catch(() => { root.dataset.mounted = ""; });
+}
+
 async function loadAdmin() {
+  api("/api/sources?scope=all").then(all => { const hidden = all.filter(source => source.al_ahsa_scope && !source.al_ahsa_scope.visible); $("hiddenSourcesList").innerHTML = hidden.length ? hidden.map(source => `<div class="admin-metric"><span>${safe(source.name)}</span><b>${safe(source.al_ahsa_scope.reason)} · مساهمات: ${Number(source.al_ahsa_scope.ever_masters).toLocaleString("en-US-u-nu-latn")}</b></div>`).join("") : "<div>لا توجد مصادر مخفية.</div>"; }).catch(() => {});
   try {
     const [system, schedules, users, dq] = await Promise.all([api("/api/admin/system-status"), api("/api/admin/schedules"), api("/api/admin/users"), api("/api/admin/data-quality/latest")]);
     const labels = { api: "واجهة المنصة", database: "قاعدة البيانات", redis: "قائمة المهام", workers: "العاملون", scheduler: "الجدولة", queue_depth: "مهام بالانتظار", database_size_bytes: "حجم قاعدة البيانات", raw_observations: "سجلات المصدر", sync_jobs: "عمليات المزامنة", attachments_size_bytes: "حجم المرفقات", pool: "اتصالات قاعدة البيانات", last_backup: "آخر نسخة احتياطية" };

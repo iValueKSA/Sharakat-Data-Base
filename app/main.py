@@ -2280,7 +2280,14 @@ def opportunity_detail(opportunity_id:int):
         return data
 
 @app.get("/api/sources")
-def sources():
+def sources(request:Request, scope:str="al_ahsa"):
+    """Sources for Al-Ahsa (default). scope=all lists every source with its visibility; admins only."""
+    if scope not in ("al_ahsa","all"): raise HTTPException(422,"نطاق المصادر غير صالح")
+    if scope=="all":
+        identity=user_for_session(request.cookies.get(SESSION_COOKIE))
+        if not identity: raise HTTPException(401,"Authentication required")
+        if identity.get("role")!="admin": raise HTTPException(403,"Insufficient permissions")
+    from .source_scope import visibility
     with SessionLocal() as db:
         multi_source_ids=select(SourceOpportunity.master_opportunity_id).where(SourceOpportunity.master_opportunity_id.is_not(None)).group_by(SourceOpportunity.master_opportunity_id).having(func.count(func.distinct(SourceOpportunity.source_id))>1).subquery()
         from .source_freshness import evaluate_source_jobs
@@ -2296,7 +2303,12 @@ def sources():
             matches=db.scalar(select(func.count(func.distinct(SourceOpportunity.master_opportunity_id))).where(SourceOpportunity.source_id==source.id,SourceOpportunity.master_opportunity_id.in_(select(multi_source_ids.c.master_opportunity_id)))) or 0
             content_change=db.scalar(select(func.max(ChangeHistory.detected_at)).where(ChangeHistory.source_id==source.id))
             freshness=evaluate_source_jobs(source,jobs_by_source.get(source.id,[]),now=now,last_content_change=content_change)
+            ever=db.scalar(select(func.count(func.distinct(SourceOpportunity.master_opportunity_id))).where(
+                SourceOpportunity.source_id==source.id,SourceOpportunity.master_opportunity_id.is_not(None))) or 0
+            scope_info=visibility(source.source_key,ever)
+            if scope=="al_ahsa" and not scope_info["visible"]: continue
             item=source_json(source,count,latest,matches,freshness)
+            item["al_ahsa_scope"]={**scope_info,"ever_masters":ever}
             # Opportunities from this source that the caller may see under the archive rule.
             item["available_count"]=db.scalar(select(func.count(func.distinct(Opportunity.id))).join(
                 SourceOpportunity,SourceOpportunity.master_opportunity_id==Opportunity.id).where(
@@ -3686,23 +3698,66 @@ def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_a
                 chunk=io.StringIO();csv.writer(chunk).writerow([spreadsheet_safe(v) for v in values]);yield chunk.getvalue()
     return StreamingResponse(generate(),media_type="text/csv; charset=utf-8",headers={"Content-Disposition":"attachment; filename=al-ahsa-opportunities.csv"})
 
+@app.get("/api/executive")
+def executive_summary_api(request:Request,sector:str="",owner:str="",kind:str=""):
+    """Executive summary for the filters (any signed-in role). Numbers come from app/executive_summary.py."""
+    identity=user_for_session(request.cookies.get(SESSION_COOKIE))
+    if not identity: raise HTTPException(401,"Authentication required")
+    from zoneinfo import ZoneInfo
+    from .dashboard_workbook import gather
+    from .executive_summary import summarize, ALL
+    from .status_lifecycle import local_today
+    riyadh=ZoneInfo("Asia/Riyadh")
+    today=local_today()
+    with SessionLocal() as db:
+        rows=gather(db,today=today)
+        last_sync=latest_successful_sync(db)
+    summary=summarize(rows,sector=sector or ALL,owner=owner or ALL,kind=kind or ALL)
+    options={"sector":[ALL]+sorted({r["authority"] for r in rows if r["authority"]}),
+             "owner":[ALL]+sorted({r["owner"] for r in rows if r["owner"]}),
+             "kind":[ALL]+sorted({r["kind"] for r in rows if r["kind"]})}
+    return {**summary,"options":options,"as_of":today.isoformat(),
+            "last_update":last_sync.isoformat() if last_sync else None,
+            "last_update_display":last_sync.astimezone(riyadh).strftime("%Y/%m/%d %H:%M") if last_sync else "غير متوفر"}
+
+@app.get("/api/export/executive.html")
+def export_executive_html(request:Request):
+    """Single-file executive dashboard (admin or analyst). Anonymous requests get 401."""
+    identity=user_for_session(request.cookies.get(SESSION_COOKIE))
+    if not identity: raise HTTPException(401,"Authentication required")
+    if identity.get("role") not in ("admin","analyst"): raise HTTPException(403,"Insufficient permissions")
+    from zoneinfo import ZoneInfo
+    from .dashboard_workbook import gather
+    from .executive_export import build_html
+    from .executive_summary import rows_for_snapshot
+    from .status_lifecycle import local_today
+    riyadh=ZoneInfo("Asia/Riyadh")
+    today=local_today()
+    with SessionLocal() as db:
+        rows=rows_for_snapshot(gather(db,today=today))
+        last_sync=latest_successful_sync(db)
+    last_display=last_sync.astimezone(riyadh).strftime("%Y/%m/%d %H:%M") if last_sync else "غير متوفر"
+    html=build_html(rows,as_of=today.isoformat(),last_update=last_display)
+    return Response(content=html,media_type="text/html; charset=utf-8",
+        headers={"Content-Disposition":"attachment; filename=ahda-executive-dashboard.html","Cache-Control":"no-store"})
+
+@app.get("/api/export/data-appendix.xlsx")
 @app.get("/api/export/dashboard.xlsx")
-def export_dashboard_workbook(request:Request):
-    """Dashboard workbook (Deliverable 2): admin or analyst only. Anonymous requests get 401."""
+def export_data_appendix(request:Request):
+    """Excel data appendix (ملحق البيانات). The old dashboard path stays as an alias. Admin or analyst only; anonymous gets 401."""
     identity=user_for_session(request.cookies.get(SESSION_COOKIE))
     if not identity:
         raise HTTPException(401,"Authentication required")
     if identity.get("role") not in ("admin","analyst"):
         raise HTTPException(403,"Insufficient permissions")
     from zoneinfo import ZoneInfo
-    from .dashboard_workbook import build as build_dashboard_workbook
+    from .data_appendix import build as build_appendix
     riyadh=ZoneInfo("Asia/Riyadh")
     with SessionLocal() as db:
         last_sync=latest_successful_sync(db)
-        content=build_dashboard_workbook(db,now_label=datetime.now(riyadh).strftime("%Y/%m/%d %H:%M"),
-            last_update_label=last_sync.astimezone(riyadh).strftime("%Y/%m/%d %H:%M") if last_sync else "غير متوفر")
+        content=build_appendix(db)
     return Response(content=content,media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition":"attachment; filename=ahda-dashboard.xlsx","Cache-Control":"no-store"})
+        headers={"Content-Disposition":"attachment; filename=ahda-data-appendix.xlsx","Cache-Control":"no-store"})
 
 @app.get("/api/export.xlsx")
 def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str=""):

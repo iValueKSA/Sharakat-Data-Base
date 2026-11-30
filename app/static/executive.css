@@ -1,0 +1,92 @@
+/* Executive dashboard (لوحة العرض التنفيذي). Brand: AHDA Brandguide 2025 v1.0 colors only.
+ * Depth #124E5C · Bisht Hasawy #C39853 · Sea #378AA4 · Oasis #006E61 · Lomy #58A645 · Qara #9B7A5A
+ * Jass #D1CBBD · Red Rice #AC1F25 · Red Bread #80192E · Tbina #989899 · white · light #F6F3EC (from Jass).
+ * Contrast: white small text only on Depth, Oasis, Red Rice and Red Bread; Sea, Lomy and Bisht only as
+ * bands, borders or numbers >= 24px on light tiles; body and small text on light tiles is Depth.
+ */
+:root {
+  --ex-depth: #124E5C; --ex-bisht: #C39853; --ex-sea: #378AA4; --ex-oasis: #006E61; --ex-lomy: #58A645;
+  --ex-qara: #9B7A5A; --ex-jass: #D1CBBD; --ex-red-rice: #AC1F25; --ex-red-bread: #80192E; --ex-tbina: #989899;
+  --ex-white: #FFFFFF; --ex-light: #F6F3EC;
+  --ex-font: "Ahda Text", Tahoma, Arial, sans-serif;
+}
+.ex-root { font-family: var(--ex-font); color: var(--ex-depth); }
+.ex-viewport { position: relative; width: 100%; height: 100vh; overflow: hidden; background: var(--ex-light); }
+.ex-stage { position: absolute; top: 0; left: 0; width: 1920px; height: 1080px; transform-origin: top left;
+  display: grid; grid-template-rows: 120px 252px 160px 1fr 60px; gap: 14px; padding: 0 0 14px; box-sizing: border-box;
+  background: var(--ex-light); direction: rtl; }
+.ex-band { display: flex; align-items: center; }
+.ex-header { background: var(--ex-depth); color: var(--ex-white); padding: 0 40px; gap: 28px; }
+.ex-header img, .ex-header svg { height: 64px; width: auto; flex: none; }
+.ex-title-block { display: grid; gap: 4px; min-width: 0; }
+.ex-title { font-size: 32px; font-weight: 700; line-height: 1.7; margin: 0; white-space: nowrap; }
+.ex-subtitle { font-size: 18px; line-height: 1.7; margin: 0; opacity: 1; white-space: nowrap; }
+.ex-pills { margin-inline-start: auto; display: flex; gap: 12px; align-items: center; }
+.ex-pill { display: grid; gap: 2px; min-width: 210px; padding: 6px 14px; border-radius: 999px; background: rgba(255,255,255,.12);
+  border: 1px solid rgba(255,255,255,.35); color: var(--ex-white); font-size: 16px; line-height: 1.7; }
+.ex-pill select { background: transparent; border: 0; color: var(--ex-white); font: inherit; font-size: 16px; direction: rtl; cursor: pointer; }
+.ex-pill select option { color: var(--ex-depth); }
+.ex-pill.is-active { background: var(--ex-bisht); border-color: var(--ex-bisht); color: var(--ex-depth); }
+.ex-pill.is-active select { color: var(--ex-depth); }
+.ex-updated { font-size: 16px; line-height: 1.7; text-align: start; white-space: nowrap; }
+.ex-fullscreen { font: inherit; font-size: 16px; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--ex-white);
+  background: transparent; color: var(--ex-white); cursor: pointer; }
+
+.ex-hero { display: grid; grid-template-columns: 560px 1fr; gap: 14px; margin: 0 14px; }
+.ex-hero-card { background: var(--ex-white); border-radius: 16px; padding: 22px 28px; display: grid; align-content: center; gap: 8px;
+  border-inline-start: 8px solid var(--ex-bisht); }
+.ex-hero-number { font-size: 72px; font-weight: 700; line-height: 1.1; color: var(--ex-bisht); margin: 0; }
+.ex-hero-label { font-size: 24px; font-weight: 700; line-height: 1.5; margin: 0; color: var(--ex-depth); }
+.ex-split { display: flex; height: 22px; border-radius: 11px; overflow: hidden; background: var(--ex-jass); }
+.ex-split span { display: block; height: 100%; }
+.ex-split-legend { display: flex; justify-content: space-between; font-size: 16px; line-height: 1.7; gap: 12px; }
+.ex-split-legend b { font-size: 24px; }
+.ex-insights { background: var(--ex-white); border-radius: 16px; padding: 16px 24px; display: grid; gap: 8px; align-content: start; overflow: hidden; }
+.ex-insights h3 { margin: 0; font-size: 20px; line-height: 1.7; color: var(--ex-depth); }
+.ex-insight { font-size: 18px; line-height: 1.7; padding: 4px 14px; border-inline-start: 4px solid var(--ex-sea); margin: 0; color: var(--ex-depth); }
+.ex-insight.is-gap { border-inline-start-color: var(--ex-red-rice); }
+
+.ex-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 0 14px; }
+.ex-kpi { background: var(--ex-white); border-radius: 16px; padding: 20px 24px; border-top: 8px solid var(--ex-depth); display: grid; gap: 6px; align-content: center; }
+.ex-kpi-label { font-size: 20px; font-weight: 700; line-height: 1.7; margin: 0; color: var(--ex-depth); }
+.ex-kpi-value { font-size: 48px; font-weight: 700; line-height: 1.7; margin: 0; }
+.ex-kpi-sub { font-size: 16px; line-height: 1.7; margin: 0; color: var(--ex-depth); }
+
+.ex-panels { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; margin: 0 14px; min-height: 0; }
+.ex-panel { background: var(--ex-white); border-radius: 16px; padding: 16px 22px; display: grid; grid-template-rows: auto 1fr; gap: 10px; min-height: 0; overflow: hidden; }
+.ex-panel h2 { margin: 0; font-size: 24px; line-height: 1.7; color: var(--ex-depth); }
+.ex-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-content: stretch; }
+.ex-tile { border-radius: 12px; padding: 12px 14px; display: grid; gap: 4px; align-content: center; background: var(--ex-white); border: 1px solid var(--ex-jass); border-top: 8px solid var(--ex-sea); }
+.ex-tile.is-oasis { border-top-color: var(--ex-oasis); }
+.ex-tile.is-lomy { border-top-color: var(--ex-lomy); }
+.ex-tile.is-bisht { border-top-color: var(--ex-bisht); }
+.ex-tile.is-gap { border: 2px dashed var(--ex-qara); border-top: 2px dashed var(--ex-qara); }
+.ex-tile-name { font-size: 18px; font-weight: 700; line-height: 1.7; margin: 0; }
+.ex-tile-count { font-size: 40px; font-weight: 700; line-height: 1.7; margin: 0; }
+.ex-tile-note { font-size: 16px; line-height: 1.7; margin: 0; }
+.ex-bars { display: grid; gap: 8px; align-content: start; }
+.ex-bar-row { display: grid; grid-template-columns: 150px 1fr 56px; gap: 10px; align-items: center; }
+.ex-bar-name { font-size: 18px; line-height: 1.5; margin: 0; }
+.ex-bar-track { height: 18px; background: var(--ex-jass); border-radius: 9px; overflow: hidden; }
+.ex-bar-fill { height: 100%; border-radius: 9px; background: var(--ex-sea); }
+.ex-bar-value { font-size: 20px; font-weight: 700; line-height: 1.7; text-align: start; }
+.ex-near { display: grid; gap: 6px; align-content: start; }
+.ex-near-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 6px 10px; border-radius: 10px; background: var(--ex-light); }
+.ex-near-title { font-size: 16px; line-height: 1.7; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ex-near-days { font-size: 20px; font-weight: 700; line-height: 1.7; color: var(--ex-red-rice); }
+.ex-near-meta { font-size: 16px; line-height: 1.7; margin: 0; grid-column: 1 / -1; }
+.ex-link { font-size: 16px; font-weight: 700; color: var(--ex-depth); text-decoration: underline; }
+
+.ex-footer { background: var(--ex-depth); color: var(--ex-white); padding: 0 40px; display: flex; align-items: center; gap: 24px;
+  font-size: 18px; line-height: 1.7; }
+.ex-footer span:last-child { margin-inline-start: auto; }
+.ex-empty { font-size: 18px; line-height: 1.7; color: var(--ex-depth); margin: 0; }
+
+/* Print: one A4 landscape page, scaled from the 1920x1080 layout. */
+@page { size: A4 landscape; margin: 0; }
+@media print {
+  html, body { width: 297mm; height: 210mm; margin: 0; background: var(--ex-light); }
+  .ex-viewport { height: 210mm; width: 297mm; overflow: hidden; }
+  .ex-stage { transform: scale(0.5852) !important; }
+  .ex-fullscreen, .ex-link, .ex-filter-note { display: none !important; }
+}
