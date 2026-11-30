@@ -150,12 +150,12 @@ def test_the_print_template_has_a_page_number_margin_box_and_a4_landscape():
     assert "counter(page)" in PDF_CSS and "counter(pages)" in PDF_CSS
 
 
-# ----------------------------------------------------------------- dark theme (print tokens)
-def test_print_colors_are_the_platform_dark_tokens_and_brand_accents():
-    assert "#07080d" in PDF_CSS and "#0b0d15" in PDF_CSS and "#161a2b" in PDF_CSS
+# ----------------------------------------------------------------- palette tokens (print template)
+def test_print_palette_a_and_b_are_defined_and_use_the_brand_accents():
+    assert 'html.pal-a' in PDF_CSS and 'html.pal-b' in PDF_CSS
+    for token in ("#0F2A33", "#1A3A45", "#E8EDF0", "#A9B8BF", "#C39853", "#378AA4", "#006E61", "#58A645", "#9B7A5A", "#AC1F25", "#124E5C"):
+        assert token in PDF_CSS, token
     assert "print-color-adjust: exact" in PDF_CSS
-    for accent in ("#124E5C", "#C39853", "#378AA4", "#006E61", "#58A645", "#9B7A5A", "#AC1F25"):
-        assert accent in PDF_CSS, accent
 
 
 def test_print_text_is_at_least_nine_points():
@@ -166,8 +166,62 @@ def test_print_text_is_at_least_nine_points():
 def test_page_one_uses_fixed_rows_that_fit_the_usable_height():
     rows = re.search(r"grid-template-rows:\s*([0-9px\s]+);", PDF_CSS).group(1).split()
     heights = [int(h.rstrip("px")) for h in rows]
-    gaps = 5 * 8
+    gaps = 5 * 6                       # row-gap: 6px between the six rows
     assert sum(heights) + gaps <= 718   # 190 mm usable height in px
+
+
+# ----------------------------------------------------------------- endpoint hardening
+def test_render_is_killed_after_the_timeout_and_reported_as_a_timeout(monkeypatch):
+    import sys, time
+    monkeypatch.setattr(executive_pdf, "chrome_path", lambda: sys.executable)
+    monkeypatch.setattr(executive_pdf, "_command", lambda chrome, profile, target, source: [sys.executable, "-c", "import time; time.sleep(30)"])
+    started = time.monotonic()
+    with pytest.raises(executive_pdf.RenderTimeout):
+        executive_pdf.render_pdf("<html></html>", timeout=1)
+    assert time.monotonic() - started < 20
+
+
+def test_second_request_gets_busy_while_a_render_holds_the_lock(monkeypatch):
+    import uuid
+    monkeypatch.setattr(executive_pdf, "LOCK_WAIT_SECONDS", 0.1)
+    assert executive_pdf._THREAD_LOCK.acquire(timeout=1)
+    try:
+        with pytest.raises(executive_pdf.RenderBusy) as caught:
+            executive_pdf.produce("<html></html>", key="busy-" + uuid.uuid4().hex, as_of="2026-11-30",
+                                  renderer=lambda html: b"%PDF-never")
+        assert str(caught.value) == "جاري تجهيز ملف، حاول بعد لحظات"
+    finally:
+        executive_pdf._THREAD_LOCK.release()
+
+
+def test_same_data_is_served_from_the_cache_and_the_renderer_runs_once():
+    import uuid
+    key = "cache-" + uuid.uuid4().hex
+    calls = []
+
+    def renderer(html):
+        calls.append(html)
+        return b"%PDF-1.4 cached"
+
+    try:
+        first = executive_pdf.produce("<html>a</html>", key=key, as_of="2026-11-30", renderer=renderer)
+        second = executive_pdf.produce("<html>a</html>", key=key, as_of="2026-11-30", renderer=renderer)
+        assert first[2] is False and second[2] is True
+        assert len(calls) == 1 and second[0] == b"%PDF-1.4 cached"
+    finally:
+        (executive_pdf.cache_dir() / f"{key}.pdf").unlink(missing_ok=True)
+
+
+def test_download_filename_carries_the_as_of_date():
+    assert executive_pdf.pdf_filename("2026-11-30") == "ahda-investment-dashboard-2026-11-30.pdf"
+
+
+def test_chrome_runs_with_no_external_network_access():
+    flags = executive_pdf.chrome_flags(Path("p"), Path("t.pdf"), Path("s.html"))
+    joined = " ".join(flags)
+    assert "--proxy-server=http://127.0.0.1:9" in joined
+    assert "--host-resolver-rules=MAP * ~NOTFOUND" in joined
+    assert "--headless=new" in joined and "--disable-background-networking" in joined
 
 
 # ----------------------------------------------------------------- a real PDF, when Chrome is installed

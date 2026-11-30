@@ -232,6 +232,7 @@ document.querySelectorAll("[data-pdf-export]").forEach(link => link.addEventList
   event.preventDefault();
   try {
     const response = await fetch(link.getAttribute("href"), { credentials: "same-origin" });
+    if (response.status === 429) { toast("جاري تجهيز ملف، حاول بعد لحظات"); return; }
     if (response.status === 503) { window.open("/api/export/executive-print.html", "_blank", "noopener"); return; }
     if (!response.ok) { toast("تعذر إنشاء ملف PDF. حاول مرة أخرى."); return; }
     const blob = await response.blob();

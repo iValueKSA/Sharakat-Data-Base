@@ -3722,18 +3722,23 @@ def executive_summary_api(request:Request,sector:str="",owner:str="",kind:str=""
 
 @app.get("/api/export/executive.pdf")
 def export_executive_pdf(request:Request):
-    """Interactive investment-dashboard PDF (one click from the overview). Any signed-in role. Anonymous gets 401."""
+    """Interactive investment-dashboard PDF (one click from the overview). Any signed-in role. Anonymous gets 401.
+    One render at a time; the last PDF is served from the cache while the data is unchanged."""
     identity=user_for_session(request.cookies.get(SESSION_COOKIE))
     if not identity: raise HTTPException(401,"Authentication required")
-    from .executive_pdf import ChromeUnavailable, document_for_database, render_pdf
+    from .executive_pdf import ChromeUnavailable, RenderBusy, RenderTimeout, document_for_database, produce
     with SessionLocal() as db:
-        document=document_for_database(db)
+        document,as_of,_last,key=document_for_database(db)
     try:
-        pdf=render_pdf(document)
+        pdf,filename,hit=produce(document,key=key,as_of=as_of)
+    except RenderBusy as error:
+        raise HTTPException(429,str(error),headers={"Retry-After":"10"})
+    except RenderTimeout as error:
+        raise HTTPException(503,f"{error}. استخدم عرض الطباعة وحفظه كملف PDF.")
     except ChromeUnavailable as error:
         raise HTTPException(503,f"{error}. استخدم عرض الطباعة وحفظه كملف PDF.")
     return Response(content=pdf,media_type="application/pdf",
-        headers={"Content-Disposition":"attachment; filename=ahda-investment-dashboard.pdf","Cache-Control":"no-store"})
+        headers={"Content-Disposition":f'attachment; filename="{filename}"',"Cache-Control":"no-store","X-PDF-Cache":"hit" if hit else "miss"})
 
 @app.get("/api/export/executive-print.html")
 def export_executive_print(request:Request):
@@ -3742,7 +3747,7 @@ def export_executive_print(request:Request):
     if not identity: raise HTTPException(401,"Authentication required")
     from .executive_pdf import document_for_database
     with SessionLocal() as db:
-        document=document_for_database(db)
+        document,_as_of,_last,_key=document_for_database(db)
     return Response(content=document,media_type="text/html; charset=utf-8",headers={"Cache-Control":"no-store"})
 
 @app.get("/api/export/data-appendix.xlsx")

@@ -1,25 +1,34 @@
-"""Interactive investment-dashboard PDF (overview button). Server-side print template + headless Chrome.
+"""Interactive investment-dashboard PDF (overview button). Server-side print template rendered by headless Chrome.
 
 Every number comes from app/executive_summary.summarize (the same function as GET /api/executive).
-Interactivity is by links that work in any PDF viewer: internal links to pages (#anchors) and external
-links to the official opportunity page and booklet. No PDF forms and no PDF JavaScript.
+Navigation is by links that work in any PDF viewer: internal links to named destinations (#anchors) and
+external links to the official opportunity page and booklet. No PDF forms and no PDF JavaScript.
 
-Page 1 is the dashboard on a fixed grid whose row heights sum to the usable page height. Detail pages
-follow: one per priority sector, plus the 30-day closings, the published booklets and the open
-opportunities. Tables repeat their header row and never split a row.
+Hardening for the server: one render at a time (a thread lock plus a lock file shared by processes), a hard
+timeout on the Chrome render, no network access for the render, a cache keyed by the last-update timestamp,
+temporary files removed after each render, and a dated filename.
 """
 from __future__ import annotations
 
+import hashlib
 import html as _html
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
+import threading
+import time
+from datetime import date
 from pathlib import Path
 
-from .executive_summary import PRIORITY, summarize, share_words
+from .executive_summary import PRIORITY, share_words, summarize
 
 STATIC = Path(__file__).resolve().parent / "static"
+TEMPLATE_VERSION = "pdf-template-3"
+RENDER_TIMEOUT_SECONDS = 60
+LOCK_WAIT_SECONDS = 5
+STALE_LOCK_SECONDS = 180
 CHROME_CANDIDATES = [
     "C:/Program Files/Google/Chrome/Application/chrome.exe",
     "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
@@ -28,10 +37,19 @@ CHROME_CANDIDATES = [
 LINUX_CANDIDATES = ["google-chrome", "chromium", "chromium-browser", "chrome"]
 SECTION_IDS = {"السياحة": "sector-tourism", "الخدمات اللوجستية": "sector-logistics",
                "الزراعة": "sector-agriculture", "الثقافة": "sector-culture"}
-ACCENT = {"السياحة": "#378AA4", "الخدمات اللوجستية": "#006E61", "الزراعة": "#58A645", "الثقافة": "#C39853"}
+PALETTES = {"a", "b"}
+DEFAULT_PALETTE = "a"
 
 
 class ChromeUnavailable(RuntimeError):
+    pass
+
+
+class RenderTimeout(RuntimeError):
+    pass
+
+
+class RenderBusy(RuntimeError):
     pass
 
 
@@ -45,6 +63,10 @@ def _num(value) -> str:
 
 def _pct(value) -> str:
     return f"{float(value):.1f}%"
+
+
+def share_pct(count, total):
+    return round(count / total * 100, 1) if total else 0.0
 
 
 def chrome_path() -> str | None:
@@ -61,14 +83,26 @@ def chrome_path() -> str | None:
     return None
 
 
-# ---------------------------------------------------------------- rows for the tables
-def _sorted_by_deadline(rows):
-    return sorted(rows, key=lambda r: (r["days"] is None, r["days"] if r["days"] is not None else 0, r["id"]))
+# ---------------------------------------------------------------- navigation and tables
+NAV_ITEMS = [("اللوحة", "dashboard"), ("السياحة", "sector-tourism"), ("الخدمات اللوجستية", "sector-logistics"),
+             ("الزراعة", "sector-agriculture"), ("الثقافة", "sector-culture"),
+             ("تنتهي خلال 30 يوماً", "closing-30"), ("الكراسات", "booklets"), ("الفرص المفتوحة", "open")]
 
 
-def _table(rows, *, show_kind=True, prefix="") -> str:
+def nav_strip(current: str | None) -> str:
+    """One line of internal links; the current section is highlighted and not a link."""
+    items = []
+    for label, target in NAV_ITEMS:
+        if target == current:
+            items.append(f'<span class="nav-current" aria-current="true">{_e(label)}</span>')
+        else:
+            items.append(f'<a class="nav-link" href="#{target}">{_e(label)}</a>')
+    return f'<nav class="nav-strip" aria-label="التنقل">{"".join(items)}</nav>'
+
+
+def _table(rows, *, show_kind=True, prefix="", current=None) -> str:
     if not rows:
-        return '<p class="empty">لا توجد فرص ضمن هذا القسم.</p>'
+        return f'{nav_strip(current)}<p class="empty">لا توجد فرص ضمن هذا القسم.</p>'
     body = []
     for r in rows:
         title = _e(r["title"])
@@ -86,7 +120,10 @@ def _table(rows, *, show_kind=True, prefix="") -> str:
     head_kind = "<th>نوع الفرصة</th>" if show_kind else ""
     widths = [38, 17, 8, 13, 14, 10] if show_kind else [44, 20, 14, 13, 9]
     cols = "".join(f'<col style="width:{w}%">' for w in widths)
-    return ('<table class="opps"><colgroup>' + cols + '</colgroup><thead><tr><th>عنوان الفرصة</th><th>الجهة المالكة</th>'
+    # The navigation strip is the first row of the table head, so it repeats on every page the table continues to.
+    return ('<table class="opps"><colgroup>' + cols + '</colgroup><thead>'
+            f'<tr class="nav-row"><th colspan="{len(widths)}">{nav_strip(current)}</th></tr>'
+            '<tr><th>عنوان الفرصة</th><th>الجهة المالكة</th>'
             f'{head_kind}<th>آخر موعد للتقديم</th><th>الرقم المرجعي</th><th>الكراسة</th></tr></thead>'
             f'<tbody>{"".join(body)}</tbody></table>')
 
@@ -109,25 +146,31 @@ def _hero(s) -> str:
             f'<span>فرصة استثمارية متاحة</span></div>'
             f'<div class="split-wrap"><div class="split" role="img" aria-label="منافسة {_num(tender)} وفرصة مفتوحة {_num(opened)}">'
             f'<span class="seg-tender" style="width:{tender_pct:.2f}%"></span>'
-            f'<a class="seg-open" href="#open" style="width:{open_pct:.2f}%" aria-label="فرصة مفتوحة {_num(opened)}"></a></div>'
+            f'<a class="seg-open clickable" href="#open" style="width:{open_pct:.2f}%" aria-label="فرصة مفتوحة {_num(opened)}">'
+            f'<i class="arrow" aria-hidden="true">←</i></a></div>'
             f'<div class="split-legend"><span>منافسة: <b>{_num(tender)}</b></span>'
-            f'<a href="#open">فرصة مفتوحة: <b>{_num(opened)}</b> (عرض التفاصيل)</a></div></div></section>')
+            f'<a class="legend-link" href="#open">فرصة مفتوحة: <b>{_num(opened)}</b> · اضغط للتفاصيل</a></div></div></section>')
 
 
-def _kpis(s, meta) -> str:
+def _kpi(label, value, sub, *, href=None, tone="depth", small=False) -> str:
+    cls = f"card kpi tone-{tone}" + (" small" if small else "")
+    if href:
+        return (f'<a class="{cls} clickable" href="{href}"><span class="kpi-label">{label}</span>'
+                f'<span class="kpi-value">{value}</span><span class="kpi-sub">{sub}</span>'
+                f'<span class="hint"><i class="arrow" aria-hidden="true">←</i> اضغط للتفاصيل</span></a>')
+    return (f'<div class="{cls}"><span class="kpi-label">{label}</span>'
+            f'<span class="kpi-value">{value}</span><span class="kpi-sub">{sub}</span></div>')
+
+
+def _kpis(s) -> str:
     closing = s["nearest"][0]["deadline"] if s["nearest"] else "لا توجد مواعيد قادمة"
     top = s["top_owner"]
-    cards = [
-        ("#closing-30", "red", "تنتهي خلال 30 يوماً", _num(s["closing_30"]), f"أقربها {closing}"),
-        ("#booklets", "oasis", "لها كراسة منشورة", _num(s["booklets"]), f"{_pct(s['booklet_share'])} من الفرص المتاحة"),
-        ("#priority", "bisht", "في القطاعات ذات الأولوية", _num(s["priority_total"]), f"{_pct(s['priority_share'])} من الفرص المتاحة"),
-        ("#owners", "depth small", "الجهة الأكثر طرحًا", _e(top["name"] or "لا توجد"), f"{_num(top['count'])} فرصة · {_pct(top['share'])}"),
-    ]
-    out = []
-    for href, tone, label, value, sub in cards:
-        out.append(f'<a class="card kpi tone-{tone}" href="{href}"><span class="kpi-label">{label}</span>'
-                   f'<span class="kpi-value">{value}</span><span class="kpi-sub">{sub}</span></a>')
-    return f'<section class="kpis">{"".join(out)}</section>'
+    return ('<section class="kpis">'
+            + _kpi("تنتهي خلال 30 يوماً", _num(s["closing_30"]), f"أقربها {_e(closing)}", href="#closing-30", tone="red")
+            + _kpi("لها كراسة منشورة", _num(s["booklets"]), f"{_pct(s['booklet_share'])} من الفرص المتاحة", href="#booklets", tone="oasis")
+            + _kpi("في القطاعات ذات الأولوية", _num(s["priority_total"]), f"{_pct(s['priority_share'])} من الفرص المتاحة", tone="bisht")
+            + _kpi("الجهة الأكثر طرحًا", _e(top["name"] or "لا توجد"), f"{_num(top['count'])} فرصة · {_pct(top['share'])}", tone="depth", small=True)
+            + '</section>')
 
 
 def _priority(s) -> str:
@@ -136,12 +179,13 @@ def _priority(s) -> str:
         sector = p["sector"]
         href = f"#{SECTION_IDS[sector]}"
         if p["count"] == 0:
-            tiles.append(f'<a class="tile gap" href="{href}"><span class="tile-name">{_e(sector)}</span>'
-                         f'<span class="tile-note">فجوة: لا توجد فرص متاحة</span></a>')
+            tiles.append(f'<div class="tile gap"><span class="tile-name">{_e(sector)}</span>'
+                         f'<span class="tile-note">فجوة: لا توجد فرص متاحة</span></div>')
         else:
-            tiles.append(f'<a class="tile" href="{href}" style="border-top-color:{ACCENT[sector]}">'
-                         f'<span class="tile-name">{_e(sector)}</span><span class="tile-count">{_num(p["count"])}</span>'
-                         f'<span class="tile-note">{_pct(p["share"])} من الفرص المتاحة</span></a>')
+            tiles.append(f'<a class="tile clickable tone-{SECTION_IDS[sector].split("-")[1]}" href="{href}">'
+                         f'<span class="tile-name">{_e(sector)}</span>'
+                         f'<span class="tile-count">{_num(p["count"])} <small>· {_pct(p["share"])}</small></span>'
+                         f'<span class="hint"><i class="arrow" aria-hidden="true">←</i> اضغط للتفاصيل</span></a>')
     return (f'<div class="card panel" id="priority"><h2>القطاعات ذات الأولوية</h2>'
             f'<div class="tiles">{"".join(tiles)}</div></div>')
 
@@ -172,12 +216,11 @@ def _closings(s) -> str:
                 f'<span class="bar"><i style="width:{count / max_value * 100:.1f}%"></i></span><b>{_num(count)}</b></div>')
     near = []
     for r in s["nearest"]:
-        # A link only where the target row exists (the 30-day table lists the opportunities within 30 days).
         inner = (f'<span class="near-title">{_e(r["title"])}</span>'
-                 f'<span class="near-days">{_num(r["days"])} يوم</span>'
-                 f'<span class="near-meta">{_e(r["owner"])} · {_e(r["deadline"])}</span>')
+                 f'<span class="near-days">{_num(r["days"])} يوم</span>')
         if r["days"] <= 30:
-            near.append(f'<a class="near" href="#closing-30-opp-{r["id"]}">{inner}</a>')
+            near.append(f'<a class="near clickable" href="#closing-30-opp-{r["id"]}">{inner}'
+                        f'<span class="arrow near-arrow" aria-hidden="true">←</span></a>')
         else:
             near.append(f'<div class="near">{inner}</div>')
     return (f'<div class="card panel" id="closing"><h2>مواعيد الإغلاق القريبة</h2>'
@@ -195,26 +238,26 @@ def _insights(s) -> str:
 
 
 def _footer(meta) -> str:
-    return (f'<footer class="band foot"><span>هيئة تطوير الأحساء</span>'
-            f'<span>بيانات بتاريخ {_e(meta["as_of"])} · آخر تحديث {_e(meta["last_update"])}</span></footer>')
+    return (f'<footer class="band foot"><span>هيئة تطوير الأحساء · بيانات بتاريخ {_e(meta["as_of"])}</span>'
+            f'<span class="legend">← المربعات ذات الإطار الذهبي قابلة للضغط وتنقلك للتفاصيل</span>'
+            f'<span>آخر تحديث {_e(meta["last_update"])}</span></footer>')
 
 
 def page_dashboard(s, meta, logo) -> str:
     return ('<section class="page page-1" id="dashboard">'
-            f'{_header(meta, logo)}{_hero(s)}{_kpis(s, meta)}'
-            f'<section class="panels" id="owners">{_priority(s)}{_assets(s)}{_closings(s)}</section>'
+            f'{_header(meta, logo)}{_hero(s)}{_kpis(s)}'
+            f'<section class="panels">{_priority(s)}{_assets(s)}{_closings(s)}</section>'
             f'{_insights(s)}{_footer(meta)}</section>')
 
 
 # ---------------------------------------------------------------- detail pages
 def _detail(section_id, title, kpis, rows, *, note="", show_kind=True) -> str:
-    prefix = f"{section_id}-"
     cells = "".join(f'<div class="kpi-mini"><span>{_e(k)}</span><b>{v}</b></div>' for k, v in kpis)
     return (f'<section class="page detail" id="{section_id}">'
-            f'<header class="band detail-head"><a class="back" href="#dashboard">العودة للوحة</a>'
-            f'<h1>{_e(title)}</h1></header>'
+            f'<header class="band detail-head"><h1>{_e(title)}</h1>'
+            f'<a class="back" href="#dashboard">← العودة للوحة</a></header>'
             f'<div class="kpi-strip">{cells}</div>{note}'
-            f'{_table(rows, show_kind=show_kind, prefix=prefix)}</section>')
+            f'{_table(rows, show_kind=show_kind, prefix=section_id + "-", current=section_id)}</section>')
 
 
 def detail_pages(rows, summary_all) -> list[str]:
@@ -246,40 +289,25 @@ def detail_pages(rows, summary_all) -> list[str]:
     return pages
 
 
-def share_pct(count, total):
-    return round(count / total * 100, 1) if total else 0.0
+def _sorted_by_deadline(rows):
+    return sorted(rows, key=lambda r: (r["days"] is None, r["days"] if r["days"] is not None else 0, r["id"]))
 
 
 # ---------------------------------------------------------------- document
-def _css() -> str:
+def _css(palette: str) -> str:
     return (STATIC / "pdf-print.css").read_text(encoding="utf-8")
 
 
-def build_html(rows, *, as_of: str, last_update: str, logo: str) -> str:
+def build_html(rows, *, as_of: str, last_update: str, logo: str, palette: str = DEFAULT_PALETTE) -> str:
+    if palette not in PALETTES:
+        raise ValueError("unknown palette")
     summary = summarize(rows)
     meta = {"as_of": as_of, "last_update": last_update}
     body = page_dashboard(summary, meta, logo) + "".join(detail_pages(rows, summary))
-    return ('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
+    return ('<!doctype html>'
+            f'<html lang="ar" dir="rtl" class="pal-{palette}"><head><meta charset="utf-8">'
             '<title>لوحة الفرص الاستثمارية – محافظة الأحساء</title>'
-            f'<style>{_css()}</style></head><body>{body}</body></html>')
-
-
-def render_pdf(html_text: str, *, timeout: int = 180) -> bytes:
-    chrome = chrome_path()
-    if not chrome:
-        raise ChromeUnavailable("لا يوجد متصفح Chrome أو Chromium متاح على هذا الخادم")
-    with tempfile.TemporaryDirectory(prefix="ahda-pdf-") as tmp:
-        tmp_path = Path(tmp)
-        source = tmp_path / "dashboard.html"
-        target = tmp_path / "dashboard.pdf"
-        source.write_text(html_text, encoding="utf-8")
-        command = [chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--no-sandbox",
-                   f"--user-data-dir={tmp_path / 'profile'}", "--no-pdf-header-footer",
-                   f"--print-to-pdf={target}", source.resolve().as_uri()]
-        subprocess.run(command, capture_output=True, timeout=timeout, check=False)
-        if not target.exists() or target.stat().st_size == 0:
-            raise ChromeUnavailable("تعذّر إنشاء ملف PDF من المتصفح")
-        return target.read_bytes()
+            f'<style>{_css(palette)}</style></head><body>{body}</body></html>')
 
 
 def logo_inline() -> str:
@@ -290,8 +318,12 @@ def logo_inline() -> str:
     return svg.replace("<svg ", '<svg role="img" aria-label="هيئة تطوير الأحساء" ', 1)
 
 
-def document_for_database(db) -> str:
-    """The dashboard document from the live data (all masters are available-only by the archive rule)."""
+def pdf_filename(as_of: str) -> str:
+    return f"ahda-investment-dashboard-{as_of}.pdf"
+
+
+def document_for_database(db, palette: str = DEFAULT_PALETTE):
+    """Return (html, as_of, last_update, cache_key) built from the live data."""
     from zoneinfo import ZoneInfo
     from .dashboard_workbook import gather
     from .main import latest_successful_sync
@@ -300,5 +332,150 @@ def document_for_database(db) -> str:
     today = local_today()
     rows = gather(db, today=today)
     last_sync = latest_successful_sync(db)
+    last_iso = last_sync.isoformat() if last_sync else "none"
     last_display = last_sync.astimezone(riyadh).strftime("%Y/%m/%d %H:%M") if last_sync else "غير متوفر"
-    return build_html(rows, as_of=today.isoformat(), last_update=last_display, logo=logo_inline())
+    html = build_html(rows, as_of=today.isoformat(), last_update=last_display, logo=logo_inline(), palette=palette)
+    key = cache_key(last_iso, today.isoformat(), len(rows), palette)
+    return html, today.isoformat(), last_display, key
+
+
+# ---------------------------------------------------------------- rendering, locks, cache
+def template_fingerprint() -> str:
+    """Changes whenever the print template or its renderer changes, so a stale PDF is never served."""
+    parts = [(STATIC / "pdf-print.css").read_bytes(), Path(__file__).read_bytes()]
+    return hashlib.sha256(b"".join(parts)).hexdigest()[:12]
+
+
+def cache_key(last_update_iso: str, as_of: str, rows: int, palette: str) -> str:
+    material = f"{TEMPLATE_VERSION}|{template_fingerprint()}|{last_update_iso}|{as_of}|{rows}|{palette}"
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
+
+
+def cache_dir() -> Path:
+    path = Path(tempfile.gettempdir()) / "ahda-pdf-cache"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def chrome_flags(profile: Path, target: Path, source: Path) -> list[str]:
+    """Flags for a render with no network access: the template is self-contained, every request is blocked."""
+    flags = ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+             "--disable-extensions", "--disable-default-apps", "--disable-background-networking",
+             "--disable-sync", "--disable-component-update", "--disable-features=Translate,OptimizationHints,MediaRouter",
+             "--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=<-loopback>",
+             "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost",
+             f"--user-data-dir={profile}", "--no-pdf-header-footer", f"--print-to-pdf={target}"]
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        flags.append("--no-sandbox")   # root on a Linux server needs this for Chrome to start
+    flags.append(source.resolve().as_uri())
+    return flags
+
+
+def _command(chrome: str, profile: Path, target: Path, source: Path) -> list[str]:
+    return [chrome] + chrome_flags(profile, target, source)
+
+
+def _kill_tree(process: subprocess.Popen) -> None:
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, timeout=20)
+        else:
+            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+    except Exception:
+        pass
+    try:
+        process.kill()
+    except Exception:
+        pass
+
+
+def render_pdf(html_text: str, *, timeout: int = RENDER_TIMEOUT_SECONDS) -> bytes:
+    chrome = chrome_path()
+    if not chrome:
+        raise ChromeUnavailable("لا يوجد متصفح Chrome أو Chromium متاح على هذا الخادم")
+    tmp = Path(tempfile.mkdtemp(prefix="ahda-pdf-"))
+    try:
+        source = tmp / "dashboard.html"
+        target = tmp / "dashboard.pdf"
+        source.write_text(html_text, encoding="utf-8")
+        command = _command(chrome, tmp / "profile", target, source)
+        kwargs = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        if os.name != "nt":
+            kwargs["start_new_session"] = True
+        process = subprocess.Popen(command, **kwargs)
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill_tree(process)
+            raise RenderTimeout("استغرق تجهيز الملف وقتًا أطول من المتوقع")
+        if not target.exists() or target.stat().st_size == 0:
+            raise ChromeUnavailable("تعذّر إنشاء ملف PDF من المتصفح")
+        return target.read_bytes()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+_THREAD_LOCK = threading.Lock()
+
+
+class _FileLock:
+    """A lock file shared by every process on the server. A lock older than STALE_LOCK_SECONDS is ignored."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.held = False
+
+    def acquire(self, wait: float) -> bool:
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(fd, str(os.getpid()).encode())
+                os.close(fd)
+                self.held = True
+                return True
+            except FileExistsError:
+                try:
+                    if time.time() - self.path.stat().st_mtime > STALE_LOCK_SECONDS:
+                        self.path.unlink(missing_ok=True)
+                        continue
+                except FileNotFoundError:
+                    continue
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(0.2)
+
+    def release(self) -> None:
+        if self.held:
+            self.path.unlink(missing_ok=True)
+            self.held = False
+
+
+def produce(document_html: str, *, key: str, as_of: str, renderer=None):
+    """Return (pdf bytes, filename, cache hit). One render at a time; cached by key; the cache keeps one file."""
+    renderer = renderer or render_pdf
+    directory = cache_dir()
+    cached = directory / f"{key}.pdf"
+    filename = pdf_filename(as_of)
+    if cached.exists() and cached.stat().st_size:
+        return cached.read_bytes(), filename, True
+    if not _THREAD_LOCK.acquire(timeout=LOCK_WAIT_SECONDS):
+        raise RenderBusy("جاري تجهيز ملف، حاول بعد لحظات")
+    file_lock = _FileLock(directory / "render.lock")
+    try:
+        if not file_lock.acquire(wait=LOCK_WAIT_SECONDS):
+            raise RenderBusy("جاري تجهيز ملف، حاول بعد لحظات")
+        try:
+            if cached.exists() and cached.stat().st_size:   # another request finished while we waited
+                return cached.read_bytes(), filename, True
+            pdf = renderer(document_html)
+            for old in directory.glob("*.pdf"):
+                old.unlink(missing_ok=True)
+            tmp_name = directory / f"{key}.tmp"
+            tmp_name.write_bytes(pdf)
+            os.replace(tmp_name, cached)
+            return pdf, filename, False
+        finally:
+            file_lock.release()
+    finally:
+        _THREAD_LOCK.release()
