@@ -109,8 +109,22 @@ def _raw_dimension_values(db, column, dimension: str):
     """Distinct stored labels for one Master dimension; source rows are not read or changed."""
     return list(db.scalars(select(column).where(Opportunity.merged_into_id.is_(None)).distinct()).all())
 
+def _area_groups(rows):
+    """(authority sector, area) rows -> (sector, total area, master count), aggregated in Python."""
+    groups={}
+    for raw,area in rows:
+        total,count=groups.get(raw,(0.0,0))
+        groups[raw]=(total+float(area or 0),count+1)
+    return [(raw,total,count) for raw,(total,count) in groups.items()]
+
+def _count_pairs(values):
+    """Count values in Python. Grouping by the authority-sector subquery is not valid SQL on PostgreSQL."""
+    counts={}
+    for value in values: counts[value]=counts.get(value,0)+1
+    return list(counts.items())
+
 def _canonical_option_data(db, column, dimension: str):
-    rows=db.execute(select(column,func.count(Opportunity.id)).where(Opportunity.merged_into_id.is_(None)).group_by(column)).all()
+    rows=_count_pairs(db.execute(select(column).where(Opportunity.merged_into_id.is_(None))).scalars().all())
     raw_values=[value for value,_ in rows if value is not None and str(value).strip()]
     labels=option_labels(dimension,raw_values)
     count_by_id={};label_by_id={}
@@ -1615,7 +1629,7 @@ def dashboard():
         jobs=db.scalars(select(SyncJob).order_by(SyncJob.started_at.desc()).limit(5)).all()
         return {"total":total,"unique_master_opportunities":total,"source_listings_collected":source_listings,"multi_source_opportunities":multi_source,"active":active,"new_today":recent,"enabled_sources":source_count,"pending_duplicates":pending,"pending_location_reviews":pending_locations,"pending_conflicts":pending_conflicts,"pending_qualification_reviews":pending_qualifications,"pending_review_total":pending_reviews,
             # Full list (the overview shows the top 5 and an aggregate of the rest).
-            "sectors":group_counts("sector",db.execute(select(AUTHORITY_SECTOR,func.count()).where(*visible).group_by(AUTHORITY_SECTOR)).all()),
+            "sectors":group_counts("sector",_count_pairs(db.execute(select(AUTHORITY_SECTOR).where(*visible)).scalars().all())),
             "deadline_months":deadline_months(db,visible),
             **_archive_basis(),
             "recent_jobs":[job_json(j) for j in jobs]}
@@ -1667,7 +1681,7 @@ def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activit
         multis=select(SourceOpportunity.master_opportunity_id.label("master_id")).where(SourceOpportunity.master_opportunity_id.in_(master_ids)).group_by(SourceOpportunity.master_opportunity_id).having(func.count(func.distinct(SourceOpportunity.source_id))>1).subquery()
         multi_count=db.scalar(select(func.count()).select_from(multis)) or 0
         master_subquery=master_ids.subquery()
-        by_sector=group_counts("sector",db.execute(select(AUTHORITY_SECTOR,func.count(Opportunity.id)).where(Opportunity.id.in_(select(master_subquery.c.id))).group_by(AUTHORITY_SECTOR)).all())
+        by_sector=group_counts("sector",_count_pairs(db.execute(select(AUTHORITY_SECTOR).where(Opportunity.id.in_(select(master_subquery.c.id)))).scalars().all()))
         asset_type_rows=db.execute(select(AssetFacilityType.label_ar,func.count(func.distinct(OpportunityAssetFacilityType.opportunity_id)))
             .join(OpportunityAssetFacilityType,OpportunityAssetFacilityType.canonical_id==AssetFacilityType.canonical_id)
             .where(OpportunityAssetFacilityType.opportunity_id.in_(select(master_subquery.c.id)))
@@ -1741,7 +1755,7 @@ def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activit
         complete_counts={key:db.scalar(select(func.sum(case((condition,1),else_=0))).where(*conditions)) or 0 for key,condition in completeness_fields.items()}
         completeness=[{"key":key,"label":label,"count":int(complete_counts[key]),"total":int(total),"percent":round((complete_counts[key]/total)*100,1) if total else 0} for key,label in [("owner","الجهة المالكة"),("sector","القطاع"),("location","تفاصيل الموقع"),("deadline","الموعد النهائي"),("reference","الرقم المرجعي"),("area","المساحة")]]
         area_totals={}
-        for raw,area,count in db.execute(select(AUTHORITY_SECTOR,func.sum(Opportunity.land_area_sqm),func.count(Opportunity.id)).where(Opportunity.id.in_(select(master_subquery.c.id)),Opportunity.land_area_sqm.is_not(None)).group_by(Opportunity.sector)).all():
+        for raw,area,count in _area_groups(db.execute(select(AUTHORITY_SECTOR,Opportunity.land_area_sqm).where(Opportunity.id.in_(select(master_subquery.c.id)),Opportunity.land_area_sqm.is_not(None))).all()):
             label=canonical_value("sector",raw);aggregate=area_totals.setdefault(label,{"name":label,"area_sqm":0.0,"count":0})
             aggregate["area_sqm"]+=float(area or 0);aggregate["count"]+=int(count)
         area_by_sector=sorted(({**row,"area_sqm":round(row["area_sqm"],2)} for row in area_totals.values()),key=lambda row:(-row["area_sqm"],comparison_key(row["name"])))[:8]
