@@ -69,7 +69,9 @@ def _label_key(value: object) -> str:
 # entity/taxonomy mappings; these entries are globally approved display aliases.
 _OTHER_KEYS = {comparison_key(x) for x in ("أخرى", "اخرى", "أخري", "Other", "Others", "غير ذلك")}
 _SECTOR_OTHER_KEYS = _OTHER_KEYS | {comparison_key("بقية القطاعات")}
-_SECTOR_UNSPECIFIED_KEYS = {comparison_key(x) for x in (SECTOR_UNSPECIFIED_LABEL, MISSING_LABEL, "غير مصنف")}
+# "غير مصنف" is a distinct authority-sector value (the source value "أخرى" maps to it);
+# it is no longer an alias of the unspecified sector. No source or master used it before.
+_SECTOR_UNSPECIFIED_KEYS = {comparison_key(x) for x in (SECTOR_UNSPECIFIED_LABEL, MISSING_LABEL)}
 _SECTOR_WRONG_DIMENSION_KEYS = {comparison_key(x) for x in (
     "فرصة استثمارية", "INVESTMENT_OPPORTUNITY", "GENERAL_ANNOUNCEMENT",
     "INVESTMENT_ANNOUNCEMENT", "INVESTMENT_SECTOR_INFORMATION", "STRATEGIC_PROJECT",
@@ -90,7 +92,8 @@ _SECTOR_LABELS = {
     "zakat_tax_customs": "الزكاة والضريبة والجمارك",
     "transport_logistics_services": "النقل والخدمات اللوجستية",
 }
-_SECTOR_LABELS.update({"other": "أخرى", "unspecified": SECTOR_UNSPECIFIED_LABEL})
+_SECTOR_LABELS.update({"other": "أخرى", "unspecified": SECTOR_UNSPECIFIED_LABEL,
+                       "unclassified": "غير مصنف", "multi_sector": "متعدد القطاعات"})
 _SECTOR_KEYS = {}
 for _sector_key, _sector_label in _SECTOR_LABELS.items():
     _sector_identity = (f"sector:{_sector_key}", _sector_label)

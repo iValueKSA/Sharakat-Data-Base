@@ -17,6 +17,8 @@
     "sector:healthcare": "#a66b56",
     "sector:tourism": "#8a6db1",
     "sector:agriculture": "#64a08d",
+    "sector:unclassified": "#b5ad9c",
+    "sector:multi_sector": "#5b7f95",
   };
   const formatters = window.AHDAFormatters;
   const fmt = new Intl.NumberFormat("en-US-u-nu-latn", { maximumFractionDigits: 1 });
@@ -102,7 +104,7 @@
     const source = (rows || []).filter((row) => Number(row.count || 0) > 0).slice();
     if (labelText === "القطاعات") {
       if (source.length <= 7) return source;
-      const priority = (row) => ["sector:tourism", "sector:agriculture"].includes(row.canonical_id);
+      const priority = (row) => ["sector:tourism", "sector:agriculture", "sector:logistics", "sector:culture"].includes(row.canonical_id);
       const pinned = source.filter(priority).map((row) => ({ ...row }));
       const rankable = source.filter((row) => !priority(row));
       const top = rankable.slice(0, 7).map((row) => ({ ...row }));
@@ -309,6 +311,7 @@
     window.lastDashboardData = data;
     renderSparkMetrics(data);
     renderColumns("rdSectorChart", data.by_sector || [], "sector", "القطاعات");
+    renderColumns("rdAssetTypeChart", data.by_asset_type || [], "asset_type", "أنواع الأصول");
     renderRank("rdOwnerRank", data.by_owner || [], "owner", "لا توجد جهات ضمن النتائج الحالية.");
     root.classList.remove("is-refreshing"); root.setAttribute("aria-busy", "false");
     loadMap(filters || {});
@@ -316,14 +319,14 @@
 
   document.addEventListener("ahda:data-dashboard:loading", () => {
     root.classList.add("is-refreshing"); root.setAttribute("aria-busy", "true");
-    ["rdSectorChart", "rdOwnerRank"].forEach((id) => {
+    ["rdSectorChart", "rdAssetTypeChart", "rdOwnerRank"].forEach((id) => {
       const host = $(id); if (host && !host.children.length) host.innerHTML = '<div class="rd-skeleton" aria-hidden="true"><i></i><i></i><i></i></div>';
       setBusy(id, true);
     });
   });
   document.addEventListener("ahda:data-dashboard:error", () => {
     root.classList.remove("is-refreshing"); root.setAttribute("aria-busy", "false");
-    ["rdSectorChart", "rdOwnerRank"].forEach((id) => {
+    ["rdSectorChart", "rdAssetTypeChart", "rdOwnerRank"].forEach((id) => {
       if (!$(id).children.length) showEmpty($(id), "تعذر تحميل هذا المؤشر. حاول إعادة التحميل.");
     });
   });
@@ -371,6 +374,7 @@
     resizeTimer = setTimeout(() => {
       if (window.lastDashboardData) {
         renderColumns("rdSectorChart", window.lastDashboardData.by_sector || [], "sector", "القطاعات");
+        renderColumns("rdAssetTypeChart", window.lastDashboardData.by_asset_type || [], "asset_type", "أنواع الأصول");
       }
       if (mapReady) map?.invalidateSize({ pan: false });
     }, 140);

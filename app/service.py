@@ -1405,6 +1405,8 @@ async def _sync_furas_checkpointed(db:Session,source:Source,job:SyncJob,counts:d
                 finished_at=finished,allowed_from={"RUNNING"},values={"heartbeat_at":finished}):
             raise SyncJobFinalizationConflict(f"Sync job {job.id} was finalized by another writer")
         if outcome=="SUCCESS":
+            from .authority_sector import classify_all as classify_authority_sectors
+            metrics["AUTHORITY_SECTOR_COUNTS"]=classify_authority_sectors(db,now=NOW())
             from .data_quality import evaluate_data_quality
             dq=evaluate_data_quality(db,scope="fast",trigger="post_sync",source_id=source.id,job_id=job.id,persist=True)
             metrics["POST_SYNC_DQ_RUN_ID"]=dq["run_id"];metrics["POST_SYNC_DQ_COUNTS"]=dq["counts"]
@@ -1883,6 +1885,8 @@ async def sync_source(source_key:str,queued_job_id:int|None=None,*,defer_failure
                     values={**job_counts,"heartbeat_at":finished_at}):
                 raise SyncJobFinalizationConflict(f"Sync job {job.id} was finalized by another writer")
             if outcome_status=="SUCCESS":
+                from .authority_sector import classify_all as classify_authority_sectors
+                adapter_metrics["AUTHORITY_SECTOR_COUNTS"]=classify_authority_sectors(db,now=NOW())
                 from .data_quality import evaluate_data_quality
                 dq=evaluate_data_quality(db,scope="fast",trigger="post_sync",source_id=source.id,
                                          job_id=job.id,persist=True)

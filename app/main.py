@@ -27,6 +27,7 @@ from .duplicate_review import compare_duplicate_candidate
 from .security import SESSION_COOKIE, SESSION_HOURS, allow_login_attempt, allow_rate, audit, hash_password, new_session, session_digest, user_for_session, utcnow, verify_password
 from .filter_canonicalization import ACTIVITY_UNSPECIFIED_LABEL, MISSING_LABEL, SECTOR_UNSPECIFIED_LABEL, canonical_id, canonical_value, comparison_key, matching_values, option_labels, group_counts
 from .standardization import OPPORTUNITY_TYPE_UNSPECIFIED_LABEL, INVESTMENT_MODEL_UNSPECIFIED_LABEL
+from .authority_sector import AUTHORITY_SECTOR, authority_label_for
 from .geography import AL_AHSA_GOVERNORATE, EASTERN_REGION, canonical_geography_identity, geography_identity_by_id, geography_key, resolve_master_geography
 from .geographic_references import SCOPES as GEOGRAPHIC_SCOPES, evaluate_reference_readiness
 from .geography_flags import geographic_feature_state
@@ -145,15 +146,15 @@ def _sector_values_filter_condition(db, encoded_values: str):
         raise HTTPException(422,"قائمة القطاعات المجمعة غير صالحة")
     if not isinstance(values,list) or not values or len(values)>32 or any(not isinstance(value,str) or not value.strip() for value in values):
         raise HTTPException(422,"قائمة القطاعات المجمعة غير صالحة")
-    predicates=[_canonical_filter_condition(db,Opportunity.sector,"sector",value.strip()) for value in dict.fromkeys(values)]
-    return or_(*predicates) if predicates else Opportunity.sector.in_([])
+    predicates=[_canonical_filter_condition(db,AUTHORITY_SECTOR,"sector",value.strip()) for value in dict.fromkeys(values)]
+    return or_(*predicates) if predicates else AUTHORITY_SECTOR.in_([])
 
 def _sector_values_display_labels(db, encoded_values: str):
     try:
         selected=json.loads(encoded_values)
     except (TypeError,ValueError):
         return []
-    raw_values=_raw_dimension_values(db,Opportunity.sector,"sector")
+    raw_values=_raw_dimension_values(db,AUTHORITY_SECTOR,"sector")
     labels=[]
     for value in selected if isinstance(selected,list) else []:
         if not isinstance(value,str): continue
@@ -707,7 +708,7 @@ def _opportunity_filter_conditions(db, *, q="", sector="", activity="", sub_acti
     search_condition=_opportunity_search_condition(q)
     if search_condition is not None:
         conditions.append(search_condition)
-    if sector: conditions.append(_canonical_filter_condition(db,Opportunity.sector,"sector",sector))
+    if sector: conditions.append(_canonical_filter_condition(db,AUTHORITY_SECTOR,"sector",sector))
     if activity: conditions.append(_canonical_filter_condition(db,Opportunity.activity,"activity",activity))
     if sub_activity: conditions.append(_canonical_filter_condition(db,Opportunity.sub_activity,"sub_activity",sub_activity))
     if status: conditions.append(_canonical_filter_condition(db,Opportunity.status,"status",status))
@@ -1614,7 +1615,7 @@ def dashboard():
         jobs=db.scalars(select(SyncJob).order_by(SyncJob.started_at.desc()).limit(5)).all()
         return {"total":total,"unique_master_opportunities":total,"source_listings_collected":source_listings,"multi_source_opportunities":multi_source,"active":active,"new_today":recent,"enabled_sources":source_count,"pending_duplicates":pending,"pending_location_reviews":pending_locations,"pending_conflicts":pending_conflicts,"pending_qualification_reviews":pending_qualifications,"pending_review_total":pending_reviews,
             # Full list (the overview shows the top 5 and an aggregate of the rest).
-            "sectors":group_counts("sector",db.execute(select(Opportunity.sector,func.count()).where(*visible).group_by(Opportunity.sector)).all()),
+            "sectors":group_counts("sector",db.execute(select(AUTHORITY_SECTOR,func.count()).where(*visible).group_by(AUTHORITY_SECTOR)).all()),
             "deadline_months":deadline_months(db,visible),
             **_archive_basis(),
             "recent_jobs":[job_json(j) for j in jobs]}
@@ -1666,7 +1667,13 @@ def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activit
         multis=select(SourceOpportunity.master_opportunity_id.label("master_id")).where(SourceOpportunity.master_opportunity_id.in_(master_ids)).group_by(SourceOpportunity.master_opportunity_id).having(func.count(func.distinct(SourceOpportunity.source_id))>1).subquery()
         multi_count=db.scalar(select(func.count()).select_from(multis)) or 0
         master_subquery=master_ids.subquery()
-        by_sector=group_counts("sector",db.execute(select(Opportunity.sector,func.count(Opportunity.id)).where(Opportunity.id.in_(select(master_subquery.c.id))).group_by(Opportunity.sector)).all())
+        by_sector=group_counts("sector",db.execute(select(AUTHORITY_SECTOR,func.count(Opportunity.id)).where(Opportunity.id.in_(select(master_subquery.c.id))).group_by(AUTHORITY_SECTOR)).all())
+        asset_type_rows=db.execute(select(AssetFacilityType.label_ar,func.count(func.distinct(OpportunityAssetFacilityType.opportunity_id)))
+            .join(OpportunityAssetFacilityType,OpportunityAssetFacilityType.canonical_id==AssetFacilityType.canonical_id)
+            .where(OpportunityAssetFacilityType.opportunity_id.in_(select(master_subquery.c.id)))
+            .group_by(AssetFacilityType.label_ar)).all()
+        by_asset_type=[{"name":label,"canonical_id":f"asset_type:{label}","filter_value":label,"count":int(count)}
+            for label,count in sorted(asset_type_rows,key=lambda row:(-row[1],row[0]))]
         by_status=group_counts("status",db.execute(select(Opportunity.status,func.count(Opportunity.id)).where(Opportunity.id.in_(select(master_subquery.c.id))).group_by(Opportunity.status)).all())
         by_activity=group_counts("activity",db.execute(select(Opportunity.activity,func.count(Opportunity.id)).where(Opportunity.id.in_(select(master_subquery.c.id))).group_by(Opportunity.activity)).all())
         by_sub_activity=group_counts("sub_activity",db.execute(select(Opportunity.sub_activity,func.count(Opportunity.id)).where(Opportunity.id.in_(select(master_subquery.c.id))).group_by(Opportunity.sub_activity)).all())
@@ -1725,7 +1732,7 @@ def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activit
             deadline_trend.append({"month":month,"start_date":f"{month}-01","end_date":(next_month-timedelta(days=1)).isoformat(),"count":count})
         completeness_fields={
             "owner":and_(Opportunity.opportunity_owner.is_not(None),Opportunity.opportunity_owner!=""),
-            "sector":and_(Opportunity.sector.is_not(None),Opportunity.sector!=""),
+            "sector":and_(AUTHORITY_SECTOR.is_not(None),AUTHORITY_SECTOR!=""),
             "location":or_(and_(Opportunity.location_description.is_not(None),Opportunity.location_description!=""),and_(Opportunity.district.is_not(None),Opportunity.district!="")),
             "deadline":and_(Opportunity.submission_deadline.is_not(None),Opportunity.submission_deadline!=""),
             "reference":and_(Opportunity.reference_number.is_not(None),Opportunity.reference_number!=""),
@@ -1734,7 +1741,7 @@ def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activit
         complete_counts={key:db.scalar(select(func.sum(case((condition,1),else_=0))).where(*conditions)) or 0 for key,condition in completeness_fields.items()}
         completeness=[{"key":key,"label":label,"count":int(complete_counts[key]),"total":int(total),"percent":round((complete_counts[key]/total)*100,1) if total else 0} for key,label in [("owner","الجهة المالكة"),("sector","القطاع"),("location","تفاصيل الموقع"),("deadline","الموعد النهائي"),("reference","الرقم المرجعي"),("area","المساحة")]]
         area_totals={}
-        for raw,area,count in db.execute(select(Opportunity.sector,func.sum(Opportunity.land_area_sqm),func.count(Opportunity.id)).where(Opportunity.id.in_(select(master_subquery.c.id)),Opportunity.land_area_sqm.is_not(None)).group_by(Opportunity.sector)).all():
+        for raw,area,count in db.execute(select(AUTHORITY_SECTOR,func.sum(Opportunity.land_area_sqm),func.count(Opportunity.id)).where(Opportunity.id.in_(select(master_subquery.c.id)),Opportunity.land_area_sqm.is_not(None)).group_by(Opportunity.sector)).all():
             label=canonical_value("sector",raw);aggregate=area_totals.setdefault(label,{"name":label,"area_sqm":0.0,"count":0})
             aggregate["area_sqm"]+=float(area or 0);aggregate["count"]+=int(count)
         area_by_sector=sorted(({**row,"area_sqm":round(row["area_sqm"],2)} for row in area_totals.values()),key=lambda row:(-row["area_sqm"],comparison_key(row["name"])))[:8]
@@ -1753,11 +1760,11 @@ def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activit
             .limit(4)
         ).all()
         recent_opportunities=db.execute(
-            select(Opportunity.id,Opportunity.title_ar,Opportunity.opportunity_owner,Opportunity.sector,Opportunity.status,Opportunity.submission_deadline)
+            select(Opportunity.id,Opportunity.title_ar,Opportunity.opportunity_owner,AUTHORITY_SECTOR,Opportunity.status,Opportunity.submission_deadline)
             .where(*conditions).order_by(Opportunity.last_updated_at.desc(),Opportunity.id.desc()).limit(8)
         ).all()
         last_update=latest_successful_sync(db)
-        sectors,_,sector_ids=_canonical_option_data(db,Opportunity.sector,"sector")
+        sectors,_,sector_ids=_canonical_option_data(db,AUTHORITY_SECTOR,"sector")
         statuses,_,status_ids=_canonical_option_data(db,Opportunity.status,"status")
         owners,_,owner_ids=_canonical_option_data(db,Opportunity.opportunity_owner,"owner")
         locations,location_counts,location_ids,location_hierarchy=_location_option_data(db)
@@ -1772,7 +1779,7 @@ def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activit
         option_ids={"sectors":sector_ids,"statuses":status_ids,"owners":owner_ids,"locations":location_ids,"types":type_ids,"activities":activity_ids,"sub_activities":sub_activity_ids,"investment_models":investment_model_ids,"asset_facility_types":asset_facility_type_ids,"subsectors":subsector_ids,"sources":{source["name"]:source["key"] for source in sources}}
         return {"generated_at":now.isoformat(),"as_of_date":today_iso,"global_total":int(global_total),**_archive_basis(),"filters":{"q":q,"period":period,"status":status,"sector":sector,"activity":activity,"sub_activity":sub_activity,"source":source,"owner":owner,"location":location,"opportunity_type":opportunity_type,"investment_model":investment_model,"asset_facility_type":asset_facility_type,"subsector":subsector,"lifecycle":lifecycle,"country_id":country_id,"region_id":region_id,"governorate_id":governorate_id,"city_id":city_id,"geographic_scope":geographic_scope},"options":options,"option_ids":option_ids,
             "kpis":{"total":total,"active":active,"new_30d":new_30d,"historical":historical,"sources":source_count,"enabled_sources":len(source_list),"deadline_30d":int(deadline_30d),"deadline_distribution_total":int(active),"multi_source":multi_count,"multi_source_percent":round(multi_count*100/total,1) if total else 0},
-            "by_sector":by_sector,"by_status":by_status,"by_activity":by_activity,"by_sub_activity":by_sub_activity,"by_type":by_type,"by_investment_model":by_investment_model,"investment_model_coverage":investment_model_coverage,"by_source":by_source,"by_owner":by_owner,"by_location":by_location,"timeline":timeline,"deadlines":deadlines,"deadline_buckets":deadline_buckets,"deadline_trend":deadline_trend,
+            "by_sector":by_sector,"by_asset_type":by_asset_type,"by_status":by_status,"by_activity":by_activity,"by_sub_activity":by_sub_activity,"by_type":by_type,"by_investment_model":by_investment_model,"investment_model_coverage":investment_model_coverage,"by_source":by_source,"by_owner":by_owner,"by_location":by_location,"timeline":timeline,"deadlines":deadlines,"deadline_buckets":deadline_buckets,"deadline_trend":deadline_trend,
             "multi_source_examples":[{"id":item[0],"title":item[1],"owner":item[2]} for item in multi_examples],"recent_opportunities":[{"id":row[0],"title":row[1],"owner":row[2],"sector":canonical_value("sector",row[3]),"status":canonical_value("status",row[4]),"deadline":row[5]} for row in recent_opportunities],"source_health":source_health,"source_coverage":source_coverage,"sources":source_list,
             "data_quality":{"pending_duplicates":pending_duplicates,"pending_locations":pending_locations,"open_taxonomy_conflicts":open_taxonomy,"open_field_conflicts":open_fields},
             "completeness":completeness,"area_by_sector":area_by_sector,"latest_source_update":last_update.isoformat() if last_update else None}
@@ -1810,7 +1817,7 @@ def opportunities(q:str="",sector:str="",sector_values:str="",activity:str="",su
         # last_updated_at is not unique (source synchronization can update many
         # Masters in the same transaction). The Master ID tie-breaker makes
         # offset pagination deterministic across adjacent requests.
-        sort_columns={"title":Opportunity.title_ar,"owner":Opportunity.opportunity_owner,"sector":Opportunity.sector,
+        sort_columns={"title":Opportunity.title_ar,"owner":Opportunity.opportunity_owner,"sector":AUTHORITY_SECTOR,
             "activity":Opportunity.activity,"area":Opportunity.land_area_sqm,"deadline":Opportunity.submission_deadline,
             "status":Opportunity.status}
         sort_column=sort_columns.get(sort_by)
@@ -1908,7 +1915,7 @@ def data_dashboard_geography(q:str="",period:str="all",status:str="",sector:str=
                 "ids":[item.id for item in items],
                 "title":items[0].title_ar if len(items)==1 else f"{len(items)} فرص في الموقع نفسه",
                 "location":canonical_value("location",items[0].district or items[0].city),
-                "sector":canonical_value("sector",items[0].sector),
+                "sector":authority_label_for(items[0]),
             })
         mapped_count=sum(len(point["ids"]) for point in points)
         eligible_ids={master_id for point in points for master_id in point["ids"]}
@@ -2067,7 +2074,7 @@ def _national_map_payload(db,conditions,readiness):
             "active_count":sum(1 for item in items if item.id in ids and item.status in ACTIVE_STATUSES),
             "ids":ids,"title":items[0].title_ar if len(ids)==1 else f"{len(ids)} فرص في الموقع نفسه",
             "location":canonical_value("location",items[0].district or items[0].city),
-            "sector":canonical_value("sector",items[0].sector)})
+            "sector":authority_label_for(items[0])})
     total=len(rows);mapped=len(mapped_masters)
     coordinate_metrics=_geographic_coordinate_metrics(rows,mapped_masters)
     return {"map_scope":"NATIONAL","boundary":None,
@@ -2851,7 +2858,7 @@ def _workbench_detail(db, item:dict, *, include_raw:bool=False):
         master=db.get(Opportunity,master_id)
         if master:
             masters.append({"id":master.id,"canonical_id":master.canonical_id,"title":master.title_ar,"status":master.status,
-                "owner":master.opportunity_owner,"publisher":None,"publication_platform":master.primary_publication_platform,"sector":master.sector,
+                "owner":master.opportunity_owner,"publisher":None,"publication_platform":master.primary_publication_platform,"sector":authority_label_for(master),"source_sector":canonical_value("sector",master.sector),
                 "activity":master.activity,"sub_activity":master.sub_activity,"location":master.location_description,
                 "city":master.city,"district":master.district,"latitude":master.latitude,"longitude":master.longitude,
                 "area":master.land_area_sqm,"area_unit":"m²" if master.land_area_sqm is not None else None,
@@ -3759,7 +3766,7 @@ def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_
 @app.get("/api/filters")
 def filters():
     with SessionLocal() as db:
-        sectors,sector_counts,sector_ids=_canonical_option_data(db,Opportunity.sector,"sector")
+        sectors,sector_counts,sector_ids=_canonical_option_data(db,AUTHORITY_SECTOR,"sector")
         statuses,status_counts,status_ids=_canonical_option_data(db,Opportunity.status,"status")
         owners,owner_counts,owner_ids=_canonical_option_data(db,Opportunity.opportunity_owner,"owner")
         locations,location_counts,location_ids,location_hierarchy=_location_option_data(db)
@@ -3847,4 +3854,4 @@ def opp_json(o, geography=None):
     for r in o.source_records:
         link=resolve_source_link(r,r.source)
         sources.append({"name":r.source.source_name_ar,"publication_platform":r.source.source_name_ar,"publishing_entity":source_publishing_entity(r),"source_operator":r.source.organization_name,"url":link["url"],"historical_url":link["historical_url"],"checked_url":link["checked_url"],"link_health":link["link_health"],"link_checked_at":link["checked_at"],"url_repaired":link["url_repaired"],"key":r.source.source_key,"source_external_id":r.source_opportunity_id,"title":r.source_title,"raw_location":r.raw_location,"raw_status":r.raw_status,"canonical_status":canonical_value("status",r.canonical_status),"status_review_flags":((((r.standardized_data_json or {}).get("fields") or {}).get("status") or {}).get("review_flags") or []),"project_stage":(r.raw_data_json or {}).get("project_stage"),"investment_model":((((r.standardized_data_json or {}).get("fields") or {}).get("investment_model") or {}).get("canonical_label") if (((r.standardized_data_json or {}).get("fields") or {}).get("investment_model") or {}).get("mapping_status") == "MAPPED" else None),"qualification_reason":(r.raw_data_json or {}).get("qualification_reason"),"location_scope":(r.raw_data_json or {}).get("location_scope"),"opportunity_locations":[x.location_name for x in r.opportunity_locations] or (r.raw_data_json or {}).get("opportunity_locations",[])})
-    return {**_kind_fields(o),"id":o.id,"canonical_id":o.canonical_id,"title":o.title_ar,"owner":canonical_value("owner",o.opportunity_owner),"sector":canonical_value("sector",o.sector),"activity":canonical_value("activity",o.activity),"sub_activity":canonical_value("sub_activity",o.sub_activity) if o.sub_activity else None,"subsector":canonical_value("subsector",o.subsector) if o.subsector else None,"type":canonical_value("opportunity_type",o.opportunity_type),"investment_model":canonical_value("investment_model",o.investment_model),"asset_facility_types":asset_types,"asset_facility_type":(" | ".join(item["label"] for item in asset_types) if asset_types else ASSET_FACILITY_TYPE_MISSING_LABEL),"city":display_city,"location":o.location_description if confirmed else None,"geography":{**geography,"status_ar":location_status_ar},"area":o.land_area_sqm,"area_unit":"m²" if o.land_area_sqm is not None else None,"investment_value":o.investment_value,"currency":o.currency if o.investment_value is not None else None,"duration":o.contract_duration_years,"duration_unit":"year" if o.contract_duration_years is not None else None,"deadline":o.submission_deadline,"status":canonical_status,"lifecycle_status":lifecycle_status(o.status),"reference":o.reference_number,"source_facts":source_fact_summary(o),"sources":sources,"source_count":len(o.source_records),"confidence":o.location_confidence_score,"first_seen":dt(o.first_seen_at),"updated_at":dt(o.last_updated_at)}
+    return {**_kind_fields(o),"id":o.id,"canonical_id":o.canonical_id,"title":o.title_ar,"owner":canonical_value("owner",o.opportunity_owner),"sector":authority_label_for(o),"source_sector":canonical_value("sector",o.sector),"activity":canonical_value("activity",o.activity),"sub_activity":canonical_value("sub_activity",o.sub_activity) if o.sub_activity else None,"subsector":canonical_value("subsector",o.subsector) if o.subsector else None,"type":canonical_value("opportunity_type",o.opportunity_type),"investment_model":canonical_value("investment_model",o.investment_model),"asset_facility_types":asset_types,"asset_facility_type":(" | ".join(item["label"] for item in asset_types) if asset_types else ASSET_FACILITY_TYPE_MISSING_LABEL),"city":display_city,"location":o.location_description if confirmed else None,"geography":{**geography,"status_ar":location_status_ar},"area":o.land_area_sqm,"area_unit":"m²" if o.land_area_sqm is not None else None,"investment_value":o.investment_value,"currency":o.currency if o.investment_value is not None else None,"duration":o.contract_duration_years,"duration_unit":"year" if o.contract_duration_years is not None else None,"deadline":o.submission_deadline,"status":canonical_status,"lifecycle_status":lifecycle_status(o.status),"reference":o.reference_number,"source_facts":source_fact_summary(o),"sources":sources,"source_count":len(o.source_records),"confidence":o.location_confidence_score,"first_seen":dt(o.first_seen_at),"updated_at":dt(o.last_updated_at)}

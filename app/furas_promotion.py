@@ -208,6 +208,8 @@ def apply(db, source, public_ids: set[int], *, now=None) -> dict:
               metadata={"actor": ACTOR, "reason": entry["reason"], "evidence": entry["evidence"],
                         "objectid": entry["objectid"], "applied_at": now.isoformat()})
         done[outcome] += 1
+    from .authority_sector import classify_all as classify_authority_sectors
+    classify_authority_sectors(db, now=now)   # authority sector for new Masters; outcome counts stay unchanged
     db.flush()
     return done
 

@@ -801,3 +801,21 @@ class AlertEvent(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     notification_state: Mapped[str] = mapped_column(String(20), default="PENDING")
     notification_error: Mapped[str | None] = mapped_column(Text)
+
+
+class OpportunityAuthoritySector(Base):
+    """Authority sector (القطاع حسب تصنيف الهيئة), kept apart from the source sector: one row per Master.
+
+    The source sector (Opportunity.sector) is never overwritten. `rule_id` is either a
+    versioned classifier rule (R01...), a source-mapping id (SOURCE...), or an owner
+    decision (OWNER-n) with `decided_by` naming the decision.
+    """
+    __tablename__ = "opportunity_authority_sector"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    opportunity_id: Mapped[int] = mapped_column(ForeignKey("opportunities.id", ondelete="CASCADE"), unique=True, index=True)
+    sector: Mapped[str] = mapped_column(String(80))
+    rule_id: Mapped[str] = mapped_column(String(40))
+    decided_by: Mapped[str] = mapped_column(String(120))
+    reason: Mapped[str] = mapped_column(Text, default="")
+    classifier_version: Mapped[str] = mapped_column(String(40))
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
