@@ -25,6 +25,8 @@ from __future__ import annotations
 from collections import Counter
 from datetime import date
 
+from .asset_display import asset_chart_rows
+
 PRIORITY = ["السياحة", "الخدمات اللوجستية", "الزراعة", "الثقافة"]
 KINDS = {"tender": "منافسة", "open": "فرصة مفتوحة", "uncertain": "قيد التحقق"}
 ALL = "الكل"
@@ -66,9 +68,8 @@ def summarize(rows, *, sector=ALL, owner=ALL, kind=ALL):
                 for s in PRIORITY]
     priority_total = sum(p["count"] for p in priority)
     asset_counts = Counter(a for r in selected for a in (r["assets"].split("؛ ") if r["assets"] else []))
-    top_assets = asset_counts.most_common(4)
-    other_assets = sum(asset_counts.values()) - sum(c for _a, c in top_assets)
-    assets = {"top": [{"name": a, "count": c, "share": share(c, total)} for a, c in top_assets],
+    top_assets, other_assets = asset_chart_rows(asset_counts.items())
+    assets = {"top": [{"name": a["name"], "count": a["count"], "share": share(a["count"], total)} for a in top_assets],
               "other": {"count": other_assets, "share": share(other_assets, total)}}
     buckets = {"d7": 0, "d14": 0, "d30": 0, "later": 0, "undated": 0}
     closing_30 = 0

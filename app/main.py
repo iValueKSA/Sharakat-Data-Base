@@ -32,6 +32,7 @@ from .owner_entities import OWNER_ENTITY, canonical_owner_name
 from .geography import AL_AHSA_GOVERNORATE, EASTERN_REGION, canonical_geography_identity, geography_identity_by_id, geography_key, resolve_master_geography
 from .geographic_references import SCOPES as GEOGRAPHIC_SCOPES, evaluate_reference_readiness
 from .geography_flags import geographic_feature_state
+from .asset_display import display_asset_label
 from .asset_facility_types import ASSET_FACILITY_TYPE_MISSING_ID, ASSET_FACILITY_TYPE_MISSING_LABEL
 from .status_lifecycle import local_today
 from .opportunity_kind import KIND_LABELS, KINDS, OPEN_NO_DEADLINE_TEXT, UNDATED_TEXT, UNVERIFIED_DEADLINE_TEXT, kind_condition, kind_for
@@ -1687,7 +1688,7 @@ def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activit
             .join(OpportunityAssetFacilityType,OpportunityAssetFacilityType.canonical_id==AssetFacilityType.canonical_id)
             .where(OpportunityAssetFacilityType.opportunity_id.in_(select(master_subquery.c.id)))
             .group_by(AssetFacilityType.label_ar)).all()
-        by_asset_type=[{"name":label,"canonical_id":f"asset_type:{label}","filter_value":label,"count":int(count)}
+        by_asset_type=[{"name":display_asset_label(label),"canonical_id":f"asset_type:{label}","filter_value":label,"count":int(count)}
             for label,count in sorted(asset_type_rows,key=lambda row:(-row[1],row[0]))]
         by_status=group_counts("status",db.execute(select(Opportunity.status,func.count(Opportunity.id)).where(Opportunity.id.in_(select(master_subquery.c.id))).group_by(Opportunity.status)).all())
         by_activity=group_counts("activity",db.execute(select(Opportunity.activity,func.count(Opportunity.id)).where(Opportunity.id.in_(select(master_subquery.c.id))).group_by(Opportunity.activity)).all())

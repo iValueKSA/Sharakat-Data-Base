@@ -239,3 +239,14 @@ def test_chrome_is_reported_unavailable_when_no_binary_exists(monkeypatch):
     monkeypatch.setattr(executive_pdf, "chrome_path", lambda: None)
     with pytest.raises(executive_pdf.ChromeUnavailable):
         executive_pdf.render_pdf("<html></html>")
+
+
+# ----------------------------------------------------------------- reference column (display rule)
+def test_a_url_slug_is_never_shown_as_a_reference_and_an_empty_one_shows_a_dash():
+    from app.dashboard_workbook import _PLAIN_ID
+    assert _PLAIN_ID.fullmatch("549") and _PLAIN_ID.fullmatch("01-26-017001-14003")
+    assert not _PLAIN_ID.fullmatch("...nt-eastern-province")
+    assert not _PLAIN_ID.fullmatch("hotel-development-eastern-province")
+    row = _row(7, authority="السياحة", owner="x", days=5, reference="")
+    html = executive_pdf._table([row], show_kind=True, prefix="t-", current="السياحة")
+    assert "<td>—</td>" in html

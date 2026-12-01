@@ -126,6 +126,18 @@
       }
         return [...top, ...pinned];
     }
+    if (labelText === "أنواع الأصول") {
+      // Display rule (app/asset_display.py): the source value "أخرى" joins the grouped row; the group is always last.
+      const isOther = (row) => row.canonical_id === "asset_type:أخرى" || row.name === "أخرى";
+      const named = source.filter((row) => !isOther(row)).map((row) => ({ ...row }));
+      const others = source.filter(isOther);
+      const shown = named.slice(0, 4);
+      const rest = named.slice(4).concat(others);
+      if (!rest.length) return shown;
+      const tailCount = sum(rest);
+      return [...shown, { name: "أنواع أخرى", count: tailCount, aggregate: true, tail_count: tailCount,
+        member_values: rest.map((row) => row.filter_value || row.name) }];
+    }
     if (source.length <= 8) return source;
     const top = source.slice(0, 7);
     const rest = source.slice(7);
@@ -160,9 +172,10 @@
       const tipAttrs = row.aggregate && !sectorGroup ? `data-tip-label="${esc(display)}" data-tip-value="${esc(`${n(value)} فرصة`)}" data-tip-share="مجموع بقية الفئات"` : "";
       return `<g class="rd-column" ${attrs} ${tipAttrs}><title>${esc(display)} · ${n(value)} فرصة</title><rect class="rd-column-hit" x="${pad.left + band * index}" y="${pad.top}" width="${band}" height="${plotH + 70}"/><rect class="rd-column-bar" x="${x}" y="${y}" width="${barW}" height="${barH}" rx="3" style="--rd-column-color:${fill}"/><text class="rd-column-value" x="${x + barW / 2}" y="${Math.max(pad.top + 11, y - 6)}" text-anchor="middle">${n(value)}</text><text class="rd-column-label" x="${x + barW / 2}" y="${height - 52}" text-anchor="middle" direction="rtl">${text}</text></g>`;
     }).join("");
-    const aggregate = rows.find((row) => row.aggregate && dimension === "sector");
+    const aggregate = rows.find((row) => row.aggregate && (dimension === "sector" || dimension === "asset_type"));
     const chartNote = aggregate
       ? `<p class="rd-chart-note">أُضيفت ${n(aggregate.tail_count)} فرصة من القطاعات الأقل عددًا إلى «أخرى»؛ ويشمل النقر كل القطاعات المجمعة.</p>`
+      : rows.some((row) => row.aggregate) && dimension === "asset_type" ? `<p class="rd-chart-note">أُجمعت ${n(aggregate?.tail_count || 0)} فرصة من الأنواع الأقل عددًا والمصدر «أخرى» في «أنواع أخرى»؛ أعدادها ضمن المجموع.</p>`
       : rows.some((row) => row.aggregate) ? `<p class="rd-chart-note">أُجمعت ${n(input.length - 7)} فئات أقل عددًا في «فئات أقل عددًا»؛ أعدادها ضمن المجموع.</p>` : "";
     host.innerHTML = `<svg class="rd-chart-svg rd-columns-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(caption)}: ${n(sum(input))} فرصة">${grid}${bars}</svg>${chartNote}${chartTooltipMarkup()}`;
     setBusy(containerId, false);

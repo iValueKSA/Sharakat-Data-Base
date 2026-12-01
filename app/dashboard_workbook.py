@@ -11,6 +11,8 @@
 """
 from __future__ import annotations
 
+import re
+
 import asyncio
 import csv
 import io
@@ -32,6 +34,7 @@ from sqlalchemy import select
 
 from .archive_rule import archive_condition
 from .authority_sector import MULTI_SECTOR, OWNER_DECISIONS, PRIORITY_SECTORS, RULES, UNCLASSIFIED
+from .asset_display import display_asset_label
 from .models import (AssetFacilityType, Opportunity, OpportunityAssetFacilityType, OpportunityAuthoritySector,
                      OpportunityDocument, Source, SourceOpportunity)
 from .opportunity_kind import KIND_LABELS, has_valid_deadline, kind_for
@@ -188,6 +191,9 @@ def standard_export_rows():
     return rows[0], rows[1:]
 
 
+_PLAIN_ID = re.compile(r"\d[0-9A-Za-z.\-_]*")
+
+
 def gather(db, *, today: date):
     """Available Masters in export order (by Master id), with the platform columns."""
     masters = db.scalars(select(Opportunity).where(
@@ -196,7 +202,7 @@ def gather(db, *, today: date):
     assets: dict[int, list[str]] = {}
     for oid, label in db.execute(select(OpportunityAssetFacilityType.opportunity_id, AssetFacilityType.label_ar).join(
             AssetFacilityType, AssetFacilityType.canonical_id == OpportunityAssetFacilityType.canonical_id)).all():
-        assets.setdefault(oid, []).append(label)
+        assets.setdefault(oid, []).append(display_asset_label(label))   # display spelling only; stored value unchanged
     authority = {row.opportunity_id: row for row in db.scalars(select(OpportunityAuthoritySector)).all()}
     # The same published-booklet rule as the platform (investor level, not superseded, exact source record).
     from .main import _published_booklet_rows
@@ -217,7 +223,9 @@ def gather(db, *, today: date):
             preferred = official.get(record.master_opportunity_id)
             if preferred is None or (source.source_key == "furas" and preferred[2] != "furas"):
                 url = resolve_source_link(record, source).get("url") or ""
-                reference = record.source_reference_number or record.source_opportunity_id or ""
+                # Display rule: the official reference, or a plain numeric source id. A URL or slug is not a reference.
+                sid = record.source_opportunity_id or ""
+                reference = record.source_reference_number or (sid if _PLAIN_ID.fullmatch(sid) else "")
                 official[record.master_opportunity_id] = (url, reference, source.source_key)
     out = []
     for m in masters:

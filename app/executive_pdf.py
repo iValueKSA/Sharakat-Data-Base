@@ -7,6 +7,12 @@ external links to the official opportunity page and booklet. No PDF forms and no
 Hardening for the server: one render at a time (a thread lock plus a lock file shared by processes), a hard
 timeout on the Chrome render, no network access for the render, a cache keyed by the last-update timestamp,
 temporary files removed after each render, and a dated filename.
+
+Known limitation (Ctrl+F): Chrome writes Arabic as shaped glyphs in visual order, so the PDF text layer holds
+presentation forms (U+FB50-U+FEFF) reversed per word. A viewer search for an Arabic word such as "السياحة" finds
+nothing, while Latin text, digits, reference numbers and URLs are searchable. Tested with 11 fonts (Tahoma, Arial,
+Segoe UI, Calibri, Sakkal Majalla, Traditional Arabic, Simplified Arabic, Dubai, Times New Roman, Sitka Text and
+the Ahda Text webfont used as a test only): every font gives the same result, so no font change was made.
 """
 from __future__ import annotations
 
@@ -115,7 +121,7 @@ def _table(rows, *, show_kind=True, prefix="", current=None) -> str:
                    else '<span class="muted">غير منشورة</span>')
         kind = f"<td>{_e(r['kind'])}</td>" if show_kind else ""
         body.append(f'<tr id="{prefix}opp-{r["id"]}"><td class="t-title"><span>{title_html}</span></td>'
-                    f'<td>{_e(r["owner"])}</td>{kind}<td>{deadline}</td><td>{_e(r.get("reference") or "")}</td>'
+                    f'<td>{_e(r["owner"])}</td>{kind}<td>{deadline}</td><td>{_e(r.get("reference") or "—")}</td>'
                     f'<td>{booklet}</td></tr>')
     head_kind = "<th>نوع الفرصة</th>" if show_kind else ""
     widths = [38, 17, 8, 13, 14, 10] if show_kind else [44, 20, 14, 13, 9]
