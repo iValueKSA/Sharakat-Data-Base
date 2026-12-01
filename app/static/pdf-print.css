@@ -1,7 +1,6 @@
 /* Interactive dashboard PDF: print template.
- * Two palettes, selected by the class on <html>: pal-a (default: Depth-based teal) and pal-b (charcoal-navy with gold).
- * Text contrast (WCAG): pal-a text on card 10.26:1, muted on card 5.93:1, gold on card 4.57:1 (large numbers only
- * for gold text); pal-b text on card 11.05:1, muted on card 6.43:1, gold on card 4.92:1.
+ * One palette: pal-a (Depth-based teal). The gold comes from the shared token --ahda-gold (brand-tokens.css).
+ * Text contrast (WCAG) on card: text 10.26:1, muted 5.93:1; gold G2 5.93:1 (see the evidence table).
  * Type scale (pt): body and table 10.5; table head 10 bold; card labels 11; panel titles 14; page title 18;
  * KPI numbers 24; hero number 36 (max); hints 9.5; footer and navigation 9 (minimum).
  * Clickable boxes: thin gold border, a left arrow, and the hint "اضغط للتفاصيل". Static boxes: flat surface only.
@@ -15,12 +14,7 @@
 html.pal-a {
   --bg: #0F2A33; --card: #1A3A45; --raised: #23495A; --band: #124E5C;
   --text: #E8EDF0; --muted: #A9B8BF; --line: rgba(233, 240, 242, 0.12);
-  --gold: #C39853; --sea: #378AA4; --oasis: #006E61; --lomy: #58A645; --qara: #9B7A5A; --red: #AC1F25;
-}
-html.pal-b {
-  --bg: #1E232D; --card: #2A3140; --raised: #343D4E; --band: #161B24;
-  --text: #E8EDF0; --muted: #AEB7C4; --line: rgba(233, 240, 242, 0.12);
-  --gold: #C39853; --sea: #378AA4; --oasis: #006E61; --lomy: #58A645; --qara: #9B7A5A; --red: #AC1F25;
+  --gold: var(--ahda-gold); --sea: #378AA4; --oasis: #006E61; --lomy: #58A645; --qara: #9B7A5A; --red: #AC1F25;
 }
 * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); direction: rtl;
@@ -109,6 +103,7 @@ p { margin: 0; }
 .near-days { font-size: 12px; font-weight: 700; color: var(--gold); text-align: start; }
 .near-arrow { font-size: 12px; }
 .near-meta { grid-column: 1 / -1; font-size: 12px; line-height: 1.2; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.asset-note { margin: 3px 0 0; font-size: 12px; line-height: 1.3; color: var(--muted); }
 .more { display: block; margin-top: 2px; font-size: 12px; line-height: 1.2; }
 
 .insights { padding: 6px 10px; overflow: hidden; }

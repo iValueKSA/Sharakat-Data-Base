@@ -3727,11 +3727,17 @@ def export_executive_pdf(request:Request):
     One render at a time; the last PDF is served from the cache while the data is unchanged."""
     identity=user_for_session(request.cookies.get(SESSION_COOKIE))
     if not identity: raise HTTPException(401,"Authentication required")
-    from .executive_pdf import ChromeUnavailable, RenderBusy, RenderTimeout, document_for_database, produce
-    with SessionLocal() as db:
-        document,as_of,_last,key=document_for_database(db)
+    from .executive_pdf import (REQUEST_BUDGET_SECONDS, GATHER_TIMEOUT_SECONDS, ChromeUnavailable, DataTimeout, RenderBusy,
+        RenderTimeout, document_for_database, produce, run_bounded)
+    started=time.monotonic()
+    def build():
+        with SessionLocal() as db: return document_for_database(db)
     try:
-        pdf,filename,hit=produce(document,key=key,as_of=as_of)
+        document,as_of,_last,key=run_bounded(build,timeout=GATHER_TIMEOUT_SECONDS)
+    except DataTimeout as error:
+        raise HTTPException(503,f"{error}. حاول بعد لحظات أو استخدم عرض الطباعة.")
+    try:
+        pdf,filename,hit=produce(document,key=key,as_of=as_of,deadline=started+REQUEST_BUDGET_SECONDS)
     except RenderBusy as error:
         raise HTTPException(429,str(error),headers={"Retry-After":"10"})
     except RenderTimeout as error:

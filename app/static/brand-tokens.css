@@ -1,0 +1,5 @@
+/* AHDA brand tokens shared by the platform and the executive PDF (app/executive_pdf.py reads this file).
+ * --ahda-gold: derived from Bisht Hasawy #C39853. Option G2 (#D4B07A) is the default until the owner picks
+ * G1 (#C39853, the brand original), G2 (#D4B07A) or G3 (#E0C892). Contrast: see the evidence folder.
+ */
+:root { --ahda-gold: #D4B07A; }

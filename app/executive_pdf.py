@@ -17,6 +17,7 @@ the Ahda Text webfont used as a test only): every font gives the same result, so
 from __future__ import annotations
 
 import hashlib
+import concurrent.futures
 import html as _html
 import os
 import shutil
@@ -35,6 +36,8 @@ TEMPLATE_VERSION = "pdf-template-3"
 RENDER_TIMEOUT_SECONDS = 60
 LOCK_WAIT_SECONDS = 5
 STALE_LOCK_SECONDS = 180
+REQUEST_BUDGET_SECONDS = 90      # the whole export request: data, lock wait and render
+GATHER_TIMEOUT_SECONDS = 30      # building the document from the database
 CHROME_CANDIDATES = [
     "C:/Program Files/Google/Chrome/Application/chrome.exe",
     "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
@@ -43,7 +46,7 @@ CHROME_CANDIDATES = [
 LINUX_CANDIDATES = ["google-chrome", "chromium", "chromium-browser", "chrome"]
 SECTION_IDS = {"السياحة": "sector-tourism", "الخدمات اللوجستية": "sector-logistics",
                "الزراعة": "sector-agriculture", "الثقافة": "sector-culture"}
-PALETTES = {"a", "b"}
+PALETTES = {"a"}   # the Depth-based teal is the only palette (owner decision)
 DEFAULT_PALETTE = "a"
 
 
@@ -53,6 +56,10 @@ class ChromeUnavailable(RuntimeError):
 
 class RenderTimeout(RuntimeError):
     pass
+
+
+class DataTimeout(RuntimeError):
+    """Building the document from the database took longer than GATHER_TIMEOUT_SECONDS."""
 
 
 class RenderBusy(RuntimeError):
@@ -210,7 +217,8 @@ def _assets(s) -> str:
                     f'<span class="bar"><i style="width:{other["count"] / max_value * 100:.1f}%"></i></span>'
                     f'<b>{_num(other["count"])}</b></div>')
     body = "".join(rows) or '<p class="empty">لا توجد أنواع أصول.</p>'
-    return f'<div class="card panel"><h2>حسب نوع الأصل</h2><div class="bars">{body}</div></div>'
+    note = f'<p class="asset-note">لا يشمل {_num(s["no_asset"])} فرصة بدون نوع أصل محدد</p>'
+    return f'<div class="card panel"><h2>حسب نوع الأصل</h2><div class="bars">{body}</div>{note}</div>'
 
 
 def _closings(s) -> str:
@@ -301,7 +309,9 @@ def _sorted_by_deadline(rows):
 
 # ---------------------------------------------------------------- document
 def _css(palette: str) -> str:
-    return (STATIC / "pdf-print.css").read_text(encoding="utf-8")
+    """Shared brand tokens first (the gold of the platform), then the print template."""
+    tokens = (STATIC / "brand-tokens.css").read_text(encoding="utf-8")
+    return tokens + "\n" + (STATIC / "pdf-print.css").read_text(encoding="utf-8")
 
 
 def build_html(rows, *, as_of: str, last_update: str, logo: str, palette: str = DEFAULT_PALETTE) -> str:
@@ -457,9 +467,24 @@ class _FileLock:
             self.held = False
 
 
-def produce(document_html: str, *, key: str, as_of: str, renderer=None):
+def run_bounded(function, timeout: float):
+    """Run function in a worker thread and wait at most timeout seconds. A slow worker is left to finish alone."""
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="pdf-data")
+    future = executor.submit(function)
+    try:
+        return future.result(timeout=timeout)
+    except concurrent.futures.TimeoutError:
+        raise DataTimeout("تجهيز بيانات اللوحة استغرق وقتًا أطول من المتوقع")
+    finally:
+        executor.shutdown(wait=False)
+
+
+def produce(document_html: str, *, key: str, as_of: str, renderer=None, deadline: float | None = None):
     """Return (pdf bytes, filename, cache hit). One render at a time; cached by key; the cache keeps one file."""
-    renderer = renderer or render_pdf
+    if renderer is None:
+        def renderer(html, _deadline=deadline):
+            left = RENDER_TIMEOUT_SECONDS if _deadline is None else max(1.0, min(RENDER_TIMEOUT_SECONDS, _deadline - time.monotonic()))
+            return render_pdf(html, timeout=left)
     directory = cache_dir()
     cached = directory / f"{key}.pdf"
     filename = pdf_filename(as_of)

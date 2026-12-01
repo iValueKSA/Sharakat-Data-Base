@@ -69,7 +69,7 @@ def summarize(rows, *, sector=ALL, owner=ALL, kind=ALL):
     priority_total = sum(p["count"] for p in priority)
     asset_counts = Counter(a for r in selected for a in (r["assets"].split("؛ ") if r["assets"] else []))
     top_assets, other_assets = asset_chart_rows(asset_counts.items())
-    assets = {"top": [{"name": a["name"], "count": a["count"], "share": share(a["count"], total)} for a in top_assets],
+    assets = {"top": [{"name": a["name"], "count": a["count"], "values": a["values"], "share": share(a["count"], total)} for a in top_assets],
               "other": {"count": other_assets, "share": share(other_assets, total)}}
     buckets = {"d7": 0, "d14": 0, "d30": 0, "later": 0, "undated": 0}
     closing_30 = 0
@@ -108,6 +108,8 @@ def summarize(rows, *, sector=ALL, owner=ALL, kind=ALL):
         "priority_share": share(priority_total, total),
         "assets": assets,
         "deadline_buckets": buckets,
+        "months": [{"month": m, "count": c} for m, c in sorted(Counter(r["deadline"][:7] for _d, r in dated).items())],
+        "no_asset": sum(1 for r in selected if not r["assets"]),
         "nearest": nearest,
         "top_owner": top,
     }

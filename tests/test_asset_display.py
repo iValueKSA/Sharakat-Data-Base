@@ -29,7 +29,7 @@ def test_source_other_is_merged_into_the_grouped_row_and_the_group_is_last():
 
 def test_group_is_not_reordered_when_it_is_larger_than_named_rows():
     named, grouped = asset_chart_rows([("أخرى", 50), ("الحدائق", 5)])
-    assert named == [{"name": "الحدائق", "count": 5}] and grouped == 50
+    assert [(n["name"], n["count"]) for n in named] == [("الحدائق", 5)] and grouped == 50
 
 
 def test_total_is_unchanged_before_and_after_the_grouping():

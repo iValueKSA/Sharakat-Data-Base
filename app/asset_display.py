@@ -26,10 +26,16 @@ def asset_chart_rows(pairs, top: int = TOP_NAMED):
     other named type plus the source value "أخرى". The grouped row is shown last by the caller whatever its size.
     """
     counts: Counter = Counter()
+    stored: dict[str, list[str]] = {}
     for label, count in pairs:
-        counts[display_asset_label(label)] += int(count)
+        display = display_asset_label(label)
+        counts[display] += int(count)
+        stored.setdefault(display, [])
+        if label not in stored[display]:
+            stored[display].append(label)
     named = sorted(((label, count) for label, count in counts.items() if label != OTHER_SOURCE_LABEL),
                    key=lambda item: (-item[1], item[0]))
     shown, rest = named[:top], named[top:]
     grouped = sum(count for _label, count in rest) + counts.get(OTHER_SOURCE_LABEL, 0)
-    return [{"name": label, "count": count} for label, count in shown], grouped
+    # "values" are the stored labels behind a row: the list filter needs them, the chart shows the display name.
+    return [{"name": label, "count": count, "values": stored[label]} for label, count in shown], grouped

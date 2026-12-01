@@ -78,3 +78,45 @@ def no_document_retry_delay(monkeypatch):
     """Official-source retry delays (404 and identity) are real-time waits; tests run without them."""
     monkeypatch.setenv("SHARAKAT_DOCUMENT_NOT_FOUND_RETRY_DELAY_SECONDS", "0")
     monkeypatch.setenv("SHARAKAT_DOCUMENT_IDENTITY_RETRY_DELAY_SECONDS", "0")
+
+
+# ----------------------------------------------------------------- isolation from real brokers and hangs
+class TestTimeout(Exception):
+    """Raised inside a test that runs longer than TEST_TIMEOUT_SECONDS (a broker retry loop, for example)."""
+
+
+@pytest.fixture(autouse=True)
+def no_real_celery_broker(monkeypatch):
+    """No test reaches a Celery broker. Worker inspection fails at once, as with no broker, so the DQ gate
+    never waits on a retry loop (the fixture hostname 'fixture' only resolves on a real network)."""
+    try:
+        from app.celery_app import celery_app
+    except Exception:
+        yield
+        return
+
+    def refuse(*args, **kwargs):
+        raise ConnectionError("test isolation: no Celery broker in tests")
+
+    monkeypatch.setattr(celery_app.control, "inspect", refuse)
+    yield
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_call(item):
+    """Per-test timeout (no pytest-timeout plugin here): a watchdog raises TestTimeout in the test thread."""
+    import ctypes
+    import threading
+    limit = float(os.environ.get("TEST_TIMEOUT_SECONDS", "180"))
+    finished = threading.Event()
+    target = threading.get_ident()
+
+    def watchdog():
+        if not finished.wait(limit):
+            ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(target), ctypes.py_object(TestTimeout))
+
+    threading.Thread(target=watchdog, daemon=True).start()
+    try:
+        yield
+    finally:
+        finished.set()

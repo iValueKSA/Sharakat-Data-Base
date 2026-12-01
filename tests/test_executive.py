@@ -152,9 +152,11 @@ def test_the_print_template_has_a_page_number_margin_box_and_a4_landscape():
 
 # ----------------------------------------------------------------- palette tokens (print template)
 def test_print_palette_a_and_b_are_defined_and_use_the_brand_accents():
-    assert 'html.pal-a' in PDF_CSS and 'html.pal-b' in PDF_CSS
-    for token in ("#0F2A33", "#1A3A45", "#E8EDF0", "#A9B8BF", "#C39853", "#378AA4", "#006E61", "#58A645", "#9B7A5A", "#AC1F25", "#124E5C"):
+    assert 'html.pal-a' in PDF_CSS and 'pal-b' not in PDF_CSS
+    assert 'var(--ahda-gold)' in PDF_CSS
+    for token in ("#0F2A33", "#1A3A45", "#E8EDF0", "#A9B8BF", "#378AA4", "#006E61", "#58A645", "#9B7A5A", "#AC1F25", "#124E5C"):
         assert token in PDF_CSS, token
+    assert "--ahda-gold: #D4B07A" in (ROOT / "app" / "static" / "brand-tokens.css").read_text(encoding="utf-8")
     assert "print-color-adjust: exact" in PDF_CSS
 
 
@@ -250,3 +252,27 @@ def test_a_url_slug_is_never_shown_as_a_reference_and_an_empty_one_shows_a_dash(
     row = _row(7, authority="السياحة", owner="x", days=5, reference="")
     html = executive_pdf._table([row], show_kind=True, prefix="t-", current="السياحة")
     assert "<td>—</td>" in html
+
+
+# ----------------------------------------------------------------- request budget (about 90 s in total)
+def test_a_slow_data_build_is_stopped_at_the_gather_timeout():
+    import time
+    started = time.monotonic()
+    with pytest.raises(executive_pdf.DataTimeout):
+        executive_pdf.run_bounded(lambda: time.sleep(5), timeout=0.2)
+    assert time.monotonic() - started < 3
+    assert executive_pdf.run_bounded(lambda: "ready", timeout=2) == "ready"
+
+
+def test_the_render_gets_only_the_time_left_in_the_request_budget(monkeypatch):
+    import uuid
+    seen = []
+    monkeypatch.setattr(executive_pdf, "render_pdf", lambda html, timeout: seen.append(timeout) or b"%PDF-1.4 x")
+    key = "budget-" + uuid.uuid4().hex
+    try:
+        import time
+        executive_pdf.produce("<html></html>", key=key, as_of="2026-12-01", deadline=time.monotonic() + 12)
+        assert seen and 0 < seen[0] <= 12
+    finally:
+        (executive_pdf.cache_dir() / f"{key}.pdf").unlink(missing_ok=True)
+    assert executive_pdf.REQUEST_BUDGET_SECONDS == 90 and executive_pdf.GATHER_TIMEOUT_SECONDS == 30
