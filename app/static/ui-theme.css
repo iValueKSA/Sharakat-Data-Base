@@ -531,7 +531,7 @@ body, .content { line-height: var(--lh-body); }
 body, .content { line-height: var(--lh-body); }
 
 /* Overview KPI tiles and charts (Round B-2). Each tile links to the filtered list it counts. */
-.kpi-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 12px 0 20px; }
+.kpi-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 12px 0 20px; }
 .kpi-tile { display: flex; flex-direction: column; gap: 6px; min-height: 44px; padding: 16px; border: 1px solid var(--ui-line);
   border-radius: 14px; background: var(--ui-card); color: var(--ui-text); text-decoration: none; }
 .kpi-tile:hover { border-color: rgba(34, 211, 238, .45); }
