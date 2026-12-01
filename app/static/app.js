@@ -225,6 +225,7 @@ function view(name, tab) {
   if (name === "sources") { if (active === "log") loadJobs(); else loadSources(); }
   if (name === "review") { if (active === "documents") window.loadDocumentReview?.(); else loadReview(); }
   if (name === "alerts") loadAlerts();
+  if (name === "overview") loadDashboard();   // opening ?view=overview directly (or via an old link) must load the panels too
   if (name === "admin") loadAdmin();
 }
 // One-click PDF export from the overview. If the server has no Chrome (503), open the print view instead.
@@ -337,37 +338,105 @@ async function loadKpiTiles(dashboard) {
   const [tender, open, uncertain] = await Promise.all(["tender", "open", "uncertain"].map(kind => listTotal(`kind=${kind}`)));
   $("tileAvailableKinds").textContent = `${dashNum(tender)} منافسة · ${dashNum(open)} فرصة مفتوحة · ${dashNum(uncertain)} قيد التحقق`;
   show("tileAvailable", available); show("tileNewWeek", recent); show("tileClosing", closingCount); show("tileBooklet", withBooklet);
-  show("tileSources", sources.filter(source => source.enabled && source.technical_health === "HEALTHY").length);
+  const enabled = sources.filter(source => source.enabled), healthy = enabled.filter(source => source.technical_health === "HEALTHY");
+  const stale = enabled.filter(source => source.freshness_status === "STALE").length;
+  $("tileSources").textContent = `${dashNum(healthy.length)} من ${dashNum(enabled.length)}`;
+  $("tileSourcesNote").textContent = `${dashNum(enabled.length - healthy.length)} تحتاج متابعة · ${dashNum(stale)} متأخرة عن حدّ التحديث`;
   if ($("tileReview")) show("tileReview", dashboard.pending_review_total ?? 0);
 }
+// ---- Overview panels (same numbers as the PDF: every count comes from /api/executive, the summary engine).
+const OV_BASE = "?view=opportunities&tab=list";
+const OV_PRIORITY = [["sector:tourism", "السياحة"], ["sector:logistics", "الخدمات اللوجستية"], ["sector:agriculture", "الزراعة"], ["sector:culture", "الثقافة"]];
+const ovNum = value => Number(value || 0).toLocaleString("en-US-u-nu-latn");
+const ovPct = (count, total) => `${(total ? count / total * 100 : 0).toLocaleString("en-US-u-nu-latn", { maximumFractionDigits: 1 })}%`;
+// Clickable: gold border, a left arrow and the hint. Static items never get these (see ovStatic).
+function ovClickable(href, body, cls = "") {
+  return `<a class="ov-click ${cls}" href="${safe(href)}">${body}<span class="ov-arrow" aria-hidden="true">←</span><span class="ov-hint">اضغط للتفاصيل</span></a>`;
+}
+function ovStatic(body, cls = "") { return `<div class="ov-static ${cls}">${body}</div>`; }
+function renderOverviewHero(exec) {
+  const tender = exec.kinds.tender, open = exec.kinds.open, uncertain = exec.kinds.uncertain;
+  const available = tender + open, total = Math.max(1, available);
+  const openLink = open ? ovClickable(`${OV_BASE}&kind=open`, `<span>فرصة مفتوحة <b>${ovNum(open)}</b> · ${ovPct(open, available)}</span>`, "ov-legend-link") : "";
+  $("ovHero").innerHTML = `<div class="ov-hero-main"><span class="ov-kicker">الفرص المتاحة</span><b class="ov-hero-number">${ovNum(available)}</b><span class="ov-hero-sub">منافسة وفرص مفتوحة${uncertain ? ` · قيد التحقق (غير مشمول في الإجمالي): ${ovNum(uncertain)}` : ""}</span></div>
+    <div class="ov-split-wrap"><div class="ov-split" role="img" aria-label="منافسة ${ovNum(tender)} وفرصة مفتوحة ${ovNum(open)}">
+      <span class="ov-seg-tender" style="flex:${tender / total} 0 0"></span>${open ? `<a class="ov-seg-open ov-click" href="${OV_BASE}&kind=open" aria-label="الفرص المفتوحة ${ovNum(open)}"><span class="ov-arrow" aria-hidden="true">←</span></a>` : ""}</div>
+      <div class="ov-legend"><span><i class="ov-dot ov-dot-tender"></i>منافسة <b>${ovNum(tender)}</b> · ${ovPct(tender, available)}</span>${openLink}</div></div>`;
+}
+function renderOverviewPriority(exec) {
+  $("ovPriority").innerHTML = exec.priority.map(item => {
+    const name = `<span class="ov-tile-name">${safe(item.sector)}</span>`;
+    if (!item.count) return `<div class="ov-tile ov-tile-gap">${name}<span class="ov-gap">فجوة: لا توجد فرص متاحة</span></div>`;
+    const id = OV_PRIORITY.find(([, label]) => label === item.sector)?.[0] || "";
+    return ovClickable(`${OV_BASE}&sector=${encodeURIComponent(item.sector)}`,
+      `${name}<span class="ov-tile-count">${ovNum(item.count)}<small> · ${ovPct(item.count, exec.total)}</small></span>`, `ov-tile ov-tile-${id.replace("sector:", "")}`);
+  }).join("");
+}
+function renderOverviewAssets(exec) {
+  const max = Math.max(1, ...exec.assets.top.map(row => row.count), exec.assets.other.count);
+  const bar = count => `<span class="ov-bar"><i style="width:${count ? Math.max(3, count / max * 100) : 0}%"></i></span>`;
+  const rows = exec.assets.top.map(row => {
+    const inner = `<span class="ov-row-name">${safe(row.name)}</span>${bar(row.count)}<b class="ov-row-value">${ovNum(row.count)}</b>`;
+    return row.count && row.values?.length ? ovClickable(`${OV_BASE}&asset_facility_type=${encodeURIComponent(row.values[0])}`, inner, "ov-row") : ovStatic(inner, "ov-row");
+  });
+  if (exec.assets.other.count) rows.push(ovStatic(`<span class="ov-row-name">أنواع أخرى</span>${bar(exec.assets.other.count)}<b class="ov-row-value">${ovNum(exec.assets.other.count)}</b>`, "ov-row ov-row-group"));
+  $("ovAssets").innerHTML = (rows.join("") || '<p class="ov-empty">لا توجد أنواع أصول ضمن المرشّحات الحالية.</p>') + `<p class="ov-note">لا يشمل ${ovNum(exec.no_asset)} فرصة بدون نوع أصل محدد</p>`;
+}
+function renderOverviewNearest(exec) {
+  const today = saudiDateKey(), thirty = addDaysKey(today, 30);
+  const rows = exec.nearest.map(item => `<button type="button" class="ov-click ov-row ov-row-button" data-detail="${safe(item.id)}"><span class="ov-row-name">${safe(item.title)}</span><b class="ov-row-value">${ovNum(item.days)} يوم</b><span class="ov-meta">${safe(item.owner)} · ${safe(item.deadline)}</span><span class="ov-arrow" aria-hidden="true">←</span><span class="ov-hint">اضغط للتفاصيل</span></button>`);
+  const all = ovClickable(`${OV_BASE}&deadline_after=${today}&deadline_before=${thirty}`, `عرض كل الفرص التي تنتهي خلال 30 يومًا (${ovNum(exec.closing_30)})`, "ov-more");
+  $("ovNearest").innerHTML = (rows.join("") || '<p class="ov-empty">لا توجد مواعيد خلال 30 يومًا.</p>') + all;
+  bindDetailButtons();
+}
+function renderOverviewInsights(exec) {
+  $("ovInsights").innerHTML = exec.insights.map(item => `<div class="ov-insight${item.gap ? " is-gap" : ""}"><span class="ov-tag">${safe(item.rule)}</span><p>${safe(item.text)}</p></div>`).join("");
+}
+function overviewSectorRows(sectors) {
+  // Top five sectors, plus the four priority sectors (even with zero), plus one grouped row that is always last.
+  const ranked = [...sectors].sort((a, b) => Number(b.count || 0) - Number(a.count || 0) || String(a.name).localeCompare(String(b.name)));
+  const priorityIds = OV_PRIORITY.map(([id]) => id);
+  const shownIds = new Set(ranked.slice(0, 5).map(row => row.canonical_id));
+  priorityIds.forEach(id => shownIds.add(id));
+  const shown = priorityIds.map(id => ranked.find(row => row.canonical_id === id) || { name: OV_PRIORITY.find(([p]) => p === id)[1], canonical_id: id, count: 0 });
+  const named = ranked.filter(row => shownIds.has(row.canonical_id) && !priorityIds.includes(row.canonical_id));
+  const others = ranked.filter(row => !shownIds.has(row.canonical_id));
+  const rows = [...shown, ...named].sort((a, b) => Number(b.count || 0) - Number(a.count || 0));
+  const otherCount = others.reduce((sum, row) => sum + Number(row.count || 0), 0);
+  return { rows, otherCount };
+}
 function renderSectorChart(sectors, available) {
-  // Percentages are of all available opportunities; anything without a sector is shown, not dropped.
   const counted = sectors.reduce((sum, row) => sum + Number(row.count || 0), 0);
   const total = Number(available || counted);
-  const ranked = [...sectors].sort((a, b) => Number(b.count || 0) - Number(a.count || 0));
-  const chartRows = window.AHDA_sectorChartRows ? window.AHDA_sectorChartRows(ranked, { maxOthers: 4 }) : ranked.slice(0, 5);
+  const { rows: sectorRows, otherCount } = overviewSectorRows(sectors);
   const unclassified = Math.max(0, total - counted);
-  const rows = [...chartRows.map(row => [row.aggregate ? row.name : sectorLabel(row.name), Number(row.count || 0)]), ...(unclassified ? [["بدون تصنيف قطاعي", unclassified]] : [])];
+  const rows = [...sectorRows.map(row => [sectorLabel(row.name), Number(row.count || 0)]),
+    ...(unclassified ? [["بدون تصنيف قطاعي", unclassified]] : []),
+    ...(otherCount ? [["قطاعات أخرى", otherCount]] : [])];
   $("sectorChart").innerHTML = rows.length ? rows.map(([label, count]) => {
     const share = total ? count / total * 100 : 0;
-    return `<div class="sector-item"><span>${safe(label)}</span><b>${Number(count).toLocaleString("en-US-u-nu-latn")} · ${share.toLocaleString("en-US-u-nu-latn", { maximumFractionDigits: 1 })}%</b><div class="sector-line"><span style="width:${Math.max(4, share)}%"></span></div></div>`;
+    const width = count ? Math.max(4, share) : 0;
+    return `<div class="sector-item"><span>${safe(label)}</span><b>${ovNum(count)} · ${ovPct(count, total)}</b><div class="sector-line"><span style="width:${width}%"></span></div></div>`;
   }).join("") : '<div class="loading">ستظهر بيانات القطاعات عند توفر فرص مصنفة.</div>';
 }
-function renderDeadlineMonths(rows) {
-  const max = Math.max(1, ...rows.map(row => Number(row.count || 0)));
-  $("deadlineMonths").innerHTML = rows.length ? rows.map(row => {
+function renderDeadlineMonths(months, undated) {
+  const max = Math.max(1, ...months.map(row => Number(row.count || 0)));
+  const rowsMarkup = months.map(row => {
     const [year, month] = row.month.split("-");
-    return `<div class="sector-item"><span>${OVERVIEW_MONTHS[Number(month) - 1]} ${Number(year).toLocaleString("en-US-u-nu-latn")}</span><b>${Number(row.count).toLocaleString("en-US-u-nu-latn")}</b><div class="sector-line"><span style="width:${Math.max(4, Number(row.count) / max * 100)}%"></span></div></div>`;
-  }).join("") : '<div class="loading">لا توجد مواعيد تقديم قادمة للفرص المتاحة.</div>';
+    // Years are plain digits: no thousands separator (2026, never 2,026).
+    return `<div class="sector-item"><span>${OVERVIEW_MONTHS[Number(month) - 1]} ${year}</span><b>${ovNum(row.count)}</b><div class="sector-line"><span style="width:${Math.max(4, Number(row.count) / max * 100)}%"></span></div></div>`;
+  }).join("");
+  $("deadlineMonths").innerHTML = (rowsMarkup || '<div class="loading">لا توجد مواعيد تقديم قادمة للفرص المتاحة.</div>') + `<p class="ov-note">${ovNum(undated)} فرصة متاحة موعدها غير محدد</p>`;
 }
 async function loadDashboard() {
   try {
-    const dashboard = await api("/api/dashboard");
+    const [dashboard, exec] = await Promise.all([api("/api/dashboard"), api("/api/executive")]);
     $("navCount").textContent = Number(dashboard.total || 0).toLocaleString("en-US-u-nu-latn");
     const reviewTotal = Number(dashboard.pending_review_total ?? 0);
     $("reviewCount").textContent = reviewTotal.toLocaleString("en-US-u-nu-latn");
+    renderOverviewHero(exec); renderOverviewPriority(exec); renderOverviewAssets(exec); renderOverviewNearest(exec); renderOverviewInsights(exec);
     renderSectorChart(dashboard.sectors || [], dashboard.total);
-    renderDeadlineMonths(dashboard.deadline_months || []);
+    renderDeadlineMonths(exec.months || [], exec.deadline_buckets?.undated || 0);
     await loadKpiTiles(dashboard);
   } catch (error) { toast(error.message); }
 }

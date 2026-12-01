@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#080b12">
   <meta name="description" content="منصة وطنية موحدة لاستكشاف الفرص الاستثمارية المنشورة عبر المصادر الرسمية في المملكة العربية السعودية.">
   <title>رصد | منصة الفرص الاستثمارية في المملكة</title>
+    <link rel="stylesheet" href="/static/brand-tokens.css?v=gold-g2-v1">
     <link rel="stylesheet" href="/static/styles.css?v=change-password-v1">
     <link rel="stylesheet" href="/static/data-dashboard.css?v=14-dashboard-layout-cleanup">
     <link rel="stylesheet" href="/static/ui-theme.css?v=ui-package2b-contrast-v1">
@@ -91,11 +92,18 @@
           <a class="kpi-tile" id="tileNewWeekLink" href="?view=opportunities&tab=list"><span class="kpi-label">جديدة هذا الأسبوع</span><b class="kpi-value" id="tileNewWeek">—</b><small>أُضيفت خلال 7 أيام</small></a>
           <a class="kpi-tile" id="tileClosingLink" href="?view=opportunities&tab=list"><span class="kpi-label">تنتهي خلال 30 يومًا</span><b class="kpi-value" id="tileClosing">—</b><small>حسب موعد التقديم</small></a>
           <a class="kpi-tile" id="tileBookletLink" href="?view=opportunities&tab=list&booklet=any"><span class="kpi-label">فرص لها كراسة</span><b class="kpi-value" id="tileBooklet">—</b><small>كراسة الشروط متاحة</small></a>
-          <a class="kpi-tile" href="?view=sources"><span class="kpi-label">المصادر العاملة</span><b class="kpi-value" id="tileSources">—</b><small>تعمل بشكل طبيعي</small></a>
+          <a class="kpi-tile" href="?view=sources"><span class="kpi-label">المصادر السليمة تقنيًا</span><b class="kpi-value" id="tileSources">—</b><small id="tileSourcesNote">المصادر في نطاق الأحساء</small></a>
           <a class="kpi-tile" id="tileReviewLink" href="?view=review&tab=data" data-role="admin,analyst"><span class="kpi-label">بنود بانتظار قرار</span><b class="kpi-value" id="tileReview">—</b><small>للمراجعة اليدوية</small></a>
         </nav>
+        <section class="ov-hero" id="ovHero" aria-labelledby="ovHeroTitle"><h2 id="ovHeroTitle" class="ov-sr">الفرص المتاحة</h2><div class="ov-loading">جارٍ تحميل البيانات…</div></section>
+        <div class="ov-grid">
+          <section class="ov-panel" aria-labelledby="ovPriorityTitle"><div class="ov-panel-head"><span class="ov-kicker">القطاعات ذات الأولوية</span><h2 id="ovPriorityTitle">السياحة · الخدمات اللوجستية · الزراعة · الثقافة</h2></div><div id="ovPriority" class="ov-tiles"></div></section>
+          <section class="ov-panel" aria-labelledby="ovAssetsTitle"><div class="ov-panel-head"><span class="ov-kicker">حسب نوع الأصل</span><h2 id="ovAssetsTitle">أنواع الأصول</h2></div><div id="ovAssets" class="ov-rows"></div></section>
+          <section class="ov-panel" aria-labelledby="ovNearestTitle"><div class="ov-panel-head"><span class="ov-kicker">المواعيد القريبة</span><h2 id="ovNearestTitle">أقرب مواعيد الإغلاق</h2></div><div id="ovNearest" class="ov-rows"></div></section>
+        </div>
+        <section class="ov-insights" id="ovInsights" aria-label="ملاحظات"></section>
         <div class="overview-charts">
-          <section class="panel" aria-labelledby="sectorChartTitle"><div class="panel-heading"><div><span class="section-kicker">التوزيع</span><h2 id="sectorChartTitle">القطاعات</h2><p>أكبر خمسة قطاعات والباقي مجمّع · النسبة من الفرص المتاحة</p></div></div><div id="sectorChart" class="sector-chart"></div></section>
+          <section class="panel" aria-labelledby="sectorChartTitle"><div class="panel-heading"><div><span class="section-kicker">التوزيع</span><h2 id="sectorChartTitle">القطاعات</h2><p>أكبر خمسة قطاعات والقطاعات الأربعة ذات الأولوية، والباقي في «قطاعات أخرى» · النسبة من الفرص المتاحة</p></div></div><div id="sectorChart" class="sector-chart"></div></section>
           <section class="panel" aria-labelledby="deadlineMonthsTitle"><div class="panel-heading"><div><span class="section-kicker">المواعيد</span><h2 id="deadlineMonthsTitle">مواعيد التقديم حسب الشهر</h2><p>الفرص المتاحة التي لم ينقضِ موعدها</p></div></div><div id="deadlineMonths" class="sector-chart"></div></section>
         </div>
       </div>
@@ -213,7 +221,7 @@
 <script src="/static/national-geography.js?v=ui-clarity-1" defer></script>
 <script src="/static/labels.js?v=ui-clarity-1" defer></script>
 <script src="/static/sector-rows.js?v=a1-sector-rows-1" defer></script>
-<script src="/static/app.js?v=ui-b3-1" defer></script>
+<script src="/static/app.js?v=overview-panels-1" defer></script>
 <script src="/static/hero-map/runtime.js?v=reference-r3f-v2" defer></script>
 <script src="/static/data-dashboard.js?v=ui-b3-1" defer></script>
 <script src="/static/ui-interactions.js?v=platform-dark-bento-v2" defer></script>

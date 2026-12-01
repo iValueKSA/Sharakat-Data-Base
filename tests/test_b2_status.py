@@ -121,8 +121,10 @@ def test_overview_has_at_most_two_charts_and_top_five_sectors_with_percentages()
     overview = html[html.index('<section class="page-view visible" id="view-overview">'):html.index('<section class="page-view" id="view-opportunities">')]
     assert overview.count('<section class="panel"') == 2 and 'id="sectorChart"' in overview and 'id="deadlineMonths"' in overview
     js = _static("app.js")
-    sector = js[js.index("function renderSectorChart("):js.index("function renderDeadlineMonths(")]
-    assert "AHDA_sectorChartRows" in sector and "share" in sector
+    sector = js[js.index("function overviewSectorRows("):js.index("function renderSectorChart(")]
+    assert "ranked.slice(0, 5)" in sector and "OV_PRIORITY" in sector   # top five plus the four priority sectors
+    chart = js[js.index("function renderSectorChart("):js.index("function renderDeadlineMonths(")]
+    assert "share" in chart and "ovPct(count, total)" in chart
     rows = (pathlib.Path(__file__).resolve().parents[1] / "app" / "static" / "sector-rows.js").read_text(encoding="utf-8")
     assert '"قطاعات أخرى"' in rows and "maxOthers" in rows
 
