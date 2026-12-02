@@ -74,9 +74,9 @@ def test_clickable_items_use_the_gold_border_arrow_and_hint_and_statics_do_not()
 
 def test_overview_uses_the_shared_gold_token_and_the_brand_button():
     tokens = (ROOT / "app" / "static" / "brand-tokens.css").read_text(encoding="utf-8")
-    assert "--ahda-gold: #D4B07A" in tokens
+    assert "--brand-gold: #D4B07A" in tokens and "--ahda-gold: var(--brand-gold)" in tokens
     assert "brand-tokens.css" in INDEX and INDEX.index("brand-tokens.css") < INDEX.index("styles.css")
-    assert re.search(r"\.button-dark \{[^}]*#124e5c", UI)          # literal Depth: the dark theme redefines --ahda-depth
+    assert re.search(r"\.button-dark \{[^}]*var\(--brand-depth\)", UI)   # brand token: no theme redefines it
     dark_rule = re.search(r"\.button-dark \{[^}]*\}", UI).group(0)
     assert "#6257d9" not in dark_rule and "linear-gradient" not in dark_rule
 

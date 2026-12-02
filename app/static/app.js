@@ -336,10 +336,11 @@ async function loadKpiTiles(dashboard) {
     listTotal(""), listTotal(newWeek), listTotal(closing), listTotal(booklet), api("/api/sources")]);
   const show = (id, value) => { $(id).textContent = Number(value || 0).toLocaleString("en-US-u-nu-latn"); };
   const [tender, open, uncertain] = await Promise.all(["tender", "open", "uncertain"].map(kind => listTotal(`kind=${kind}`)));
-  $("tileAvailableKinds").textContent = `${dashNum(tender)} منافسة · ${dashNum(open)} فرصة مفتوحة · ${dashNum(uncertain)} قيد التحقق`;
+  $("tileAvailableKinds").textContent = `${dashNum(tender)} منافسة · ${dashNum(open)} فرص ترويجية · ${dashNum(uncertain)} قيد التحقق`;
   show("tileAvailable", available); show("tileNewWeek", recent); show("tileClosing", closingCount); show("tileBooklet", withBooklet);
   const enabled = sources.filter(source => source.enabled), healthy = enabled.filter(source => source.technical_health === "HEALTHY");
   const stale = enabled.filter(source => source.freshness_status === "STALE").length;
+  renderStaleSourceNote(sources);
   $("tileSources").textContent = `${dashNum(healthy.length)} من ${dashNum(enabled.length)}`;
   $("tileSourcesNote").textContent = `${dashNum(enabled.length - healthy.length)} تحتاج متابعة · ${dashNum(stale)} متأخرة عن حدّ التحديث`;
   if ($("tileReview")) show("tileReview", dashboard.pending_review_total ?? 0);
@@ -355,13 +356,17 @@ function ovClickable(href, body, cls = "") {
 }
 function ovStatic(body, cls = "") { return `<div class="ov-static ${cls}">${body}</div>`; }
 function renderOverviewHero(exec) {
+  // Proportions are exact (tenders : promotional of the available total). The small segment is never thinner than
+  // 4% of the track, and that minimum is taken from the large segment, so the two segments always fill the track.
   const tender = exec.kinds.tender, open = exec.kinds.open, uncertain = exec.kinds.uncertain;
-  const available = tender + open, total = Math.max(1, available);
-  const openLink = open ? ovClickable(`${OV_BASE}&kind=open`, `<span>فرصة مفتوحة <b>${ovNum(open)}</b> · ${ovPct(open, available)}</span>`, "ov-legend-link") : "";
-  $("ovHero").innerHTML = `<div class="ov-hero-main"><span class="ov-kicker">الفرص المتاحة</span><b class="ov-hero-number">${ovNum(available)}</b><span class="ov-hero-sub">منافسة وفرص مفتوحة${uncertain ? ` · قيد التحقق (غير مشمول في الإجمالي): ${ovNum(uncertain)}` : ""}</span></div>
-    <div class="ov-split-wrap"><div class="ov-split" role="img" aria-label="منافسة ${ovNum(tender)} وفرصة مفتوحة ${ovNum(open)}">
-      <span class="ov-seg-tender" style="flex:${tender / total} 0 0"></span>${open ? `<a class="ov-seg-open ov-click" href="${OV_BASE}&kind=open" aria-label="الفرص المفتوحة ${ovNum(open)}"><span class="ov-arrow" aria-hidden="true">←</span></a>` : ""}</div>
-      <div class="ov-legend"><span><i class="ov-dot ov-dot-tender"></i>منافسة <b>${ovNum(tender)}</b> · ${ovPct(tender, available)}</span>${openLink}</div></div>`;
+  const available = tender + open;
+  const openPct = open ? Math.max(4, open / Math.max(1, available) * 100) : 0;
+  const tenderPct = 100 - openPct;
+  const openItem = open ? ovClickable(`${OV_BASE}&kind=open`, `<span>${ahdaLabel("opportunity_kind", "open")} <b>${ovNum(open)}</b> · ${ovPct(open, available)}</span>`, "ov-legend-item ov-legend-link") : "";
+  $("ovHero").innerHTML = `<div class="ov-hero-main"><span class="ov-kicker">الفرص المتاحة</span><b class="ov-hero-number">${ovNum(available)}</b><span class="ov-hero-sub">منافسات وفرص ترويجية${uncertain ? ` · قيد التحقق (غير مشمول): ${ovNum(uncertain)}` : ""}</span></div>
+    <div class="ov-split-wrap"><div class="ov-split" role="img" aria-label="منافسات ${ovNum(tender)} وفرص ترويجية ${ovNum(open)}">
+      <span class="ov-seg-tender" style="width:${tenderPct}%"></span>${open ? `<a class="ov-seg-open ov-click" href="${OV_BASE}&kind=open" style="width:${openPct}%" aria-label="الفرص الترويجية ${ovNum(open)}"><span class="ov-arrow" aria-hidden="true">←</span></a>` : ""}</div>
+      <div class="ov-legend"><span class="ov-legend-item"><i class="ov-dot ov-dot-tender"></i>منافسات <b>${ovNum(tender)}</b> · ${ovPct(tender, available)}</span>${openItem}</div></div>`;
 }
 function renderOverviewPriority(exec) {
   $("ovPriority").innerHTML = exec.priority.map(item => {
@@ -388,9 +393,6 @@ function renderOverviewNearest(exec) {
   const all = ovClickable(`${OV_BASE}&deadline_after=${today}&deadline_before=${thirty}`, `عرض كل الفرص التي تنتهي خلال 30 يومًا (${ovNum(exec.closing_30)})`, "ov-more");
   $("ovNearest").innerHTML = (rows.join("") || '<p class="ov-empty">لا توجد مواعيد خلال 30 يومًا.</p>') + all;
   bindDetailButtons();
-}
-function renderOverviewInsights(exec) {
-  $("ovInsights").innerHTML = exec.insights.map(item => `<div class="ov-insight${item.gap ? " is-gap" : ""}"><span class="ov-tag">${safe(item.rule)}</span><p>${safe(item.text)}</p></div>`).join("");
 }
 function overviewSectorRows(sectors) {
   // Top five sectors, plus the four priority sectors (even with zero), plus one grouped row that is always last.
@@ -419,14 +421,52 @@ function renderSectorChart(sectors, available) {
     return `<div class="sector-item"><span>${safe(label)}</span><b>${ovNum(count)} · ${ovPct(count, total)}</b><div class="sector-line"><span style="width:${width}%"></span></div></div>`;
   }).join("") : '<div class="loading">ستظهر بيانات القطاعات عند توفر فرص مصنفة.</div>';
 }
+// Six calendar months from the current Riyadh month (zero months included), then the undated count.
+function overviewMonthKeys(todayKey) {
+  const [year, month] = todayKey.split("-").map(Number);
+  return Array.from({ length: 6 }, (_, index) => {
+    const date = new Date(Date.UTC(year, month - 1 + index, 1));
+    return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+  });
+}
 function renderDeadlineMonths(months, undated) {
-  const max = Math.max(1, ...months.map(row => Number(row.count || 0)));
-  const rowsMarkup = months.map(row => {
-    const [year, month] = row.month.split("-");
+  const todayKey = saudiDateKey();
+  const keys = overviewMonthKeys(todayKey);
+  const counts = new Map(months.map(row => [row.month, Number(row.count || 0)]));
+  const max = Math.max(1, ...keys.map(key => counts.get(key) || 0));
+  const rows = keys.map(key => {
+    const [year, month] = key.split("-");
+    const count = counts.get(key) || 0;
     // Years are plain digits: no thousands separator (2026, never 2,026).
-    return `<div class="sector-item"><span>${OVERVIEW_MONTHS[Number(month) - 1]} ${year}</span><b>${ovNum(row.count)}</b><div class="sector-line"><span style="width:${Math.max(4, Number(row.count) / max * 100)}%"></span></div></div>`;
+    return `<div class="sector-item"><span>${OVERVIEW_MONTHS[Number(month) - 1]} ${year}</span><b>${ovNum(count)}</b><div class="sector-line"><span style="width:${count ? Math.max(4, count / max * 100) : 0}%"></span></div></div>`;
   }).join("");
-  $("deadlineMonths").innerHTML = (rowsMarkup || '<div class="loading">لا توجد مواعيد تقديم قادمة للفرص المتاحة.</div>') + `<p class="ov-note">${ovNum(undated)} فرصة متاحة موعدها غير محدد</p>`;
+  const later = months.filter(row => !keys.includes(row.month)).reduce((sum, row) => sum + Number(row.count || 0), 0);
+  $("deadlineMonths").innerHTML = rows + (later ? `<p class="ov-note">${ovNum(later)} فرصة موعدها بعد هذه الفترة</p>` : "") + `<p class="ov-note">${ovNum(undated)} فرصة متاحة موعدها غير محدد</p>`;
+}
+// Stale sources: enabled, in scope, and no successful sync for more than 7 days (or never).
+function renderStaleSourceNote(sources) {
+  const now = Date.now();
+  const ages = sources.filter(source => source.enabled).map(source => source.last_success ? (now - Date.parse(source.last_success)) / 86400000 : Infinity);
+  const stale = ages.filter(age => age > 7);
+  const note = $("staleSourceNote");
+  if (!note) return;
+  if (!stale.length) { note.hidden = true; note.textContent = ""; return; }
+  const oldest = Math.max(...stale.filter(age => Number.isFinite(age)), 0);
+  note.hidden = false;
+  note.innerHTML = `<a href="?view=sources">بعض المصادر غير محدّثة منذ ${ovNum(Math.floor(oldest))} يوماً</a>`;
+}
+async function renderOverviewMap() {
+  const mount = $("mapHeroRuntime");
+  if (!mount || !window.renderEntityMap) return;
+  try {
+    const payload = await api("/api/data-dashboard/geography");
+    await window.renderEntityMap(mount, "alahsa", payload);
+    const counts = payload.counts || {};
+    $("mhUnmapped").textContent = `${ovNum(counts.unmapped || 0)} فرصة بدون موقع على الخريطة`;
+    $("mhAttr").textContent = window.ENTITY_MAPS.alahsa.attribution;
+  } catch (error) {
+    mount.innerHTML = `<p class="ov-empty">تعذّر تحميل الخريطة الآن.</p>`;
+  }
 }
 async function loadDashboard() {
   try {
@@ -434,10 +474,11 @@ async function loadDashboard() {
     $("navCount").textContent = Number(dashboard.total || 0).toLocaleString("en-US-u-nu-latn");
     const reviewTotal = Number(dashboard.pending_review_total ?? 0);
     $("reviewCount").textContent = reviewTotal.toLocaleString("en-US-u-nu-latn");
-    renderOverviewHero(exec); renderOverviewPriority(exec); renderOverviewAssets(exec); renderOverviewNearest(exec); renderOverviewInsights(exec);
+    renderOverviewHero(exec); renderOverviewPriority(exec); renderOverviewAssets(exec); renderOverviewNearest(exec);
     renderSectorChart(dashboard.sectors || [], dashboard.total);
     renderDeadlineMonths(exec.months || [], exec.deadline_buckets?.undated || 0);
     await loadKpiTiles(dashboard);
+    renderOverviewMap();
   } catch (error) { toast(error.message); }
 }
 
@@ -449,7 +490,11 @@ function restoreFilterValue(select, value, dimension) {
   const values = [...select.options].map(option => option.value);
   if (values.includes(value)) { select.value = value; return; }
   const mapped = Object.entries(state.filterOptionIds?.[dimension] || {}).find(([label, id]) => label === value || id === value)?.[1];
-  if (mapped && values.includes(mapped)) select.value = mapped;
+  if (mapped && values.includes(mapped)) { select.value = mapped; return; }
+  // Spelling variants of the same Arabic word (أ / ا) match too: the stored label "الاراضي" is shown as "الأراضي".
+  const spelled = text => String(text).replace(/[أإآ]/g, "ا");
+  const match = [...select.options].find(option => spelled(option.value) === spelled(value) || spelled(option.textContent) === spelled(value));
+  if (match) select.value = match.value;
 }
 function fillSelect(id, values, defaultLabel, labelFn = value => value, valueFn = value => value) {
   const select = $(id), current = select.value;
