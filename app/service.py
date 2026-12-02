@@ -18,6 +18,7 @@ from .asset_facility_types import standardize_asset_facility_types
 from .entity_resolution import compare_source_records, values_equivalent
 from .status_lifecycle import canonical_source_status, aggregate_master_status
 from .sync_lifecycle import SyncJobFinalizationConflict, terminal_sync_job_state, transition_sync_job
+from .http_timeouts import SOURCE_HTTP_TIMEOUT
 from .furas_checkpoint import StaleFurasCheckpoint
 from .source_links import source_url_history_observation
 from .review_lifecycle import reevaluate_open_conflicts
@@ -1265,7 +1266,7 @@ async def _sync_furas_checkpointed(db:Session,source:Source,job:SyncJob,counts:d
         or_(OrganizationAlias.source_key.is_(None),OrganizationAlias.source_key=="furas"))).all()}
     try:
         from .tls import create_source_ssl_context
-        async with httpx.AsyncClient(timeout=httpx.Timeout(35,connect=15),verify=create_source_ssl_context("furas"),
+        async with httpx.AsyncClient(timeout=SOURCE_HTTP_TIMEOUT,verify=create_source_ssl_context("furas"),
                 follow_redirects=True,limits=httpx.Limits(max_connections=4)) as client:
             if unusable_current_checkpoint:
                 raise StaleFurasCheckpoint("Current job checkpoint lacks a verifiable immutable membership snapshot")
@@ -1486,9 +1487,18 @@ async def sync_source(source_key:str,queued_job_id:int|None=None,*,defer_failure
     from .sync_serial import SerialSyncGate
     lock=locks.setdefault(source_key,asyncio.Lock())
     if lock.locked(): return {"status":"ALREADY_RUNNING","source_key":source_key}
+    from .sync_guard import mark_timed_out, with_heartbeat
+    from .sync_serial import wall_limit_seconds
     async with SerialSyncGate(source_key):
-        return await _sync_source_unlocked(source_key,queued_job_id,defer_failure_finalization=defer_failure_finalization,
-            furas_stop_after_batches=furas_stop_after_batches)
+        limit=wall_limit_seconds()
+        # A sync may never run longer than the wall-clock limit: on expiry the run is cancelled (its uncommitted work
+        # rolls back), the job ends as FAILED/TIMED_OUT, and the serial turn is released when this block exits.
+        try:
+            return await asyncio.wait_for(with_heartbeat(source_key,_sync_source_unlocked(source_key,queued_job_id,
+                defer_failure_finalization=defer_failure_finalization,furas_stop_after_batches=furas_stop_after_batches)),timeout=limit)
+        except asyncio.TimeoutError:
+            await asyncio.to_thread(mark_timed_out,source_key,limit_seconds=limit)
+            return {"status":"FAILED","source_key":source_key,"error":"TIMED_OUT","limit_seconds":limit}
 
 async def _sync_source_unlocked(source_key:str,queued_job_id:int|None=None,*,defer_failure_finalization:bool=False,
                       furas_stop_after_batches:int|None=None):
@@ -1527,7 +1537,7 @@ async def _sync_source_unlocked(source_key:str,queued_job_id:int|None=None,*,def
         try:
             if source_key=="furas" and adapter_cls is FurasAdapter:
                 return await _sync_furas_checkpointed(db,source,job,counts,stop_after_batches=furas_stop_after_batches)
-            timeout=httpx.Timeout(35,connect=15)
+            timeout=SOURCE_HTTP_TIMEOUT
             adapter=adapter_cls()
             if source_key=="ncp":
                 # Reuse already captured portal details while the public list

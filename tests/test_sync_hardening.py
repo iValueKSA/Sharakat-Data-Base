@@ -1,0 +1,211 @@
+"""A sync cannot hang the platform: explicit HTTP timeouts, a wall-clock limit that releases the serial turn, heartbeats,
+stale-job recovery without worker inspection, and a review step that ignores stale jobs."""
+from __future__ import annotations
+
+import asyncio
+import re
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import httpx
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from app import sync_guard, sync_serial
+from app.models import Base, Source, SyncJob
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _factory():
+    from sqlalchemy.pool import StaticPool
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    with factory() as db:
+        db.add(Source(source_key="invest-saudi", source_name_ar="x", organization_name="x", base_url="https://e.test",
+                      opportunities_url="https://e.test", priority=1, polling_frequency_minutes=60, enabled=True,
+                      extraction_method="t", notes="", missing_confirmation_threshold=3))
+        db.commit()
+    return factory
+
+
+def _job(factory, *, state, heartbeat):
+    with factory() as db:
+        source = db.scalar(select(Source).where(Source.source_key == "invest-saudi"))
+        job = SyncJob(source_id=source.id, started_at=heartbeat, queued_at=heartbeat, status=state, job_state=state,
+                      heartbeat_at=heartbeat)
+        db.add(job)
+        db.commit()
+        return job.id
+
+
+# ---------------------------------------------------------------- explicit HTTP timeouts
+def test_every_sync_http_client_uses_the_shared_bounded_timeout():
+    from app.http_timeouts import SOURCE_HTTP_TIMEOUT, URLLIB_TIMEOUT_SECONDS
+    assert SOURCE_HTTP_TIMEOUT.connect == 15 and SOURCE_HTTP_TIMEOUT.read == 35
+    assert SOURCE_HTTP_TIMEOUT.write == 30 and SOURCE_HTTP_TIMEOUT.pool == 30
+    service = (ROOT / "app" / "service.py").read_text(encoding="utf-8")
+    assert "httpx.Timeout(35" not in service and service.count("SOURCE_HTTP_TIMEOUT") >= 3
+    assert URLLIB_TIMEOUT_SECONDS == 35
+    assert "timeout=90" not in (ROOT / "app" / "furas_listing.py").read_text(encoding="utf-8")
+
+
+def test_a_request_that_never_answers_fails_within_the_read_timeout():
+    """A real TCP peer that accepts the connection and never sends a byte: the client gives up at the read timeout."""
+    import socket
+    import threading
+    from app.http_timeouts import SOURCE_HTTP_TIMEOUT
+
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(5)
+    port = listener.getsockname()[1]
+    held = []
+
+    def accept_and_stay_silent():
+        while True:
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            held.append(conn)          # never answer, never close
+
+    threading.Thread(target=accept_and_stay_silent, daemon=True).start()
+    try:
+        # the production shape, shortened for the test: same bounded read/connect behaviour
+        timeout = httpx.Timeout(1.0, connect=1.0, write=1.0, pool=1.0)
+        started = __import__("time").monotonic()
+        with httpx.Client(timeout=timeout) as client:
+            with pytest.raises(httpx.TimeoutException):
+                client.get(f"http://127.0.0.1:{port}/")
+        assert __import__("time").monotonic() - started < 10
+    finally:
+        listener.close()
+        for conn in held:
+            conn.close()
+    assert SOURCE_HTTP_TIMEOUT.read == 35                   # the production value stays bounded
+
+
+# ---------------------------------------------------------------- wall-clock limit releases the turn
+def test_a_hanging_sync_ends_by_the_wall_clock_limit_and_releases_the_turn(monkeypatch):
+    from app import service
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    monkeypatch.setenv("SYNC_JOB_WALL_LIMIT_SECONDS", "1")
+    factory = _factory()
+    import app.database as database
+    monkeypatch.setattr(database, "SessionLocal", factory)
+    job_id = _job(factory, state="RUNNING", heartbeat=datetime.now(timezone.utc))
+
+    async def hanging_sync(source_key, *args, **kwargs):
+        await asyncio.sleep(10_000)          # an adapter that never answers
+
+    calls = []
+
+    async def fast_sync(source_key, *args, **kwargs):
+        calls.append(source_key)
+        return {"status": "OK", "source_key": source_key}
+
+    monkeypatch.setattr(service, "_sync_source_unlocked", hanging_sync)
+    result = asyncio.run(service.sync_source("invest-saudi"))
+    assert result["status"] == "FAILED" and result["error"] == "TIMED_OUT"
+    with factory() as db:
+        job = db.get(SyncJob, job_id)
+        assert job.job_state == "FAILED" and job.status == "FAILED"
+        assert job.error_message.startswith("TIMED_OUT")
+        assert job.finished_at is not None
+
+    # the serial turn was released: the next sync gets it at once
+    monkeypatch.setattr(service, "_sync_source_unlocked", fast_sync)
+    assert asyncio.run(service.sync_source("invest-saudi"))["status"] == "OK"
+    assert calls == ["invest-saudi"]
+
+
+def test_serial_key_expiry_is_aligned_with_the_wall_clock_limit(monkeypatch):
+    monkeypatch.setenv("SYNC_JOB_WALL_LIMIT_SECONDS", "1200")
+    assert sync_serial._expiry_seconds() == 1200 + 120
+    monkeypatch.setenv("SYNC_JOB_WALL_LIMIT_SECONDS", "60")
+    assert sync_serial._expiry_seconds() == 60 + 120
+
+
+# ---------------------------------------------------------------- heartbeats and stale jobs
+def test_a_heartbeat_is_written_for_the_running_job(monkeypatch):
+    import app.database as database
+    factory = _factory()
+    monkeypatch.setattr(database, "SessionLocal", factory)
+    job_id = _job(factory, state="RUNNING", heartbeat=datetime(2026, 1, 1, tzinfo=timezone.utc))
+    now = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
+    assert sync_guard.touch_heartbeat("invest-saudi", now=now) == 1
+    with factory() as db:
+        assert db.get(SyncJob, job_id).heartbeat_at.replace(tzinfo=timezone.utc) == now
+
+
+def test_a_killed_job_becomes_stale_and_stops_blocking_others(monkeypatch):
+    import app.database as database
+    factory = _factory()
+    monkeypatch.setattr(database, "SessionLocal", factory)
+    now = datetime(2026, 12, 2, 23, 30, tzinfo=timezone.utc)
+    stale_id = _job(factory, state="RUNNING", heartbeat=now - timedelta(hours=4))     # the job 705 case
+    fresh_id = _job(factory, state="RUNNING", heartbeat=now - timedelta(seconds=30))
+    abandoned = sync_guard.mark_stale_jobs(now=now, stale_after=900)
+    assert abandoned == [stale_id]
+    with factory() as db:
+        stale = db.get(SyncJob, stale_id)
+        assert stale.job_state == "ABANDONED" and "STALE_HEARTBEAT" in stale.error_message
+        assert db.get(SyncJob, fresh_id).job_state == "RUNNING"       # a live job is never touched
+
+
+def test_mark_timed_out_ends_only_the_active_job_of_that_source(monkeypatch):
+    import app.database as database
+    factory = _factory()
+    monkeypatch.setattr(database, "SessionLocal", factory)
+    now = datetime.now(timezone.utc)
+    job_id = _job(factory, state="RUNNING", heartbeat=now)
+    assert sync_guard.mark_timed_out("invest-saudi", limit_seconds=1200, now=now) == [job_id]
+    with factory() as db:
+        assert db.get(SyncJob, job_id).job_state == "FAILED"
+
+
+def test_recovery_needs_no_worker_inspection(monkeypatch):
+    """The recovery task runs the database pass before any broker inspection, so a silent broker cannot stop it."""
+    src = (ROOT / "app" / "tasks.py").read_text(encoding="utf-8")
+    body = src[src.index("def recover_stale_jobs():"):]
+    assert body.index("mark_stale_jobs()") < body.index("control.inspect(")
+
+
+# ---------------------------------------------------------------- the review step
+def test_review_step_proceeds_when_the_only_other_job_is_stale(monkeypatch):
+    from app.autonomous_review_resolution import apply_ledger
+    factory = _factory()
+    now = datetime.now(timezone.utc)
+    with factory() as db:
+        source = db.scalar(select(Source).where(Source.source_key == "invest-saudi"))
+        own = SyncJob(source_id=source.id, started_at=now, queued_at=now, status="RUNNING", job_state="RUNNING", heartbeat_at=now)
+        stale = SyncJob(source_id=source.id, started_at=now - timedelta(hours=3), queued_at=now, status="RUNNING",
+                        job_state="RUNNING", heartbeat_at=now - timedelta(hours=3))
+        db.add_all([own, stale])
+        db.commit()
+        own_id = own.id
+        assert apply_ledger(db, [], expected_versions={}, allow_active_job_id=own_id, commit=False)["resolved"] == 0
+
+
+def test_review_step_still_refuses_while_another_job_is_writing():
+    from app.autonomous_review_resolution import apply_ledger
+    factory = _factory()
+    now = datetime.now(timezone.utc)
+    with factory() as db:
+        source = db.scalar(select(Source).where(Source.source_key == "invest-saudi"))
+        own = SyncJob(source_id=source.id, started_at=now, queued_at=now, status="RUNNING", job_state="RUNNING", heartbeat_at=now)
+        other = SyncJob(source_id=source.id, started_at=now, queued_at=now, status="RUNNING", job_state="RUNNING", heartbeat_at=now)
+        db.add_all([own, other])
+        db.commit()
+        own_id = own.id
+        with pytest.raises(RuntimeError, match="Natural source synchronization is active"):
+            apply_ledger(db, [], expected_versions={}, allow_active_job_id=own_id, commit=False)
+
+
+def test_the_runtime_has_an_operator_command_for_stale_jobs():
+    cli = (ROOT / "sharakat_runtime" / "cli.py").read_text(encoding="utf-8")
+    assert "recover-stale-jobs" in cli and "app.sync_guard" in cli and "--recover" in cli
+    assert re.search(r"SYNC_JOB_WALL_LIMIT_SECONDS", (ROOT / "app" / "sync_serial.py").read_text(encoding="utf-8"))

@@ -181,10 +181,10 @@ def apply_ledger(db: Session, ledger: list[dict[str, Any]], *, expected_versions
     results = {"resolved": 0, "no_change": 0, "canonical_changes": 0, "superseded": 0, "merges": 0}
     with db.begin_nested():
         # Only a sync that is writing blocks the review step. Queued jobs are waiting for their turn (serial syncs).
-        active_query=select(func.count(SyncJob.id)).where(SyncJob.job_state.in_(["RUNNING", "RETRYING"]))
-        if allow_active_job_id is not None:
-            active_query=active_query.where(SyncJob.id!=allow_active_job_id)
-        active = db.scalar(active_query) or 0
+        # Only a job that is still writing blocks the review step. A RUNNING/RETRYING job whose heartbeat is stale is
+        # abandoned by the recovery path and must not block the others (app/sync_guard.py).
+        from .sync_guard import fresh_active_jobs
+        active = fresh_active_jobs(db, exclude_job_id=allow_active_job_id)
         if active:
             raise RuntimeError("Natural source synchronization is active; retry after it terminates.")
         for decision in ledger:

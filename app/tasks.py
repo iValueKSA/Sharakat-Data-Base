@@ -289,6 +289,9 @@ def enqueue_due_sources():
 
 @celery_app.task(name="app.tasks.recover_stale_jobs")
 def recover_stale_jobs():
+    # First, and without any broker or worker inspection: jobs whose heartbeat has stopped are abandoned (app/sync_guard.py).
+    from .sync_guard import mark_stale_jobs
+    heartbeat_abandoned=mark_stale_jobs()
     hard_limit=int(os.getenv("SOURCE_JOB_TIMEOUT_SECONDS","1800"))
     queued_cutoff=now()-timedelta(seconds=int(os.getenv("SOURCE_QUEUE_STALE_SECONDS","900")))
     # A broker inspection failure must never be interpreted as proof that a
@@ -298,7 +301,7 @@ def recover_stale_jobs():
     reserved=inspector.reserved()
     scheduled=inspector.scheduled()
     if active is None or reserved is None or scheduled is None:
-        return {"status":"INSPECTION_UNAVAILABLE","abandoned_running":0,"abandoned_queued":0,"requeued_sources":[]}
+        return {"status":"INSPECTION_UNAVAILABLE","heartbeat_abandoned":heartbeat_abandoned,"abandoned_running":0,"abandoned_queued":0,"requeued_sources":[]}
     live_sync_task_ids=set()
     def collect_task_ids(worker_rows):
         for rows in (worker_rows or {}).values():

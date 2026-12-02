@@ -31,8 +31,25 @@ def _wait_seconds() -> float:
     return float(os.getenv("SOURCE_SYNC_SERIAL_WAIT_SECONDS", "1800"))
 
 
+def wall_limit_seconds() -> int:
+    """The longest one sync job may run (SYNC_JOB_WALL_LIMIT_SECONDS, default 20 minutes)."""
+    return int(os.getenv("SYNC_JOB_WALL_LIMIT_SECONDS", "1200"))
+
+
+def heartbeat_seconds() -> int:
+    """How often a running job writes its heartbeat (SYNC_HEARTBEAT_SECONDS, default 60 s)."""
+    return int(os.getenv("SYNC_HEARTBEAT_SECONDS", "60"))
+
+
+def stale_after_seconds() -> int:
+    """A RUNNING job whose heartbeat is older than this is stale (default 15 minutes: 15 missed heartbeats)."""
+    return int(os.getenv("SYNC_STALE_AFTER_SECONDS", "900"))
+
+
 def _expiry_seconds() -> int:
-    return int(os.getenv("SOURCE_JOB_TIMEOUT_SECONDS", "1800")) + 300
+    # The lock outlives the longest legal run by a margin, so it can never expire under a live sync,
+    # and it is released at once when a run ends or is cancelled (compare-and-delete).
+    return wall_limit_seconds() + 120
 
 
 def _redis():

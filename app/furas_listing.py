@@ -16,6 +16,8 @@ import json
 import time
 import urllib.parse
 import urllib.request
+
+from .http_timeouts import URLLIB_TIMEOUT_SECONDS
 from datetime import datetime
 
 from sqlalchemy import select
@@ -37,7 +39,7 @@ class FurasLookupError(RuntimeError):
 
 def _get_json(url: str):
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=90) as response:
+    with urllib.request.urlopen(request, timeout=URLLIB_TIMEOUT_SECONDS) as response:
         return json.loads(response.read().decode("utf-8"))
 
 
