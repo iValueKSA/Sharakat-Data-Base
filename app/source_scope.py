@@ -20,6 +20,15 @@ SCOPED_BY_DESIGN = {
 }
 
 
+# Scheduled syncs run only for the in-scope sources (owner decision). One place: change this tuple to change the
+# schedule. Other sources stay in the database, with their data and their history; they are just not scheduled.
+SCHEDULED_SOURCE_KEYS = ("furas", "alahsa-opportunities", "ahda", "invest-saudi", "kfu", "ncp")
+
+
+def scheduled_in_scope(source_key: str) -> bool:
+    return source_key in SCHEDULED_SOURCE_KEYS
+
+
 def visibility(source_key: str, ever_masters: int) -> dict:
     """{'visible': bool, 'reason': str}. Pure: the same inputs always give the same answer."""
     if source_key in ALWAYS_HIDDEN:

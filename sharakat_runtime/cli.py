@@ -822,9 +822,34 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true", required=True)
     p.add_argument("--out", required=True, help="output directory outside the repository")
     p.set_defaults(func=cmd_promote_furas)
+    p = sub.add_parser("correct-listing-status", help="Governed correction of the 68 masters made public by the 09:52 reconcile")
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run", action="store_true", help="writes plan.json and revert.json to --out; changes nothing")
+    mode.add_argument("--apply", action="store_true", help="applies --plan only, after a backup (--backup-id)")
+    p.add_argument("--out", help="output directory outside the repository (dry run)")
+    p.add_argument("--expected", help="JSON with status_master_ids: the exact 68 masters (dry run)")
+    p.add_argument("--plan", help="plan.json from the dry run (apply)")
+    p.add_argument("--backup-id", help="backup taken before the apply")
+    p.set_defaults(func=cmd_correct_listing_status)
     p = sub.add_parser("supervise")   # internal: used by start and service managers
     p.add_argument("--dev", action="store_true"); p.set_defaults(func=cmd_supervise)
     return parser
+
+
+def cmd_correct_listing_status(args) -> int:
+    """Dry run writes files only. Apply needs a plan from the dry run and a backup id; nothing else is accepted."""
+    import subprocess
+    settings = load(resolve_layout())
+    if args.dry_run:
+        if not (args.out and args.expected):
+            raise RuntimeError("--dry-run needs --out and --expected")
+        command = [sys.executable, "-m", "app.status_correction", "--dry-run", "--out", args.out, "--expected", args.expected]
+    else:
+        if not (args.plan and args.backup_id):
+            raise RuntimeError("--apply needs --plan and --backup-id")
+        command = [sys.executable, "-m", "app.status_correction", "--apply", "--plan", args.plan, "--backup-id", args.backup_id]
+    completed = subprocess.run(command, env=app_environment(settings), cwd=PROJECT_ROOT)
+    return completed.returncode
 
 
 def cmd_promote_furas(args) -> int:

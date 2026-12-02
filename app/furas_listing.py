@@ -21,7 +21,7 @@ from datetime import datetime
 from sqlalchemy import select
 
 from .models import ChangeHistory, Opportunity, SourceOpportunity
-from .status_lifecycle import DELETED, NOT_LISTED, aggregate_master_status
+from .status_lifecycle import DELETED, NOT_LISTED, aggregate_master_status, listing_state_from_identifier_lookup
 
 LIVE_STATUSES = ("متاحة", "منشورة")
 PROXY = "https://gisapps.balady.gov.sa/opportunities/proxy/proxy.ashx?"
@@ -115,10 +115,11 @@ def verify_listed_absences(db, source, seen_ids: set[str], checked_at: datetime,
             summary["not_found"] += 1
             continue
         status = str(attributes.get("OPPORTUNITYACTIVESTATUS") or attributes.get("STATUS") or "")
-        if status == "Announced":
+        proven = listing_state_from_identifier_lookup(status)
+        if proven == NOT_LISTED:
             row.canonical_status = NOT_LISTED
             summary["not_listed"] += 1
-        elif status == "Deleted":
+        elif proven == DELETED:
             row.canonical_status = DELETED
             summary["deleted"] += 1
         else:

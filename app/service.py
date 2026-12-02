@@ -1423,7 +1423,7 @@ async def _sync_furas_checkpointed(db:Session,source:Source,job:SyncJob,counts:d
 
 def reconcile_status_lifecycle(db:Session,checked_at=None):
     """Refresh date-derived source states and deterministic Master projections."""
-    from .status_lifecycle import canonical_source_status
+    from .status_lifecycle import resolve_source_state
     checked_at=checked_at or NOW();updated_sources=0;updated_masters=0;reviews=0
     rows=db.scalars(select(SourceOpportunity)).all()
     affected_masters=set()
@@ -1434,7 +1434,7 @@ def reconcile_status_lifecycle(db:Session,checked_at=None):
             projected_source="أزيلت من المصدر";flags=[]
         else:
             dates=row.raw_dates if isinstance(row.raw_dates,dict) else {}
-            projected_source,flags=canonical_source_status(source.source_key,row.raw_status,dates.get("deadline"),now=checked_at)
+            projected_source,flags=resolve_source_state(source.source_key,row.canonical_status,row.raw_status,dates.get("deadline"),now=checked_at)
         if row.canonical_status!=projected_source:
             previous=row.canonical_status;row.canonical_status=projected_source;updated_sources+=1
             if row.master_opportunity_id is not None:
@@ -1481,6 +1481,16 @@ def reconcile_status_lifecycle(db:Session,checked_at=None):
     return {"updated_source_statuses":updated_sources,"updated_master_statuses":updated_masters,"reviews_created":reviews}
 
 async def sync_source(source_key:str,queued_job_id:int|None=None,*,defer_failure_finalization:bool=False,
+                      furas_stop_after_batches:int|None=None):
+    """One source sync at a time across the platform (app/sync_serial.py): a batch queues, it never rolls back."""
+    from .sync_serial import SerialSyncGate
+    lock=locks.setdefault(source_key,asyncio.Lock())
+    if lock.locked(): return {"status":"ALREADY_RUNNING","source_key":source_key}
+    async with SerialSyncGate(source_key):
+        return await _sync_source_unlocked(source_key,queued_job_id,defer_failure_finalization=defer_failure_finalization,
+            furas_stop_after_batches=furas_stop_after_batches)
+
+async def _sync_source_unlocked(source_key:str,queued_job_id:int|None=None,*,defer_failure_finalization:bool=False,
                       furas_stop_after_batches:int|None=None):
     lock=locks.setdefault(source_key,asyncio.Lock())
     if lock.locked(): return {"status":"ALREADY_RUNNING","source_key":source_key}

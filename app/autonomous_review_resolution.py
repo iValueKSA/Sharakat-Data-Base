@@ -180,7 +180,8 @@ def apply_ledger(db: Session, ledger: list[dict[str, Any]], *, expected_versions
 
     results = {"resolved": 0, "no_change": 0, "canonical_changes": 0, "superseded": 0, "merges": 0}
     with db.begin_nested():
-        active_query=select(func.count(SyncJob.id)).where(SyncJob.job_state.in_(["QUEUED", "RUNNING", "RETRYING"]))
+        # Only a sync that is writing blocks the review step. Queued jobs are waiting for their turn (serial syncs).
+        active_query=select(func.count(SyncJob.id)).where(SyncJob.job_state.in_(["RUNNING", "RETRYING"]))
         if allow_active_job_id is not None:
             active_query=active_query.where(SyncJob.id!=allow_active_job_id)
         active = db.scalar(active_query) or 0

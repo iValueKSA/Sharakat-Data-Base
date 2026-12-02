@@ -265,6 +265,9 @@ def enqueue_due_sources():
             if (paused and paused.value.lower()=="true") or (maintenance and maintenance.value.lower()=="true"):return {"status":"PAUSED"}
             current=now()
             sources=db.scalars(select(Source).where(Source.enabled.is_(True))).all()
+            from .source_scope import scheduled_in_scope
+            out_of_scope=[source.source_key for source in sources if source.source_key and not scheduled_in_scope(source.source_key)]
+            sources=[source for source in sources if not source.source_key or scheduled_in_scope(source.source_key)]
             for source in sources:
                 if source.last_successful_sync and (current-source.last_successful_sync).total_seconds()>=24*3600:
                     emit_alert("SOURCE_FAILED","CRITICAL",{"source_key":source.source_key,"status":"NO_SUCCESSFUL_SYNC_24H"},source.id)
@@ -281,7 +284,7 @@ def enqueue_due_sources():
     finally:
         client.eval("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",1,"scheduler:leader",leader)
     return {"status":"OK","queued":queued,"skipped_national_mode_disabled":skipped_furas,
-        "skipped_rcu_bootstrap_gate":skipped_rcu}
+        "skipped_rcu_bootstrap_gate":skipped_rcu,"skipped_out_of_scope":out_of_scope}
 
 
 @celery_app.task(name="app.tasks.recover_stale_jobs")

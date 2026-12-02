@@ -119,6 +119,36 @@ def canonical_source_status(source_key: str, raw_status: object, deadline: objec
     return state, flags
 
 
+# ---------------------------------------------------------------- listing states (shared by the reconcile and the mirror)
+# Listing evidence that a Furas record is NOT publicly listed. The reconcile must never turn these back into a public
+# state by itself: only a sync scan that returns the record (positive listing evidence) may do that.
+LISTING_STICKY_STATES = frozenset({NOT_LISTED, DELETED})
+
+
+def listing_state_from_identifier_lookup(raw_status: object) -> str | None:
+    """The state the identifier lookup proves for a previously listed Furas record (None: no proof either way)."""
+    key = _key(raw_status)
+    if key == "announced":
+        return NOT_LISTED   # still announced at the source, but not in the public listing: admin-only
+    if key == "deleted":
+        return DELETED
+    return None
+
+
+def resolve_source_state(source_key: str, prior_state: str | None, raw_status: object, deadline: object = None,
+                         *, now: datetime | None = None, positive_listing_evidence: bool = False) -> tuple[str, list[str]]:
+    """The one rule that projects a source record's state during reconciliation.
+
+    Derived from the raw status and deadline like canonical_source_status, except that a listing state already
+    proven for a Furas record (NOT_LISTED or DELETED) is kept unless a sync scan returned the record again
+    (positive_listing_evidence=True). A deleted record is never resurrected by a reconcile.
+    """
+    projected, flags = canonical_source_status(source_key, raw_status, deadline, now=now)
+    if source_key == "furas" and prior_state in LISTING_STICKY_STATES and not positive_listing_evidence:
+        return prior_state, [*flags, "LISTING_STATE_STICKY"]
+    return projected, flags
+
+
 def aggregate_master_status(statuses: list[str]) -> tuple[str, list[str]]:
     """Project linked source states to one Master state without treating removal as cancellation."""
     states = set(statuses)
@@ -138,6 +168,11 @@ def aggregate_master_status(statuses: list[str]) -> tuple[str, list[str]]:
         return CANCELLED, flags
     if AWARDED in states:
         return AWARDED, flags
+    # A listing decision (not publicly listed, or deleted at the source) is more specific than an absence or an expiry.
+    if NOT_LISTED in states:
+        return NOT_LISTED, flags
+    if DELETED in states:
+        return DELETED, flags
     if EXPIRED in states:
         if REMOVED in states:
             flags.append("MULTI_SOURCE_STATUS_CONFLICT")
