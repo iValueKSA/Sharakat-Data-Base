@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from collections import defaultdict
 import copy, json, re
 from sqlalchemy import create_engine, select, func, event
@@ -53,7 +53,7 @@ def test_furas_identical_replay_is_write_idempotent_and_real_changes_still_apply
     db.commit()
     initial_values=[asset_values[k] for k in ("building","land","park")]
     original=RawOpportunity("furas-idempotency-fixture","فرصة اختبار أصلية","https://example.test/furas-fixture",
-        location="الأحساء",area_text="5000",deadline="2099-12-31",status="Announced",
+        location="الأحساء",area_text="5000",deadline=(datetime.now(timezone.utc).date()+timedelta(days=30)).isoformat(),status="Announced",
         description="وصف أصلي قابل للمقارنة",latitude=24.10,longitude=49.60,
         raw={"attributes":{"LOCATIONTYPE":json.dumps(initial_values,ensure_ascii=False)},
              "location_confidence_score":0.95,"location_detection_method":"ADMIN_LOCATION_REVIEW",
@@ -128,7 +128,7 @@ def test_future_sync_canonicalizes_master_but_preserves_source_owner_status_and_
     engine,db,sources=setup_db()
     # Far-future deadline: with UNKNOWN status the lifecycle must stay "unknown";
     # the shared fixture date (2026-11-17) has passed and would correctly read as ended.
-    source_raw=raw("canonical-future","فرصة تشغيل منشأة بالأحساء",owner="أمانة محافظة الأحساء",status="UNKNOWN",deadline="2099-12-31",raw_payload={"source_owner":"أمانة محافظة الأحساء","source_marker":"unchanged"})
+    source_raw=raw("canonical-future","فرصة تشغيل منشأة بالأحساء",owner="أمانة محافظة الأحساء",status="UNKNOWN",deadline=(datetime.now(timezone.utc).date()+timedelta(days=30)).isoformat(),raw_payload={"source_owner":"أمانة محافظة الأحساء","source_marker":"unchanged"})
     source_raw.activity="اخرى"
     original_fingerprint=source_raw.content_hash
     collect(db,sources[0],source_raw)
