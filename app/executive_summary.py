@@ -28,28 +28,12 @@ from datetime import date
 from .asset_display import asset_chart_rows
 
 PRIORITY = ["السياحة", "الخدمات اللوجستية", "الزراعة", "الثقافة"]
-KINDS = {"tender": "منافسة", "open": "فرصة مفتوحة", "uncertain": "قيد التحقق"}
+KINDS = {"tender": "منافسة", "open": "فرصة ترويجية", "uncertain": "قيد التحقق"}
 ALL = "الكل"
 
 
 def share(count: int, total: int) -> float:
     return round(count / total * 100, 1) if total else 0.0
-
-
-def share_words(fraction: float) -> str:
-    """Arabic words for a share (R2, R3). Ladder: >=90% الغالبية العظمى؛ >=80% أربعة أخماس؛
-    >=75% ثلاثة أرباع؛ >=60% نحو الثلثين؛ >=50% نحو النصف؛ below 50% no words (empty)."""
-    if fraction >= 0.9:
-        return "الغالبية العظمى"
-    if fraction >= 0.8:
-        return "أربعة أخماس"
-    if fraction >= 0.75:
-        return "ثلاثة أرباع"
-    if fraction >= 0.6:
-        return "نحو الثلثين"
-    if fraction >= 0.5:
-        return "نحو النصف"
-    return ""
 
 
 def _matches(row, sector, owner, kind):
@@ -113,36 +97,7 @@ def summarize(rows, *, sector=ALL, owner=ALL, kind=ALL):
         "nearest": nearest,
         "top_owner": top,
     }
-    result["insights"] = insights(result, asset_counts)
     return result
-
-
-def insights(summary, asset_counts):
-    """The five deterministic rules (see module docstring). Returns a list of {rule, text}."""
-    out = []
-    total = summary["total"]
-    if total == 0:
-        return [{"rule": "EMPTY", "text": "لا توجد فرص متاحة ضمن المرشّحات الحالية."}]
-    for item in summary["priority"]:
-        if item["count"] == 0:
-            out.append({"rule": "R1", "text": f"فجوة: لا توجد فرص متاحة في قطاع {item['sector']} ضمن المرشّحات الحالية.", "gap": True})
-    if summary["assets"]["top"]:
-        top = summary["assets"]["top"][0]
-        words = share_words(top["count"] / total)
-        if words:
-            out.append({"rule": "R2", "text": f"{words} الفرص المتاحة ({top['count']} من {total}) من نوع «{top['name']}»."})
-    owner = summary["top_owner"]
-    if owner["name"]:
-        words = share_words(owner["count"] / total)
-        if words:
-            out.append({"rule": "R3", "text": f"{owner['name']} تطرح {words} الفرص المتاحة ({owner['count']} من {total})."})
-        else:
-            out.append({"rule": "R3", "text": f"الجهة الأكثر طرحًا: {owner['name']} ({owner['share']}%)."})
-    if summary["closing_30"] > 0:
-        out.append({"rule": "R4", "text": f"{summary['closing_30']} فرصة تنتهي خلال 30 يومًا، أقربها بتاريخ {summary['closing_nearest']}."})
-    if total and summary["booklet_share"] < 10:
-        out.append({"rule": "R5", "text": f"نسبة الفرص ذات الكراسة المنشورة منخفضة ({summary['booklet_share']}%)."})
-    return out
 
 
 def rows_for_snapshot(rows):

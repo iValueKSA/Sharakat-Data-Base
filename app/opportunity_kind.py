@@ -13,7 +13,7 @@ RULE, applied to each Master (its linked source records are considered together)
 3. All linked sources are PROMOTION sources:
    a. a valid submission deadline is present                  -> TENDER (a dated submission window)
    b. no deadline and the status is explicitly closed/cancelled/awarded -> UNCERTAIN
-   c. no deadline, status not closed                          -> OPEN ("فرصة مفتوحة")
+   c. no deadline, status not closed                          -> OPEN ("فرصة ترويجية")
 
 A TENDER without a deadline is still a tender: its card shows "الموعد غير محدد — قيد التحقق", never
 "مفتوحة لإبداء الاهتمام".
@@ -31,7 +31,7 @@ TENDER = "tender"
 OPEN = "open"
 UNCERTAIN = "uncertain"
 KINDS = (TENDER, OPEN, UNCERTAIN)
-KIND_LABELS = {TENDER: "منافسة", OPEN: "فرصة مفتوحة", UNCERTAIN: "قيد التحقق"}
+KIND_LABELS = {TENDER: "منافسة", OPEN: "فرصة ترويجية", UNCERTAIN: "قيد التحقق"}
 OPEN_NO_DEADLINE_TEXT = "مفتوحة لإبداء الاهتمام"
 UNDATED_TEXT = "الموعد غير محدد"
 UNVERIFIED_DEADLINE_TEXT = "الموعد غير محدد — قيد التحقق"

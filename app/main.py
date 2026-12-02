@@ -1894,7 +1894,7 @@ def data_dashboard_geography(q:str="",period:str="all",status:str="",sector:str=
         _,features=_geographic_feature_state(db)
         if features["national_map_enabled"]:
             return _national_map_payload(db,conditions,{**readiness,"dataset_version":dataset.version})
-        masters=db.scalars(select(Opportunity).where(*conditions).order_by(Opportunity.id)).all()
+        masters=db.scalars(select(Opportunity).where(*conditions).order_by(Opportunity.id).options(selectinload(Opportunity.source_records).selectinload(SourceOpportunity.source))).all()
         total=len(masters)
         by_id={item.id:item for item in masters}
         coordinate_count=sum(1 for item in masters if item.latitude is not None and item.longitude is not None)
@@ -1932,6 +1932,7 @@ def data_dashboard_geography(q:str="",period:str="all",status:str="",sector:str=
                 "title":items[0].title_ar if len(items)==1 else f"{len(items)} فرص في الموقع نفسه",
                 "location":canonical_value("location",items[0].district or items[0].city),
                 "sector":authority_label_for(items[0]),
+                "kinds":sorted({kind_for(item.submission_deadline,item.status,[link.source.source_key for link in item.source_records if link.source]) for item in items}),
             })
         mapped_count=sum(len(point["ids"]) for point in points)
         eligible_ids={master_id for point in points for master_id in point["ids"]}

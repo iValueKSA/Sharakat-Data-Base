@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from app import executive_pdf
-from app.executive_summary import share_words, summarize
+from app.executive_summary import summarize
 
 ROOT = Path(__file__).resolve().parents[1]
 PDF_CSS = (ROOT / "app" / "static" / "pdf-print.css").read_text(encoding="utf-8")
@@ -25,7 +25,7 @@ def _rows():
     return [
         _row(1, authority="السياحة", owner="أمانة محافظة الأحساء", days=3, assets="الحدائق",
              booklet="https://example.test/booklet-1", url="https://example.test/opp-1", reference="R-1"),
-        _row(2, authority="السياحة", owner="أمانة محافظة الأحساء", kind="فرصة مفتوحة", days=None, assets="الحدائق",
+        _row(2, authority="السياحة", owner="أمانة محافظة الأحساء", kind="فرصة ترويجية", days=None, assets="الحدائق",
              url="https://example.test/opp-2"),
         _row(3, authority="الخدمات اللوجستية", owner="وزارة الاستثمار", days=20, assets="المباني"),
         _row(4, authority="تجاري", owner="أمانة محافظة الأحساء", days=40, assets="الحدائق"),
@@ -46,21 +46,10 @@ def test_deadline_buckets_closing_and_booklets():
     assert s["closing_30"] == 2 and s["booklets"] == 1 and s["booklet_share"] == 25.0
 
 
-def test_r1_names_each_empty_priority_sector_as_a_gap():
-    gaps = [i for i in summarize(_rows(), sector="السياحة")["insights"] if i["rule"] == "R1"]
-    assert len(gaps) == 3 and all(g["gap"] for g in gaps)
-
-
-def test_r2_ladder_and_r3_words_or_percentage():
-    assert share_words(0.5) == "نحو النصف" and share_words(0.75) == "ثلاثة أرباع" and share_words(0.49) == ""
-    spread = [_row(1, authority="السياحة", owner="أ"), _row(2, authority="السياحة", owner="ب"), _row(3, authority="السياحة", owner="ج")]
-    assert [i for i in summarize(spread)["insights"] if i["rule"] == "R3"][0]["text"] == "الجهة الأكثر طرحًا: أ (33.3%)."
-
-
-def test_r4_only_when_a_deadline_falls_within_30_days():
-    r4 = [i for i in summarize(_rows())["insights"] if i["rule"] == "R4"][0]["text"]
-    assert r4 == "2 فرصة تنتهي خلال 30 يومًا، أقربها بتاريخ 2026-12-15."
-    assert not [i for i in summarize([_row(9, authority="الثقافة", owner="x", days=90)])["insights"] if i["rule"] == "R4"]
+def test_the_summary_no_longer_carries_insight_callouts():
+    """The R1-R5 callouts were removed (owner decision D4): the numbers they repeated are shown elsewhere."""
+    result = summarize(_rows())
+    assert "insights" not in result and "months" in result and "no_asset" in result
 
 
 def test_summary_is_deterministic():
@@ -156,7 +145,8 @@ def test_print_palette_a_and_b_are_defined_and_use_the_brand_accents():
     assert 'var(--ahda-gold)' in PDF_CSS
     for token in ("#0F2A33", "#1A3A45", "#E8EDF0", "#A9B8BF", "#378AA4", "#006E61", "#58A645", "#9B7A5A", "#AC1F25", "#124E5C"):
         assert token in PDF_CSS, token
-    assert "--ahda-gold: #D4B07A" in (ROOT / "app" / "static" / "brand-tokens.css").read_text(encoding="utf-8")
+    tokens = (ROOT / "app" / "static" / "brand-tokens.css").read_text(encoding="utf-8")
+    assert "--brand-gold: #D4B07A" in tokens and "--ahda-gold: var(--brand-gold)" in tokens and "#C39853" not in tokens
     assert "print-color-adjust: exact" in PDF_CSS
 
 
@@ -168,7 +158,7 @@ def test_print_text_is_at_least_nine_points():
 def test_page_one_uses_fixed_rows_that_fit_the_usable_height():
     rows = re.search(r"grid-template-rows:\s*([0-9px\s]+);", PDF_CSS).group(1).split()
     heights = [int(h.rstrip("px")) for h in rows]
-    gaps = 5 * 6                       # row-gap: 6px between the six rows
+    gaps = (len(heights) - 1) * 6      # row-gap: 6px between the rows
     assert sum(heights) + gaps <= 718   # 190 mm usable height in px
 
 
@@ -276,3 +266,14 @@ def test_the_render_gets_only_the_time_left_in_the_request_budget(monkeypatch):
     finally:
         (executive_pdf.cache_dir() / f"{key}.pdf").unlink(missing_ok=True)
     assert executive_pdf.REQUEST_BUDGET_SECONDS == 90 and executive_pdf.GATHER_TIMEOUT_SECONDS == 30
+
+
+def test_page_one_has_no_insight_callouts_and_no_legend_line():
+    html = _document()
+    assert 'id="insights"' not in html and "ملاحظات" not in html
+    assert "المربعات ذات الإطار الذهبي" not in html
+
+
+def test_the_open_kind_label_is_promotional_and_internal_code_is_unchanged():
+    from app.opportunity_kind import KIND_LABELS, OPEN
+    assert KIND_LABELS[OPEN] == "فرصة ترويجية" and OPEN == "open"

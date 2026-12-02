@@ -29,7 +29,8 @@ import time
 from datetime import date
 from pathlib import Path
 
-from .executive_summary import PRIORITY, share_words, summarize
+from .executive_summary import PRIORITY, summarize
+from .opportunity_kind import KIND_LABELS
 
 STATIC = Path(__file__).resolve().parent / "static"
 TEMPLATE_VERSION = "pdf-template-3"
@@ -99,7 +100,7 @@ def chrome_path() -> str | None:
 # ---------------------------------------------------------------- navigation and tables
 NAV_ITEMS = [("اللوحة", "dashboard"), ("السياحة", "sector-tourism"), ("الخدمات اللوجستية", "sector-logistics"),
              ("الزراعة", "sector-agriculture"), ("الثقافة", "sector-culture"),
-             ("تنتهي خلال 30 يوماً", "closing-30"), ("الكراسات", "booklets"), ("الفرص المفتوحة", "open")]
+             ("تنتهي خلال 30 يوماً", "closing-30"), ("الكراسات", "booklets"), ("الفرص الترويجية", "open")]
 
 
 def nav_strip(current: str | None) -> str:
@@ -153,16 +154,17 @@ def _hero(s) -> str:
     total = s["total"]
     tender, opened = s["kinds"]["tender"], s["kinds"]["open"]
     split = tender + opened or 1
-    tender_pct = tender / split * 100
-    open_pct = opened / split * 100
+    # Exact shares; the small segment is at least 4% of the track, taken from the large one (never added on top).
+    open_pct = max(4.0, opened / split * 100) if opened else 0.0
+    tender_pct = 100.0 - open_pct
     return (f'<section class="band hero"><div class="hero-num"><b>{_num(total)}</b>'
             f'<span>فرصة استثمارية متاحة</span></div>'
-            f'<div class="split-wrap"><div class="split" role="img" aria-label="منافسة {_num(tender)} وفرصة مفتوحة {_num(opened)}">'
+            f'<div class="split-wrap"><div class="split" role="img" aria-label="منافسات {_num(tender)} وفرص ترويجية {_num(opened)}">'
             f'<span class="seg-tender" style="width:{tender_pct:.2f}%"></span>'
-            f'<a class="seg-open clickable" href="#open" style="width:{open_pct:.2f}%" aria-label="فرصة مفتوحة {_num(opened)}">'
+            f'<a class="seg-open clickable" href="#open" style="width:{open_pct:.2f}%" aria-label="فرصة ترويجية {_num(opened)}">'
             f'<i class="arrow" aria-hidden="true">←</i></a></div>'
-            f'<div class="split-legend"><span>منافسة: <b>{_num(tender)}</b></span>'
-            f'<a class="legend-link" href="#open">فرصة مفتوحة: <b>{_num(opened)}</b> · اضغط للتفاصيل</a></div></div></section>')
+            f'<div class="split-legend"><span>منافسات: <b>{_num(tender)}</b></span>'
+            f'<a class="legend-link" href="#open">فرصة ترويجية: <b>{_num(opened)}</b> · اضغط للتفاصيل</a></div></div></section>')
 
 
 def _kpi(label, value, sub, *, href=None, tone="depth", small=False) -> str:
@@ -243,17 +245,8 @@ def _closings(s) -> str:
             f'<a class="more" href="#closing-30">عرض كل الفرص التي تنتهي خلال 30 يومًا</a></div>')
 
 
-def _insights(s) -> str:
-    items = []
-    for i in s["insights"]:
-        cls = " gap" if i.get("gap") else ""
-        items.append(f'<div class="insight{cls}"><span class="tag">{_e(i["rule"])}</span><p>{_e(i["text"])}</p></div>')
-    return f'<section class="card insights" id="insights"><h2>ملاحظات</h2><div class="insight-grid">{"".join(items)}</div></section>'
-
-
 def _footer(meta) -> str:
     return (f'<footer class="band foot"><span>هيئة تطوير الأحساء · بيانات بتاريخ {_e(meta["as_of"])}</span>'
-            f'<span class="legend">← المربعات ذات الإطار الذهبي قابلة للضغط وتنقلك للتفاصيل</span>'
             f'<span>آخر تحديث {_e(meta["last_update"])}</span></footer>')
 
 
@@ -261,7 +254,7 @@ def page_dashboard(s, meta, logo) -> str:
     return ('<section class="page page-1" id="dashboard">'
             f'{_header(meta, logo)}{_hero(s)}{_kpis(s)}'
             f'<section class="panels">{_priority(s)}{_assets(s)}{_closings(s)}</section>'
-            f'{_insights(s)}{_footer(meta)}</section>')
+            f'{_footer(meta)}</section>')
 
 
 # ---------------------------------------------------------------- detail pages
@@ -282,7 +275,7 @@ def detail_pages(rows, summary_all) -> list[str]:
         s = summarize(rows, sector=sector)
         nearest = s["nearest"][0]["deadline"] if s["nearest"] else "لا يوجد"
         kpis = [("عدد الفرص", _num(s["total"])), ("النسبة من المتاحة", _pct(share_pct(s["total"], available))),
-                ("منافسات", _num(s["kinds"]["tender"])), ("فرص مفتوحة", _num(s["kinds"]["open"])),
+                ("منافسات", _num(s["kinds"]["tender"])), ("فرص ترويجية", _num(s["kinds"]["open"])),
                 ("أقرب إغلاق", _e(nearest))]
         note = ""
         if s["total"] == 0:
@@ -296,8 +289,8 @@ def detail_pages(rows, summary_all) -> list[str]:
     pages.append(_detail("booklets", "لها كراسة منشورة",
                          [("عدد الفرص", _num(len(booklets))), ("النسبة من المتاحة", _pct(share_pct(len(booklets), available)))],
                          booklets))
-    opened = _sorted_by_deadline([r for r in rows if r["kind"] == "فرصة مفتوحة"])
-    pages.append(_detail("open", "فرص استثمارية مفتوحة",
+    opened = _sorted_by_deadline([r for r in rows if r["kind"] == KIND_LABELS["open"]])
+    pages.append(_detail("open", "فرص ترويجية",
                          [("عدد الفرص", _num(len(opened))), ("النسبة من المتاحة", _pct(share_pct(len(opened), available)))],
                          opened, show_kind=False))
     return pages

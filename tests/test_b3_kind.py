@@ -160,7 +160,7 @@ def test_list_filter_by_kind_and_card_badges(db):
             assert titles == {f"فرصة {k}" for k in AVAILABLE_KEYS if EXPECTED[k] == kind}, kind
             assert all(item["kind"] == kind for item in body["items"])
         open_card = next(item for item in client.get("/api/opportunities", params={"kind": OPEN, "limit": 200}).json()["items"])
-        assert open_card["kind_label"] == "فرصة مفتوحة"
+        assert open_card["kind_label"] == "فرصة ترويجية"
         assert client.get("/api/opportunities", params={"kind": "everything"}).status_code == 422
 
 

@@ -4,6 +4,11 @@
  */
 /* AHDA_LABEL_MAPS_BEGIN */
 const AHDA_LABEL_MAPS = {
+  "opportunity_kind": {
+    "tender": "منافسة",
+    "open": "فرصة ترويجية",
+    "uncertain": "قيد التحقق"
+  },
   "job_status": {
     "SUCCESS": "تمت بنجاح",
     "FAILED": "فشلت",

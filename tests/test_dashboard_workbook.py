@@ -27,7 +27,7 @@ def _master(i, *, title, kind, authority, owner, days, assets="", booklet=""):
 def _dataset():
     rows = [
         _master(1, title="مستودع أ", kind="منافسة", authority="الخدمات اللوجستية", owner="أمانة محافظة الأحساء", days=10, assets="المباني"),
-        _master(2, title="شاطئ ب", kind="فرصة مفتوحة", authority="السياحة", owner="أمانة محافظة الأحساء", days=None,
+        _master(2, title="شاطئ ب", kind="فرصة ترويجية", authority="السياحة", owner="أمانة محافظة الأحساء", days=None,
                 assets="الشواطئ والواجهات", booklet="https://example.test/booklet-2"),
         _master(3, title="مصنع ج", kind="منافسة", authority="صناعي", owner="وزارة الاستثمار", days=45),
         _master(4, title="تجاري د", kind="قيد التحقق", authority="تجاري", owner=UNSPECIFIED_OWNER, days=25, assets="الحدائق"),

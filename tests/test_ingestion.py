@@ -53,7 +53,7 @@ def test_furas_identical_replay_is_write_idempotent_and_real_changes_still_apply
     db.commit()
     initial_values=[asset_values[k] for k in ("building","land","park")]
     original=RawOpportunity("furas-idempotency-fixture","فرصة اختبار أصلية","https://example.test/furas-fixture",
-        location="الأحساء",area_text="5000",deadline="2026-12-01",status="Announced",
+        location="الأحساء",area_text="5000",deadline="2099-12-31",status="Announced",
         description="وصف أصلي قابل للمقارنة",latitude=24.10,longitude=49.60,
         raw={"attributes":{"LOCATIONTYPE":json.dumps(initial_values,ensure_ascii=False)},
              "location_confidence_score":0.95,"location_detection_method":"ADMIN_LOCATION_REVIEW",
