@@ -320,9 +320,13 @@ def test_furas_quarantine_gate_is_scoped_to_furas_namespace(monkeypatch):
         engine.dispose()
 
 
-def test_concurrent_processing_of_unresolved_provider_id_is_side_effect_free(monkeypatch):
+def test_concurrent_processing_of_unresolved_provider_id_is_side_effect_free(monkeypatch, tmp_path):
     _turn_on_national_furas(monkeypatch)
-    engine, factory = _engine_factory()
+    # Each thread needs its own DB connection. An in-memory SQLite with StaticPool hands one connection to every
+    # session, so two threads interleave transactions on it (the source row was intermittently not visible).
+    engine = create_engine(f"sqlite:///{tmp_path / 'concurrent.sqlite'}", connect_args={"timeout": 30})
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
     try:
         with factory() as db:
             source = _source(db)
