@@ -155,7 +155,7 @@ def test_csv_endpoint_stays_available_as_api(monkeypatch):
 
 
 def test_archive_toggle_is_admin_and_analyst_only():
-    assert 'id="archiveFilter" data-role="admin,analyst"' in HTML
+    assert re.search(r'<select[^>]*id="archiveFilter"[^>]*data-role="admin,analyst"', HTML)
     assert 'id="dashArchive"' not in HTML                     # the analysis follows the list's toggle
     for option in ("الفرص المتاحة", "منتهية حديثاً (حتى 30 يوماً)", "الأرشيف (أكثر من 30 يوماً)"):
         assert HTML.count(option) >= 1, option

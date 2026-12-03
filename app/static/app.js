@@ -104,6 +104,31 @@ function sourceLogoMarkup(key, compact = false) {
   return `<span class="source-logo ${compact ? "source-logo-compact" : ""}" role="img" aria-label="${label}" title="${label}">${logo.path ? `<img src="${logo.path}" alt="${label}" loading="lazy" decoding="async" onerror="this.hidden=true;this.nextElementSibling.hidden=false">` : ""}<span class="source-logo-fallback" ${logo.path ? "hidden" : ""} aria-hidden="true">${fallback}</span></span>`;
 }
 const sourceOpportunityCache = new Map();
+// Detail view. Public, viewer and analyst see the investor-facing version; the Local Administrator also gets
+// the technical section ("تفاصيل تقنية"): source publication, technical identifiers and the change log.
+const DETAIL_PUBLIC_LABELS = ["القطاع حسب تصنيف الهيئة", "النشاط", "النشاط الفرعي", "نوع الفرصة", "نموذج الاستثمار", "نوع الأصل أو الموقع", "الدولة", "المنطقة", "المحافظة", "المدينة / الموقع", "الحي", "المساحة", "القيمة الاستثمارية", "مدة العقد", "آخر موعد للتقديم", "الرقم المرجعي"];
+function renderOpportunityDetail(item, documentsMarkup) {
+  const admin = state.user?.role === "admin";
+  const previous = (item.relisted_from || [])[0];
+  const relistCallout = previous ? `<aside class="relist-callout" aria-label="إعادة طرح"><span class="tag relist-badge">سبق طرحها</span><p>الموعد السابق: ${safe(previous.deadline ? formatDateLatin(previous.deadline) : "غير محدد")}</p></aside>` : "";
+  const fields = GRID_FIELDS(item);
+  const shown = admin ? fields : fields.filter(([label]) => DETAIL_PUBLIC_LABELS.includes(label));
+  const grid = `<div class="detail-grid">${shown.map(([label, value]) => `<div class="detail-field"><small>${label}</small><b>${safe(value === null || value === undefined || value === "" ? "غير منشور" : value)}</b></div>`).join("")}</div>`;
+  const location = item.location || item.geography?.locality || item.geography?.governorate || "";
+  const official = (item.sources || []).find(source => source.url);
+  const publicBlock = `<div class="detail-sources detail-public"><h3>الموقع والإعلان</h3><p>الموقع: ${safe(location || "غير منشور")}</p>${official ? `<a class="button button-dark detail-official-link" href="${safe(official.url)}" target="_blank" rel="noreferrer">فتح الإعلان الأصلي ↗</a>` : ""}</div>`;
+  const technical = `<details class="detail-technical"><summary>تفاصيل تقنية</summary>${SOURCES_TECHNICAL(item)}${CHANGES_TECHNICAL(item)}</details>`;
+  return `<div class="detail-head"><div class="eyebrow">${safe(item.canonical_id)}</div><h2 id="modalTitle">${safe(item.title)}</h2><p>الجهة المالكة: ${safe(item.owner || "غير محددة")} · الحالة الموحدة: ${safe(statusLabel(item.status))}</p>${relistCallout}</div>${grid}${documentsMarkup}${admin ? technical : publicBlock}`;
+}
+function GRID_FIELDS(item) {
+  return [["القطاع حسب تصنيف الهيئة", item.sector], ["القطاع في المصدر", item.source_sector], ["النشاط", item.activity], ["النشاط الفرعي", item.sub_activity], ["نوع الفرصة", item.type], ["نموذج الاستثمار", item.investment_model], ["نوع الأصل أو الموقع", item.asset_facility_type || "غير محدد"], ["الدولة", item.geography?.country], ["المنطقة", item.geography?.region], ["المحافظة", item.geography?.governorate], ["المدينة / الموقع", item.geography?.locality || (item.geography?.confirmed ? item.geography?.governorate : item.geography?.status_ar)], ["الحي", item.geography?.district], ["حالة الموقع الجغرافي", item.geography?.status_ar], ["سبب المراجعة", item.geography?.reason], ["وصف الموقع", item.location], ["المساحة", item.area !== null && item.area !== undefined ? areaText(item) : null], ["القيمة الاستثمارية", item.investment_value !== null && item.investment_value !== undefined ? Number(item.investment_value).toLocaleString("en-US") + (item.currency ? " " + item.currency : "") : null], ["مدة العقد", item.duration !== null && item.duration !== undefined ? item.duration + " " + (item.duration_unit === "year" ? "سنة" : item.duration_unit) : null], ["آخر موعد للتقديم", item.deadline || "غير محدد"], ["الرقم المرجعي", item.reference], ["مستوى ثقة الموقع", Math.round((item.confidence || 0) * 100) + "٪"], ["عدد المصادر", item.source_count]];
+}
+function SOURCES_TECHNICAL(item) {
+  return `<div class="detail-sources"><h3>النشر حسب المصدر</h3>${(item.sources || []).map(source => `<article>${sourceAnnouncementMarkup(source)}<small class="source-location-evidence">جهة النشر: ${safe(source.publishing_entity || "غير محددة في سجل المصدر")} · مشغل المنصة: ${safe(source.source_operator || "غير محدد")}</small>${source.source_external_id ? `<small class="source-location-evidence">معرّف المصدر التقني: ${safe(source.source_external_id)}</small>` : ""}<small class="source-location-evidence">الحالة: ${safe(statusLabel(source.canonical_status))} · كما وردت في المصدر: ${safe(source.raw_status ? statusLabel(source.raw_status) : "غير محددة")}</small>${source.status_review_flags?.length ? `<small class="source-location-evidence">تنبيه مراجعة: ${safe(source.status_review_flags.map(flag => ahdaLabel("status_review_flag", flag)).join("، "))}</small>` : ""}${source.raw_location ? `<small class="source-location-evidence">الموقع كما ورد: ${safe(source.raw_location)}</small>` : ""}</article>`).join("") || "—"}</div>`;
+}
+function CHANGES_TECHNICAL(item) {
+  return `<div class="detail-changes"><h3>سجل التغييرات</h3>${item.changes?.length ? item.changes.map(change => `<p>${safe(change.field)}: ${safe(change.before || "—")} ← ${safe(change.after || "—")} · ${date(change.date)}</p>`).join("") : "<p>لا توجد تغييرات مسجلة.</p>"}</div>`;
+}
 function sourceAnnouncementMarkup(source) {
   if (source.url) {
     const note = source.link_health === "REDIRECTED_VALID" ? " (تم التحقق بعد إعادة التوجيه)"
@@ -176,6 +201,7 @@ async function api(url, options = {}) {
 }
 function applyRoleVisibility() {
   const role = state.user?.role;
+  document.body.dataset.userRole = role || "";
   if (!role) {
     document.querySelectorAll("[data-role]").forEach(element => { element.hidden = true; });
     document.querySelectorAll("[data-view='review'],[data-view='documents'],[data-view='alerts'],[data-view='admin'],[data-view='activity']").forEach(element => { element.hidden = true; });
@@ -382,7 +408,9 @@ function renderOverviewAssets(exec) {
   const bar = count => `<span class="ov-bar"><i style="width:${count ? Math.max(3, count / max * 100) : 0}%"></i></span>`;
   const rows = exec.assets.top.map(row => {
     const inner = `<span class="ov-row-name">${safe(row.name)}</span>${bar(row.count)}<b class="ov-row-value">${ovNum(row.count)}</b>`;
-    return row.count && row.values?.length ? ovClickable(`${OV_BASE}&asset_facility_type=${encodeURIComponent(row.values[0])}`, inner, "ov-row") : ovStatic(inner, "ov-row");
+    // The "غير محدد" bucket is not a filter target: a click would open the list with that value selected.
+    const unspecified = row.name === "غير محدد" || (row.values || []).some(value => value === "غير محدد" || String(value).endsWith(":missing"));
+    return row.count && row.values?.length && !unspecified ? ovClickable(`${OV_BASE}&asset_facility_type=${encodeURIComponent(row.values[0])}`, inner, "ov-row") : ovStatic(inner, "ov-row");
   });
   if (exec.assets.other.count) rows.push(ovStatic(`<span class="ov-row-name">أنواع أخرى</span>${bar(exec.assets.other.count)}<b class="ov-row-value">${ovNum(exec.assets.other.count)}</b>`, "ov-row ov-row-group"));
   $("ovAssets").innerHTML = (rows.join("") || '<p class="ov-empty">لا توجد أنواع أصول ضمن المرشّحات الحالية.</p>') + `<p class="ov-note">لا يشمل ${ovNum(exec.no_asset)} فرصة بدون نوع أصل محدد</p>`;
@@ -497,6 +525,39 @@ function restoreFilterValue(select, value, dimension) {
   if (match) select.value = match.value;
 }
 const OPTION_LAST_LABELS = ["غير محدد", "أخرى", "غير مصنف"];
+// A chip names the value only: the count shown in the option ("غير محدد (251)") is not part of the chip.
+function chipText(select) { return (select?.selectedOptions[0]?.textContent || "").replace(/\s*\([\d,.\s]+\)\s*$/, ""); }
+
+// Chips: one per active filter. A chip with a value clears only that filter when its × is pressed.
+const CHIP_CLEARABLE = ["sectorFilter","activityFilter","subActivityFilter","subsectorFilter","statusFilter","lifecycleFilter","archiveFilter","kindFilter","bookletFilter","ownerFilter","sourceFilter","typeFilter","investmentModelFilter","assetFacilityTypeFilter"];
+const SECONDARY_FILTER_IDS = ["activityFilter","subActivityFilter","subsectorFilter","kindFilter","sourceFilter","bookletFilter","investmentModelFilter","assetFacilityTypeFilter","archiveFilter"];
+function renderActiveFilterChips(urlParams, groupedSectorActive) {
+  const chips = [];
+  const add = (label, clear = null) => chips.push({ label, clear });
+  if ($("relistedFilter").checked) add("سبق طرحها", "relistedFilter");
+  if ($("searchInput").value) add(`بحث: ${$("searchInput").value}`, "searchInput");
+  if (state.tableGeo?.enabled && state.tableGeo.selectedLabel?.()) add(`المنطقة: ${state.tableGeo.selectedLabel()}`);
+  if (state.tableGeo?.enabled && state.tableGeo.selectedGovernorateLabel?.()) add(`المحافظة: ${state.tableGeo.selectedGovernorateLabel()}`);
+  if (groupedSectorActive) add("القطاع: أخرى (تشمل بقية القطاعات)", "sectorFilter");
+  else if ($("sectorFilter").value) add(chipText($("sectorFilter")), "sectorFilter");
+  for (const id of CHIP_CLEARABLE) if (id !== "sectorFilter" && $(id).value) add(chipText($(id)), id);
+  if (urlParams.get("period")) add(`الفترة: ${urlParams.get("period")}`);
+  if (urlParams.get("deadline_after")) add(`موعد من ${urlParams.get("deadline_after")}`);
+  if (urlParams.get("deadline_before")) add(`موعد حتى ${urlParams.get("deadline_before")}`);
+  if (urlParams.get("deadline_status") === "without_reliable_deadline") add("الموعد: بدون موعد محدد");
+  $("activeFilters").innerHTML = chips.map(chip => chip.clear
+    ? `<button type="button" class="filter-chip" data-clear-filter="${safe(chip.clear)}"><span>${safe(chip.label)}</span><span class="filter-chip-x" aria-hidden="true">×</span><span class="sr-only">إزالة: ${safe(chip.label)}</span></button>`
+    : `<span class="filter-chip filter-chip-static">${safe(chip.label)}</span>`).join("");
+  const secondaryActive = SECONDARY_FILTER_IDS.filter(id => $(id).value).length;
+  const more = $("filterMore"); if (more) { more.open = more.open || secondaryActive > 0; }
+  if ($("filterMoreCount")) $("filterMoreCount").textContent = secondaryActive ? `(${secondaryActive})` : "";
+}
+$("activeFilters").addEventListener("click", event => {
+  const button = event.target.closest("[data-clear-filter]"); if (!button) return;
+  const id = button.dataset.clearFilter;
+  if (id === "relistedFilter") $(id).checked = false; else $(id).value = "";
+  state.opportunityPage = 0; updateOpportunityUrl(); loadOpportunities();
+});
 // One option per label, with its count; options with no displayed Master are not offered (see /api/filters).
 function optionRows(values, labelFn, valueFn, counts = null, countKeyFn = labelFn) {
   const seen = new Set(), rows = [];
@@ -514,7 +575,7 @@ function fillSelect(id, values, defaultLabel, labelFn = value => value, valueFn 
   const select = $(id), current = select.value, rows = optionRows(values, labelFn, valueFn, counts, countKeyFn);
   select.innerHTML = `<option value="">${safe(defaultLabel)}</option>` + rows.map(row => `<option value="${safe(row.value)}">${safe(row.count === undefined ? row.label : `${row.label} (${formatIntegerLatin(row.count)})`)}</option>`).join("");
   // An empty filter is hidden (the subsector filter, for example, while no displayed Master has a subsector).
-  select.hidden = rows.length === 0; select.style.display = rows.length === 0 ? "none" : "";
+  select.closest(".filter-field")?.classList.toggle("filter-empty", rows.length === 0); select.hidden = rows.length === 0;
   if ([...select.options].some(option => option.value === current)) select.value = current;
 }
 function statusRowsFor(payload) {
@@ -541,7 +602,7 @@ function applyStaticCounts(payload) {
   apply("kindFilter", value => counts.kinds?.[value]);
   apply("bookletFilter", value => counts.booklets?.[value]);
   apply("archiveFilter", value => value === "" ? undefined : payload.archive_counts?.[value]);
-  $("lifecycleFilter").style.display = admin ? "" : "none";
+  $("lifecycleFilter").closest(".filter-field")?.classList.toggle("filter-empty", !admin);
   $("relistedCount").textContent = payload.relisted_count ? `(${formatIntegerLatin(payload.relisted_count)})` : "";
   $("relistedFilter").closest(".relist-toggle").hidden = !payload.relisted_count;
 }
@@ -697,7 +758,7 @@ async function loadOpportunities() {
         <div class="opportunity-card-action" data-column="action"><button type="button" class="row-action" data-detail="${safe(item.id)}" aria-label="عرض تفاصيل: ${title}">عرض التفاصيل <span aria-hidden="true">↗</span></button></div>
       </article>`;
     }).join(""); bindDetailButtons();
-    $("activeFilters").innerHTML = [$("relistedFilter").checked && "سبق طرحها", $("searchInput").value && `بحث: ${safe($("searchInput").value)}`, state.tableGeo?.enabled && state.tableGeo.selectedLabel?.() && `المنطقة: ${safe(state.tableGeo.selectedLabel())}`, state.tableGeo?.enabled && state.tableGeo.selectedGovernorateLabel?.() && `المحافظة: ${safe(state.tableGeo.selectedGovernorateLabel())}`, groupedSectorActive ? "القطاع: أخرى (تشمل بقية القطاعات)" : $("sectorFilter").value && safe($("sectorFilter").selectedOptions[0]?.textContent), $("activityFilter").value && safe($("activityFilter").selectedOptions[0]?.textContent), $("subActivityFilter").value && safe($("subActivityFilter").selectedOptions[0]?.textContent), $("subsectorFilter").value && safe($("subsectorFilter").selectedOptions[0]?.textContent), $("statusFilter").value && safe($("statusFilter").selectedOptions[0]?.textContent), $("lifecycleFilter").value && safe($("lifecycleFilter").selectedOptions[0]?.textContent), $("bookletFilter").value && safe($("bookletFilter").selectedOptions[0]?.textContent), $("ownerFilter").value && safe($("ownerFilter").selectedOptions[0]?.textContent), $("sourceFilter").value && safe($("sourceFilter").selectedOptions[0]?.textContent), $("typeFilter").value && safe($("typeFilter").selectedOptions[0]?.textContent), $("investmentModelFilter").value && safe($("investmentModelFilter").selectedOptions[0]?.textContent), $("assetFacilityTypeFilter").value && safe($("assetFacilityTypeFilter").selectedOptions[0]?.textContent), urlParams.get("period") && `الفترة: ${safe(urlParams.get("period"))}`, urlParams.get("deadline_after") && `موعد من ${safe(urlParams.get("deadline_after"))}`, urlParams.get("deadline_before") && `موعد حتى ${safe(urlParams.get("deadline_before"))}`, urlParams.get("deadline_status") === "without_reliable_deadline" && "الموعد: بدون موعد محدد"].filter(Boolean).map(value => `<span class="filter-chip">${value}</span>`).join("");
+    renderActiveFilterChips(urlParams, groupedSectorActive);
   } catch (error) { toast(error.message); }
 }
 
@@ -1154,9 +1215,7 @@ async function showDetail(id) {
   try {
     const item = await api(`/api/opportunities/${id}`);
   const documentsMarkup = renderOpportunityDocuments(item);
-  const relistNote = (item.relisted_from || []).map(prev => `<p class="relist-note">سبق طرحها (الموعد السابق: ${safe(prev.deadline || "غير محدد")}) · ${safe(prev.title)}</p>`).join("");
-  const relistBadge = (item.relisted_from || []).length ? '<span class="tag relist-badge">سبق طرحها</span>' : "";
-  $("modalBody").innerHTML = `<div class="detail-head">${relistBadge}<div class="eyebrow">${safe(item.canonical_id)}</div><h2 id="modalTitle">${safe(item.title)}</h2><p>الجهة المالكة: ${safe(item.owner || "غير محددة")} · الحالة الموحدة: ${safe(statusLabel(item.status))}</p>${relistNote}</div><div class="detail-grid">${[["القطاع حسب تصنيف الهيئة", item.sector], ["القطاع في المصدر", item.source_sector], ["النشاط", item.activity], ["النشاط الفرعي", item.sub_activity], ["نوع الفرصة", item.type], ["نموذج الاستثمار", item.investment_model], ["نوع الأصل أو الموقع", item.asset_facility_type || "غير محدد"], ["الدولة", item.geography?.country], ["المنطقة", item.geography?.region], ["المحافظة", item.geography?.governorate], ["المدينة / الموقع", item.geography?.locality || (item.geography?.confirmed ? item.geography?.governorate : item.geography?.status_ar)], ["الحي", item.geography?.district], ["حالة الموقع الجغرافي", item.geography?.status_ar], ["سبب المراجعة", item.geography?.reason], ["وصف الموقع", item.location], ["المساحة", item.area !== null && item.area !== undefined ? areaText(item) : null], ["القيمة الاستثمارية", item.investment_value !== null && item.investment_value !== undefined ? Number(item.investment_value).toLocaleString("en-US") + (item.currency ? " " + item.currency : "") : null], ["مدة العقد", item.duration !== null && item.duration !== undefined ? item.duration + " " + (item.duration_unit === "year" ? "سنة" : item.duration_unit) : null], ["آخر موعد للتقديم", item.deadline || "غير محدد"], ["الرقم المرجعي", item.reference], ["مستوى ثقة الموقع", Math.round((item.confidence || 0) * 100) + "٪"], ["عدد المصادر", item.source_count]].map(([label, value]) => `<div class="detail-field"><small>${label}</small><b>${safe(value === null || value === undefined || value === "" ? "غير منشور" : value)}</b></div>`).join("")}</div>${documentsMarkup}<div class="detail-sources"><h3>النشر حسب المصدر</h3>${(item.sources || []).map(source => `<article>${sourceAnnouncementMarkup(source)}<small class="source-location-evidence">جهة النشر: ${safe(source.publishing_entity || "غير محددة في سجل المصدر")} · مشغل المنصة: ${safe(source.source_operator || "غير محدد")}</small>${source.source_external_id ? `<small class="source-location-evidence">معرّف المصدر التقني: ${safe(source.source_external_id)}</small>` : ""}<small class="source-location-evidence">الحالة: ${safe(statusLabel(source.canonical_status))} · كما وردت في المصدر: ${safe(source.raw_status ? statusLabel(source.raw_status) : "غير محددة")}</small>${source.status_review_flags?.length ? `<small class="source-location-evidence">تنبيه مراجعة: ${safe(source.status_review_flags.map(flag => ahdaLabel("status_review_flag", flag)).join("، "))}</small>` : ""}${source.raw_location ? `<small class="source-location-evidence">الموقع كما ورد: ${safe(source.raw_location)}</small>` : ""}</article>`).join("") || "—"}</div><div class="detail-changes"><h3>سجل التغييرات</h3>${item.changes?.length ? item.changes.map(change => `<p>${safe(change.field)}: ${safe(change.before || "—")} ← ${safe(change.after || "—")} · ${date(change.date)}</p>`).join("") : "<p>لا توجد تغييرات مسجلة.</p>"}</div>`;
+  $("modalBody").innerHTML = renderOpportunityDetail(item, documentsMarkup);
     $("modal").classList.add("show"); $("modal").setAttribute("aria-hidden", "false"); $("modalClose").focus();
   } catch (error) { toast(error.message); }
 }

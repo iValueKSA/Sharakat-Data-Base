@@ -126,7 +126,7 @@ def test_overview_has_at_most_two_charts_and_top_five_sectors_with_percentages()
     chart = js[js.index("function renderSectorChart("):js.index("function renderDeadlineMonths(")]
     assert "share" in chart and "ovPct(count, total)" in chart
     rows = (pathlib.Path(__file__).resolve().parents[1] / "app" / "static" / "sector-rows.js").read_text(encoding="utf-8")
-    assert '"قطاعات أخرى"' in rows and "maxOthers" in rows
+    assert '"قطاعات أخرى"' in rows and "aggregate:others" in rows   # folded bar (UI clean-up rule)
 
 
 def test_analysis_keeps_only_the_approved_widgets_and_follows_the_list_filters():

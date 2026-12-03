@@ -1,7 +1,9 @@
 /* Sector chart rows shared by the overview and the analysis.
- * Rules (owner decision A1): the four priority sectors are always shown, even at 0;
- * "متعدد القطاعات" and "غير مصنف" are their own rows when they are above 0; the next
- * largest sectors follow; everything else is folded into the "other sectors" bucket (labelled in Arabic, never with the bare word for other).
+ * Rules (owner decision, UI clean-up):
+ *  - every sector that has data is its own bar, largest first;
+ *  - the four priority sectors always appear, even at 0, and a 0 priority sector is marked "فجوة";
+ *  - the unclassified, other-source and missing sectors (no data of their own) are folded into ONE last bar
+ *    "قطاعات أخرى"; there is no separate "غير مصنف" bar.
  */
 (function () {
   const PRIORITY = {
@@ -10,13 +12,10 @@
     "sector:logistics": "الخدمات اللوجستية",
     "sector:culture": "الثقافة",
   };
-  const MULTI = "sector:multi_sector";
-  const UNCLASSIFIED = "sector:unclassified";
-  const FOLDED_ALWAYS = ["sector:other", "sector:unspecified"];
+  const FOLDED = ["sector:unclassified", "sector:other", "sector:unspecified"];
   const OTHERS_LABEL = "قطاعات أخرى";
 
-  function sectorChartRows(rows, options) {
-    const maxOthers = (options && options.maxOthers) || 4;
+  function sectorChartRows(rows) {
     const byId = new Map();
     (rows || []).forEach((row) => {
       const id = row.canonical_id || row.name;
@@ -24,15 +23,17 @@
       current.count += Number(row.count || 0);
       byId.set(id, current);
     });
-    const priority = Object.keys(PRIORITY).map((id) => byId.get(id) || { name: PRIORITY[id], canonical_id: id, count: 0, filter_value: PRIORITY[id] });
-    const specials = [MULTI, UNCLASSIFIED].map((id) => byId.get(id)).filter((row) => row && row.count > 0);
-    const reserved = new Set([...Object.keys(PRIORITY), MULTI, UNCLASSIFIED, ...FOLDED_ALWAYS]);
+    const priority = Object.keys(PRIORITY).map((id) => {
+      const row = byId.get(id);
+      const count = row ? row.count : 0;
+      return { name: PRIORITY[id], canonical_id: id, count, filter_value: PRIORITY[id], gap: count === 0 };
+    });
+    const reserved = new Set([...Object.keys(PRIORITY), ...FOLDED]);
     const others = [...byId.values()].filter((row) => !reserved.has(row.canonical_id) && row.count > 0)
       .sort((a, b) => b.count - a.count);
-    const shown = others.slice(0, maxOthers);
-    const folded = [...others.slice(maxOthers), ...FOLDED_ALWAYS.map((id) => byId.get(id)).filter(Boolean)].filter((row) => row.count > 0);
+    const folded = FOLDED.map((id) => byId.get(id)).filter((row) => row && row.count > 0);
+    const result = [...priority, ...others];
     const foldedCount = folded.reduce((sum, row) => sum + row.count, 0);
-    const result = [...priority, ...specials, ...shown];
     if (foldedCount > 0) {
       result.push({ name: OTHERS_LABEL, canonical_id: "aggregate:others", count: foldedCount, aggregate: true,
         member_values: folded.map((row) => row.canonical_id), filter_value: null });

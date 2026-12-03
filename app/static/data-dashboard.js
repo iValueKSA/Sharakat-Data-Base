@@ -103,7 +103,7 @@
   function topWithRemainder(rows, labelText) {
     const source = (rows || []).filter((row) => Number(row.count || 0) > 0).slice();
     if (labelText === "القطاعات") {
-      if (window.AHDA_sectorChartRows) return window.AHDA_sectorChartRows(rows, { maxOthers: 6 });
+      if (window.AHDA_sectorChartRows) return window.AHDA_sectorChartRows(rows);
       if (source.length <= 7) return source;
       const priority = (row) => ["sector:tourism", "sector:agriculture", "sector:logistics", "sector:culture"].includes(row.canonical_id);
       const pinned = source.filter(priority).map((row) => ({ ...row }));
@@ -170,11 +170,12 @@
         ? `role="button" tabindex="0" data-dash-filter="sector_values" data-dash-values="${esc(JSON.stringify(row.member_values))}" aria-label="تصفية حسب ${esc(display)}: ${n(value)} فرصة" data-tip-label="${esc(display)}" data-tip-value="${esc(`${n(value)} فرصة`)}" data-tip-share="يشمل أخرى والقطاعات الأقل عددًا"`
         : row.aggregate ? `role="img" aria-label="${esc(display)}: ${n(value)} فرصة"` : attr(row, dimension, denominator);
       const tipAttrs = row.aggregate && !sectorGroup ? `data-tip-label="${esc(display)}" data-tip-value="${esc(`${n(value)} فرصة`)}" data-tip-share="مجموع بقية الفئات"` : "";
-      return `<g class="rd-column" ${attrs} ${tipAttrs}><title>${esc(display)} · ${n(value)} فرصة</title><rect class="rd-column-hit" x="${pad.left + band * index}" y="${pad.top}" width="${band}" height="${plotH + 70}"/><rect class="rd-column-bar" x="${x}" y="${y}" width="${barW}" height="${barH}" rx="3" style="--rd-column-color:${fill}"/><text class="rd-column-value" x="${x + barW / 2}" y="${Math.max(pad.top + 11, y - 6)}" text-anchor="middle">${n(value)}</text><text class="rd-column-label" x="${x + barW / 2}" y="${height - 52}" text-anchor="middle" direction="rtl">${text}</text></g>`;
+      return `<g class="rd-column" ${attrs} ${tipAttrs}><title>${esc(display)} · ${n(value)} فرصة</title><rect class="rd-column-hit" x="${pad.left + band * index}" y="${pad.top}" width="${band}" height="${plotH + 70}"/><rect class="rd-column-bar" x="${x}" y="${y}" width="${barW}" height="${barH}" rx="3" style="--rd-column-color:${fill}"/><text class="rd-column-value" x="${x + barW / 2}" y="${Math.max(pad.top + 11, y - 6)}" text-anchor="middle">${n(value)}</text><text class="rd-column-label" x="${x + barW / 2}" y="${height - 52}" text-anchor="middle" direction="rtl">${text}</text>${row.gap ? `<text class="rd-gap-marker" x="${x + barW / 2}" y="${pad.top + plotH - 8}" text-anchor="middle">فجوة</text>` : ""}</g>`;
     }).join("");
     const aggregate = rows.find((row) => row.aggregate && (dimension === "sector" || dimension === "asset_type"));
-    const chartNote = aggregate
-      ? `<p class="rd-chart-note">أُضيفت ${n(aggregate.tail_count)} فرصة من القطاعات الأقل عددًا إلى «أخرى»؛ ويشمل النقر كل القطاعات المجمعة.</p>`
+    const isAdmin = document.body.dataset.userRole === "admin";
+    const chartNote = !isAdmin ? "" : aggregate
+      ? `<p class="rd-chart-note">«قطاعات أخرى» تضم ${n(aggregate.count)} فرصة من القطاعات غير المصنفة أو غير المحددة أو «أخرى» في المصدر؛ ويشمل النقر كل القطاعات المجمعة.</p>`
       : rows.some((row) => row.aggregate) && dimension === "asset_type" ? `<p class="rd-chart-note">أُجمعت ${n(aggregate?.tail_count || 0)} فرصة من الأنواع الأقل عددًا والمصدر «أخرى» في «أنواع أخرى»؛ أعدادها ضمن المجموع.</p>`
       : rows.some((row) => row.aggregate) ? `<p class="rd-chart-note">أُجمعت ${n(input.length - 7)} فئات أقل عددًا في «فئات أقل عددًا»؛ أعدادها ضمن المجموع.</p>` : "";
     host.innerHTML = `<svg class="rd-chart-svg rd-columns-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(caption)}: ${n(sum(input))} فرصة">${grid}${bars}</svg>${chartNote}${chartTooltipMarkup()}`;
@@ -186,14 +187,28 @@
     const k = data.kpis || {}, active = Number(k.active || 0);
     $("rdDeadlineTotal").textContent = n(k.deadline_distribution_total ?? active);
     const buckets = data.deadline_buckets || [], maxBucket = Math.max(1, ...buckets.map((row) => Number(row.count || 0)));
-    $("rdDeadlineBuckets").innerHTML = buckets.map((row) => {
-      const category = String(row.label || "");
-      const count = Number(row.count || 0);
-      const tooltip = `${category}: ${n(count)} فرصة`;
-      return `<button type="button" class="rd-deadline-bucket" data-deadline-key="${esc(row.key)}" data-deadline-bucket="${esc(row.key)}" title="${esc(tooltip)}" aria-label="${esc(tooltip)}" style="--rd-deadline-color:${esc(row.color || "#989899")};--rd-deadline-bar-height:${Math.max(4, count / maxBucket * 18)}px"><i class="rd-deadline-bar" aria-hidden="true"></i><b>${n(count)}</b><small>${esc(category)}</small></button>`;
-    }).join("");
+    $("rdDeadlineBuckets").innerHTML = deadlineBarMarkup(buckets);
   }
 
+
+  // One proportional bar split by bucket, with a legend (count and share). Urgent buckets are stronger; the
+  // "بدون موعد محدد" bucket is muted. Each bucket is a button that filters the list (app.js handles data-deadline-bucket).
+  const DEADLINE_URGENT = new Set(["7d", "8_14d"]);
+  function deadlineBarMarkup(buckets) {
+    const total = buckets.reduce((sum, row) => sum + Number(row.count || 0), 0);
+    const share = count => total ? `${n(Math.round(count / total * 1000) / 10)}٪` : "٠٪";
+    const segments = buckets.filter((row) => Number(row.count || 0) > 0).map((row) => {
+      const key = String(row.key), count = Number(row.count || 0);
+      const cls = `rd-deadline-seg${DEADLINE_URGENT.has(key) ? " is-urgent" : ""}${key === "no_deadline" ? " is-muted" : ""}`;
+      return `<button type="button" class="${cls}" data-deadline-bucket="${esc(key)}" style="flex:${count} 1 0;--rd-deadline-color:${esc(row.color || "#989899")}" aria-label="${esc(`${row.label}: ${n(count)} فرصة (${share(count)})`)}"></button>`;
+    }).join("");
+    const legend = buckets.map((row) => {
+      const key = String(row.key), count = Number(row.count || 0);
+      const cls = `rd-deadline-legend-item${DEADLINE_URGENT.has(key) ? " is-urgent" : ""}${key === "no_deadline" ? " is-muted" : ""}`;
+      return `<li><button type="button" class="${cls}" data-deadline-bucket="${esc(key)}" style="--rd-deadline-color:${esc(row.color || "#989899")}"><i aria-hidden="true"></i><span class="rd-deadline-legend-label">${esc(row.label)}</span><b>${n(count)}</b><small>${share(count)}</small></button></li>`;
+    }).join("");
+    return `<div class="rd-deadline-bar" role="group" aria-label="توزيع الفرص النشطة حسب الموعد"><div class="rd-deadline-track">${segments || ""}</div><ul class="rd-deadline-legend">${legend}</ul></div>`;
+  }
 
   function renderRank(containerId, rows, dimension, emptyMessage) {
     const host = $(containerId), data = rows || [], max = Math.max(1, ...data.map((row) => Number(row.count || 0)));
@@ -240,7 +255,7 @@
     $("rdMapDescription").textContent = national
       ? "الإحداثيات الموثقة من المصدر فقط؛ النطاقات العامة والمواقع غير المحددة لا تنشئ نقاطًا."
       : "الإحداثيات المطابقة لسجل المصدر والحد المحلي فقط.";
-    $("rdMapAttribution").hidden = national;
+    $("rdMapAttribution").hidden = national; if ($("rdMapInfo")) $("rdMapInfo").hidden = national;
     $("rdOpportunityMap").setAttribute("aria-label", national ? "خريطة تفاعلية للفرص الوطنية" : "خريطة تفاعلية للفرص في الأحساء");
   }
   const pointPopup = (point) => `<div class="rd-map-popup" dir="rtl"><b>${esc(point.title)}</b><span>${esc(point.location || "موقع منشور")}</span><span>${n(point.count)} فرصة · ${n(point.active_count)} نشطة</span><span>${esc(point.sector || "قطاع غير مصنف")}</span><button type="button" data-map-open="${esc(point.ids.join(","))}">عرض الفرص في القائمة</button></div>`;

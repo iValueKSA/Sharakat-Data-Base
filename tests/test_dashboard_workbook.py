@@ -166,7 +166,7 @@ def test_sector_rows_script_never_uses_the_bare_other_label_for_the_bucket():
     script = (ROOT / "app" / "static" / "sector-rows.js").read_text(encoding="utf-8")
     assert '"قطاعات أخرى"' in script
     assert '"أخرى"' not in script
-    assert "sector:multi_sector" in script and "sector:unclassified" in script
+    assert "sector:unclassified" in script and "sector:other" in script  # multi_sector has data: its own bar
 
 
 # ----------------------------------------------------------------- typography (A3)
