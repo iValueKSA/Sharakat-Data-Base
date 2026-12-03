@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlparse
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from .availability import available_condition
 from .models import (
     AlertEvent, AuditEvent, ChangeHistory, DuplicateCandidate, LocationReview, MergeAudit, Opportunity,
     OpportunityConflict, OpportunityLocation, QualificationReview, Source,
@@ -1606,12 +1607,16 @@ def evaluate_data_quality(db: Session, *, scope: str = "full", trigger: str = "m
             api_total = int(api.opportunities(limit=1, offset=0)["total"])
             dashboard_total = int(api.dashboard()["total"])
             data_dashboard_total = int(api.data_dashboard()["kpis"]["total"])
+            # The unified definition: "available" = current view and status not UNKNOWN (app/availability.py).
+            available_ids = set(db.scalars(select(Opportunity.id).where(
+                current_id_query, available_condition(local_today()))).all())
+            available_count = len(available_ids)
             sector_dashboard=api.data_dashboard()
             sector_chart_total=sum(int(item.get("count",0)) for item in sector_dashboard.get("by_sector",[]))
             sector_db_total=sum(int(row[1]) for row in db.execute(select(Opportunity.sector,func.count(Opportunity.id))
-                .where(Opportunity.merged_into_id.is_(None)).group_by(Opportunity.sector)).all())
-            sector_unspecified=sum(1 for row in masters if canonical_id("sector",row.sector)=="sector:unspecified")
-            sector_dashboard_mismatch=(sector_chart_total!=current_count or sector_db_total!=current_count or sector_unspecified>0)
+                .where(Opportunity.id.in_(available_ids)).group_by(Opportunity.sector)).all())
+            sector_unspecified=sum(1 for row in masters if row.id in available_ids and canonical_id("sector",row.sector)=="sector:unspecified")
+            sector_dashboard_mismatch=(sector_chart_total!=available_count or sector_db_total!=available_count or sector_unspecified>0)
             csv_response = api.export_csv()
             async def _read_response(response):
                 parts=[]
@@ -1636,15 +1641,15 @@ def evaluate_data_quality(db: Session, *, scope: str = "full", trigger: str = "m
                 if callable(cleanup_export):
                     cleanup_export()
             counts = {"api_list":api_total,"dashboard":dashboard_total,"data_dashboard":data_dashboard_total,
-                      "csv":csv_count,"xlsx":xlsx_count,"database_current_masters":current_count}
+                      "csv":csv_count,"xlsx":xlsx_count,"database_available_masters":available_count}
             mismatch = len(set(counts.values())) != 1
             gates.append(_gate("API_DASHBOARD_EXPORT_RECONCILIATION", "API_DASHBOARD_EXPORT_RECONCILIATION", "FAIL", "full",
-                               counts, {"all_equal":current_count}, status="FAIL" if mismatch else "PASS",
+                               counts, {"all_equal":available_count}, status="FAIL" if mismatch else "PASS",
                                message="Counts are read from the running route implementations, CSV rows, and XLSX opportunity sheet."))
             gates.append(_gate("SECTOR_DASHBOARD_COUNT_MISMATCH","TAXONOMY","FAIL","full",
-                {"db":sector_db_total,"data_dashboard_chart":sector_chart_total,"current_masters":current_count,
+                {"db":sector_db_total,"data_dashboard_chart":sector_chart_total,"available_masters":available_count,
                  "unspecified":sector_unspecified},
-                {"db":current_count,"data_dashboard_chart":current_count,"current_masters":current_count,"unspecified":0},
+                {"db":available_count,"data_dashboard_chart":available_count,"available_masters":available_count,"unspecified":0},
                 status="FAIL" if sector_dashboard_mismatch else "PASS"))
             pages = [api.opportunities(limit=100, offset=offset)["items"] for offset in range(0, api_total, 100)]
             page_ids = [item["id"] for page in pages for item in page]

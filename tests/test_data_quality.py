@@ -610,3 +610,14 @@ def test_recommendation_snapshot_explanation_and_evidence_gates(dq_db):
     assert gates["RECOMMENDATION_WITHOUT_EVIDENCE"]["observed"]==2
     assert gates["RECOMMENDATION_WITHOUT_EXPLANATION"]["observed"]==2
     assert gates["RECOMMENDATION_SNAPSHOT_MISSING"]["observed"]==1
+
+
+def test_reconciliation_gates_expect_the_available_count_not_every_current_master(dq_db):
+    """Unified definition: an UNKNOWN-status current Master is not available, so it is not in the expected total."""
+    src=source(dq_db);available=master(dq_db,canonical="A-1");available.submission_deadline="2027-02-01";dq_db.flush()
+    unknown=master(dq_db,canonical="U-1");unknown.status="حالة غير معروفة";dq_db.flush()
+    source_record(dq_db,src,master_id=available.id,qualified=True);dq_db.commit()
+    gates={g["gate_key"]:g for g in evaluate_data_quality(dq_db,scope="full")["gates"]}
+    assert gates["API_DASHBOARD_EXPORT_RECONCILIATION"]["expected"]=={"all_equal":1}, gates["API_DASHBOARD_EXPORT_RECONCILIATION"]
+    assert gates["SECTOR_DASHBOARD_COUNT_MISMATCH"]["expected"]["db"]==1, gates["SECTOR_DASHBOARD_COUNT_MISMATCH"]
+    assert gates["SECTOR_DASHBOARD_COUNT_MISMATCH"]["expected"]["available_masters"]==1
