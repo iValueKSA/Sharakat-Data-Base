@@ -55,7 +55,9 @@ def test_data_dashboard_aggregates_distinct_masters_and_exposes_scoped_filters(m
         data = response.json()
         assert data["kpis"]["total"] == 2
         assert data["global_total"] == 2
-        assert data["kpis"]["active"] == 1
+        # active is the one definition of available (app/availability.py); this aggregation test bypasses the
+        # archive rule (see test_availability.py for the real rule), so both fixture masters are available here.
+        assert data["kpis"]["active"] == 2
         assert data["kpis"]["historical"] == 1
         assert data["kpis"]["multi_source"] == 1
         assert data["kpis"]["sources"] == 2
@@ -64,7 +66,9 @@ def test_data_dashboard_aggregates_distinct_masters_and_exposes_scoped_filters(m
         deadline_buckets = data["deadline_buckets"]
         assert [bucket["key"] for bucket in deadline_buckets] == ["7d", "8_14d", "15_30d", "over_30d", "no_deadline"]
         assert [bucket["label"] for bucket in deadline_buckets] == ["خلال 7 أيام", "8–14 يومًا", "15–30 يومًا", "أكثر من 30 يومًا", "بدون موعد محدد"]
-        assert [bucket["count"] for bucket in deadline_buckets] == [1, 0, 0, 0, 0]
+        # The archive rule is bypassed here, so the EXPIRED fixture is in the deadline population (see test_availability.py
+        # for the real rule); its missing deadline puts it in the no-deadline bucket.
+        assert [bucket["count"] for bucket in deadline_buckets] == [1, 0, 0, 0, 1]
         trend_row = data["deadline_trend"][0]
         assert trend_row["month"] == (now.date() + timedelta(days=5)).strftime("%Y-%m")
         assert trend_row["count"] == 1 and trend_row["start_date"].endswith("-01")
@@ -127,9 +131,10 @@ def test_data_dashboard_aggregates_distinct_masters_and_exposes_scoped_filters(m
         assert opportunities.json()["total"] == 1
         active_scope = client.get("/api/opportunities", params={"lifecycle": "active"})
         historical_scope = client.get("/api/opportunities", params={"lifecycle": "historical"})
-        assert active_scope.json()["total"] == 1
+        # lifecycle=active is the shared definition (available); with the archive rule bypassed here, both masters are in it.
+        assert active_scope.json()["total"] == 2
         assert historical_scope.json()["total"] == 1
-        assert client.get("/api/data-dashboard", params={"lifecycle": "active"}).json()["kpis"]["total"] == 1
+        assert client.get("/api/data-dashboard", params={"lifecycle": "active"}).json()["kpis"]["total"] == 2
         activity_filter = client.get("/api/opportunities", params={"activity": activity_id})
         assert activity_filter.json()["total"] == 1
         assert client.get("/api/opportunities", params={"subsector": subsector_id}).json()["total"] == 1

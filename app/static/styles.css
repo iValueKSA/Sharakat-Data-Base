@@ -250,3 +250,6 @@ td small{font-size:var(--font-size-caption)}.detail-head h2{font-size:var(--fs-t
 @media(max-width:480px){.account-menu{left:0;right:auto}.change-password-dialog{width:calc(100vw - 24px);max-width:none}.change-password-dialog form{padding:21px 18px}.change-password-actions{flex-direction:column}.change-password-actions .button{width:100%;flex:auto}}
 
 .table-sort{padding:2px;border:0;background:transparent;color:inherit;font:inherit;font-weight:700;cursor:pointer}.table-sort:hover,.table-sort:focus-visible{color:var(--ahda-oisis);text-decoration:underline;text-underline-offset:3px}.table-sort:focus-visible{outline:2px solid var(--ahda-oisis);outline-offset:2px}
+
+/* Source card timestamps stay on one line (the AM/PM marker must not wrap alone). */
+.source-meta b[dir="ltr"]{white-space:nowrap}

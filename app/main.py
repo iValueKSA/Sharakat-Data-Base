@@ -38,6 +38,10 @@ from .status_lifecycle import local_today
 from .opportunity_kind import KIND_LABELS, KINDS, OPEN_NO_DEADLINE_TEXT, UNDATED_TEXT, UNVERIFIED_DEADLINE_TEXT, kind_condition, kind_for
 from .archive_rule import ARCHIVE_VIEW_LABELS, archive_condition, resolve_archive_view
 from .rcu_review_safety import rcu_conflict_source_value_is_promotable
+from .availability import available_condition, is_available, review_condition
+
+def _available(today=None):
+    return available_condition(today, archive=archive_condition)
 from .deadline_distribution import ACTIVE_OPPORTUNITY_STATUSES, DEADLINE_BUCKETS, classify_deadline_population
 from .source_links import resolve_preferred_source_link, resolve_source_link
 from .documents import BOOKLET_FILTERS, document_json, investor_level_sql, not_superseded_sql, official_source_pages
@@ -685,7 +689,9 @@ def _archive_view():
 
 
 def _archive_visibility_condition():
-    return archive_condition(_archive_view())
+    # The current view is the one definition of "available" (app/availability.py); archive views are unchanged.
+    view=_archive_view()
+    return _available() if view=="current" else archive_condition(view)
 
 
 def _archive_basis():
@@ -737,7 +743,7 @@ def _opportunity_filter_conditions(db, *, q="", sector="", activity="", sub_acti
     if opportunity_type: conditions.append(_canonical_filter_condition(db,Opportunity.opportunity_type,"opportunity_type",opportunity_type))
     if investment_model: conditions.append(_canonical_filter_condition(db,Opportunity.investment_model,"investment_model",investment_model))
     if asset_facility_type: conditions.append(_asset_facility_type_filter_condition(db,asset_facility_type))
-    if lifecycle == "active": conditions.append(Opportunity.status.in_(ACTIVE_STATUSES))
+    if lifecycle == "active": conditions.append(_available())
     elif lifecycle == "historical": conditions.append(Opportunity.status.in_(HISTORICAL_STATUSES))
     elif lifecycle: raise HTTPException(422,"نطاق الحالة غير مدعوم")
     if kind:
@@ -757,10 +763,10 @@ def _deadline_status_conditions(db, deadline_status: str, *, today=None):
         raise HTTPException(422,"حالة الموعد غير مدعومة")
     as_of=today or local_today()
     rows=db.execute(select(Opportunity.id,Opportunity.submission_deadline).where(
-        Opportunity.merged_into_id.is_(None),Opportunity.status.in_(ACTIVE_STATUSES))).all()
+        Opportunity.merged_into_id.is_(None),_available(as_of))).all()
     classified=classify_deadline_population(rows,as_of)
     reliable_ids={master_id for key,ids in classified.items() if key!="no_deadline" for master_id in ids}
-    conditions=[Opportunity.status.in_(ACTIVE_STATUSES)]
+    conditions=[_available(as_of)]
     if reliable_ids:
         conditions.append(Opportunity.id.not_in(reliable_ids))
     return conditions
@@ -1623,7 +1629,7 @@ def dashboard():
     with SessionLocal() as db:
         visible=[Opportunity.merged_into_id.is_(None),_archive_visibility_condition()]
         total=db.scalar(select(func.count(Opportunity.id)).where(*visible)) or 0
-        active=db.scalar(select(func.count(Opportunity.id)).where(*visible,Opportunity.status.in_(ACTIVE_STATUSES))) or 0
+        active=db.scalar(select(func.count(Opportunity.id)).where(*visible,_available())) or 0
         recent=db.scalar(select(func.count(Opportunity.id)).where(*visible,Opportunity.first_seen_at>=datetime.now(timezone.utc).replace(hour=0,minute=0,second=0,microsecond=0))) or 0
         source_count=db.scalar(select(func.count(Source.id)).where(Source.enabled==True)) or 0
         pending=db.scalar(select(func.count(DuplicateCandidate.id)).where(DuplicateCandidate.status=="PENDING")) or 0
@@ -1681,7 +1687,7 @@ def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activit
         master_ids=select(Opportunity.id).where(*conditions)
         global_total=db.scalar(select(func.count(Opportunity.id)).where(Opportunity.merged_into_id.is_(None),_archive_visibility_condition())) or 0
         total=db.scalar(select(func.count(Opportunity.id)).where(*conditions)) or 0
-        active=db.scalar(select(func.count(Opportunity.id)).where(*conditions,Opportunity.status.in_(ACTIVE_STATUSES))) or 0
+        active=db.scalar(select(func.count(Opportunity.id)).where(*conditions,_available())) or 0
         historical=db.scalar(select(func.count(Opportunity.id)).where(*conditions,Opportunity.status.in_(HISTORICAL_STATUSES))) or 0
         recent_start=now-timedelta(days=30)
         new_30d=db.scalar(select(func.count(Opportunity.id)).where(*conditions,Opportunity.first_seen_at>=recent_start)) or 0
@@ -1727,7 +1733,7 @@ def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activit
             year,month_number=map(int,month.split("-"))
             next_month=date(year+(month_number==12),1 if month_number==12 else month_number+1,1)
             timeline.append({"month":month,"start_date":f"{month}-01","end_date":(next_month-timedelta(days=1)).isoformat(),"count":int(count)})
-        deadline_scope=[*conditions,Opportunity.status.in_(ACTIVE_STATUSES)]
+        deadline_scope=[*conditions,_available()]
         deadline_population=db.execute(select(Opportunity.id,Opportunity.submission_deadline).where(*deadline_scope)).all()
         deadline_ids=classify_deadline_population(deadline_population,today)
         deadline_rows=db.execute(select(Opportunity.id,Opportunity.title_ar,Opportunity.opportunity_owner,Opportunity.submission_deadline,Opportunity.primary_publication_platform).where(Opportunity.id.in_([master_id for key,ids in deadline_ids.items() if key!="no_deadline" for master_id in ids] or [-1])).order_by(Opportunity.submission_deadline,Opportunity.id).limit(8)).all()
@@ -1933,7 +1939,7 @@ def data_dashboard_geography(q:str="",period:str="all",status:str="",sector:str=
         for (latitude,longitude),items in grouped.items():
             points.append({
                 "latitude":latitude,"longitude":longitude,"count":len(items),
-                "active_count":sum(1 for item in items if item.status in ACTIVE_STATUSES),
+                "active_count":sum(1 for item in items if is_available(item.status,expired=False)),
                 "ids":[item.id for item in items],
                 "title":items[0].title_ar if len(items)==1 else f"{len(items)} فرص في الموقع نفسه",
                 "location":canonical_value("location",items[0].district or items[0].city),
@@ -2094,7 +2100,7 @@ def _national_map_payload(db,conditions,readiness):
     for (latitude,longitude),items in sorted(grouped.items()):
         ids=sorted({item.id for item in items})
         points.append({"latitude":latitude,"longitude":longitude,"count":len(ids),
-            "active_count":sum(1 for item in items if item.id in ids and item.status in ACTIVE_STATUSES),
+            "active_count":sum(1 for item in items if item.id in ids and is_available(item.status,expired=False)),
             "ids":ids,"title":items[0].title_ar if len(ids)==1 else f"{len(ids)} فرص في الموقع نفسه",
             "location":canonical_value("location",items[0].district or items[0].city),
             "sector":authority_label_for(items[0])})
@@ -3727,6 +3733,17 @@ def executive_summary_api(request:Request,sector:str="",owner:str="",kind:str=""
     return {**summary,"options":options,"as_of":today.isoformat(),
             "last_update":last_sync.isoformat() if last_sync else None,
             "last_update_display":last_sync.astimezone(riyadh).strftime("%Y/%m/%d %H:%M") if last_sync else "غير متوفر"}
+
+@app.get("/api/admin/unknown-status-masters")
+def unknown_status_masters(request:Request):
+    """Admin-only review list ("تحتاج مراجعة"): current Masters whose status is UNKNOWN. They are not available."""
+    identity=user_for_session(request.cookies.get(SESSION_COOKIE))
+    if not identity: raise HTTPException(401,"Authentication required")
+    if identity.get("role")!="admin": raise HTTPException(403,"Insufficient permissions")
+    with SessionLocal() as db:
+        rows=db.scalars(select(Opportunity).where(Opportunity.merged_into_id.is_(None),review_condition()).order_by(Opportunity.id)).all()
+        items=[{"id":r.id,"title":r.title_ar or "","status":r.status,"deadline":r.submission_deadline} for r in rows]
+    return {"label":"تحتاج مراجعة","total":len(items),"items":items}
 
 @app.get("/api/export/executive.pdf")
 def export_executive_pdf(request:Request):

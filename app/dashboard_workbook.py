@@ -32,6 +32,7 @@ from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.worksheet.table import Table, TableStyleInfo
 from sqlalchemy import select
 
+from .availability import available_condition
 from .archive_rule import archive_condition
 from .authority_sector import MULTI_SECTOR, OWNER_DECISIONS, PRIORITY_SECTORS, RULES, UNCLASSIFIED
 from .asset_display import display_asset_label
@@ -197,7 +198,7 @@ _PLAIN_ID = re.compile(r"\d[0-9A-Za-z.\-_]*")
 def gather(db, *, today: date):
     """Available Masters in export order (by Master id), with the platform columns."""
     masters = db.scalars(select(Opportunity).where(
-        Opportunity.merged_into_id.is_(None), archive_condition("current", today)).order_by(Opportunity.id)).all()
+        Opportunity.merged_into_id.is_(None), available_condition(today)).order_by(Opportunity.id)).all()
     ids = [m.id for m in masters]
     assets: dict[int, list[str]] = {}
     for oid, label in db.execute(select(OpportunityAssetFacilityType.opportunity_id, AssetFacilityType.label_ar).join(

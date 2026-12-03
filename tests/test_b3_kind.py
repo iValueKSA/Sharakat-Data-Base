@@ -12,6 +12,7 @@ from sqlalchemy.pool import StaticPool
 
 from app import main
 from app.archive_rule import archive_condition
+from app.availability import available_condition
 from app.models import Base, Opportunity, Source, SourceOpportunity
 from app.opportunity_kind import KINDS, OPEN, TENDER, UNCERTAIN, kind_condition, kind_for
 from app.status_lifecycle import local_today
@@ -35,7 +36,9 @@ MASTERS = {
     "no_source": ("متاحة", None, []),                                # no linked source -> uncertain
 }
 # Closed fixtures are outside the available set (archive rule); their kind is still checked by the rule.
-AVAILABLE_KEYS = [key for key, (status, _d, _s) in MASTERS.items() if status not in ("ملغاة", "منتهية", "تمت الترسية")]
+# UNKNOWN status is not available (owner decision 2026-12-03): kfu_uncertain goes to the admin review list instead.
+AVAILABLE_KEYS = [key for key, (status, _d, _s) in MASTERS.items()
+                  if status not in ("ملغاة", "منتهية", "تمت الترسية", "حالة غير معروفة")]
 EXPECTED = {
     "furas_no_deadline": TENDER, "invest_open": OPEN, "invest_unknown": OPEN, "invest_closed": UNCERTAIN,
     "ahda_unknown": OPEN, "kfu_uncertain": TENDER, "alahsa_tender": TENDER, "promotion_dated": TENDER,
@@ -134,7 +137,7 @@ def test_closed_promotion_record_is_not_open():
 # ------------------------------------------------------------------ SQL form agrees with Python form
 def test_sql_and_python_forms_agree_and_counts_sum_to_available(db):
     with db() as session:
-        visible = [Opportunity.merged_into_id.is_(None), archive_condition("current")]
+        visible = [Opportunity.merged_into_id.is_(None), available_condition()]
         counts = {}
         for kind in KINDS:
             counts[kind] = session.scalar(select(func.count(Opportunity.id)).where(

@@ -56,7 +56,8 @@ def test_filter_canonicalization_api_dashboard_and_filtered_exports(monkeypatch)
     with factory() as db:
         values = [
             ("أخرى", "أخرى", "أمانة الأحساء", "الأحساء", "متاحة"),
-            ("اخرى", "اخرى", "امانة الاحساء", "الاحساء", "UNKNOWN"),
+            # status is not the subject here; an UNKNOWN master is not available (see test_availability.py)
+            ("اخرى", "اخرى", "امانة الاحساء", "الاحساء", "متاحة"),
             ("بقية القطاعات", "Others", "أمانة  الأحساء ", "Al-Ahsa", "غير محددة"),
             ("غير محدد", "غير محدد", "أمانة محافظة الأحساء", "الهفوف", "Announced"),
             ("صناعي", "صناعي", "هيئة تطوير الأحساء", "الهفوف", "متاحة"),

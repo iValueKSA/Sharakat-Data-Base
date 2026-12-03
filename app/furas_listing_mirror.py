@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 
 from .archive_rule import archive_condition
+from .availability import available_condition
 from .models import ChangeHistory, Opportunity, Source, SourceOpportunity
 from .security import audit
 from .status_lifecycle import NOT_LISTED, local_today
@@ -28,7 +29,7 @@ def _furas_rows(db, master_id):
 def plan_listing_mirror(db, public_objectids: set[int], excluded_master_ids: set[int]):
     """Read-only: the masters that would be set to NOT_LISTED_AT_SOURCE."""
     available = db.scalars(select(Opportunity.id).where(
-        Opportunity.merged_into_id.is_(None), archive_condition("current", local_today()))).all()
+        Opportunity.merged_into_id.is_(None), available_condition(local_today()))).all()
     plan = []
     for master_id in sorted(available):
         if master_id in excluded_master_ids:
