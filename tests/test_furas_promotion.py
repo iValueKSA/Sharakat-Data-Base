@@ -262,3 +262,40 @@ def test_plan_workbook_is_written_with_arabic_headers(db, tmp_path):
     headers = [cell.value for cell in book["خطة الترقية"][1]]
     assert headers[0] == "معرف فرص" and headers[3] == "النتيجة"
     assert book["خطة الترقية"].sheet_view.rightToLeft is True
+
+
+# ----------------------------------------------------------------- CREATE-only apply
+def test_apply_creates_only_create_rows_and_refuses_a_stale_plan(db, monkeypatch):
+    _furas_row(db, "f-ac", 1301, "سجل للإنشاء المحدد")
+    _furas_row(db, "f-ar", 1302, "عنوان مكرر محدد")
+    _master(db, "dup-ac", "عنوان مكرر محدد")
+    db.commit()
+    planned = furas_promotion.classify(db, db.furas, {1301, 1302})
+    db.rollback()
+    assert {e["outcome"] for e in planned} == {furas_promotion.CREATE, furas_promotion.REVIEW}
+
+    created = []
+
+    def fake_safe_record(session, source, raw, counts, **kwargs):
+        assert kwargs["match_existing"] is False and kwargs["allow_master_creation"] is True
+        master = _master(session, f"ac-{raw.external_id}", raw.title)
+        row = session.scalar(select(SourceOpportunity).where(SourceOpportunity.source_opportunity_id == raw.external_id))
+        row.master_opportunity_id = master.id
+        created.append(master.id)
+
+    import app.service as service
+    monkeypatch.setattr(service, "_safe_record", fake_safe_record)
+
+    with pytest.raises(furas_promotion.PromotionRefused):
+        furas_promotion.apply_creates(db, db.furas, {1301, 1302}, planned, backup_id="")
+    stale = planned + [{"outcome": furas_promotion.CREATE, "source_record_id": 999999, "objectid": 1}]
+    with pytest.raises(furas_promotion.PromotionRefused):
+        furas_promotion.apply_creates(db, db.furas, {1301, 1302}, stale, backup_id="bk-1")
+    assert created == []
+
+    result = furas_promotion.apply_creates(db, db.furas, {1301, 1302}, planned, backup_id="bk-1")
+    assert len(result["created"]) == 1 and len(created) == 1
+    assert db.scalar(select(func.count(QualificationReview.id))) == 0
+    review_row = db.scalar(select(SourceOpportunity).where(SourceOpportunity.source_opportunity_id == "f-ar"))
+    assert review_row.master_opportunity_id is None
+    assert db.scalar(select(func.count(AuditEvent.id)).where(AuditEvent.event_type == "FURAS_PROMOTION_CREATE")) == 1

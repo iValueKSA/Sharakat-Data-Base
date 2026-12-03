@@ -818,9 +818,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_server)
     p = sub.add_parser("collect-documents", help="Run the in-process document collection runner (see --help after it)")
     p.add_argument("runner_args", nargs=argparse.REMAINDER); p.set_defaults(func=cmd_collect_documents)
-    p = sub.add_parser("promote-furas", help="Furas promotion plan: dry run only, writes nothing")
-    p.add_argument("--dry-run", action="store_true", required=True)
+    p = sub.add_parser("promote-furas", help="Furas promotion: dry run writes files only; apply creates the CREATE rows of a dry-run plan")
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run", action="store_true", help="writes plan.json and plan.xlsx to --out; changes nothing")
+    mode.add_argument("--apply", action="store_true", help="creates Masters for the CREATE rows of --plan, after --backup-id")
     p.add_argument("--out", required=True, help="output directory outside the repository")
+    p.add_argument("--plan", help="plan.json from the dry run (apply)")
+    p.add_argument("--backup-id", help="backup taken before the apply (apply)")
     p.set_defaults(func=cmd_promote_furas)
     p = sub.add_parser("correct-listing-status", help="Governed correction of the 68 masters made public by the 09:52 reconcile")
     mode = p.add_mutually_exclusive_group(required=True)
@@ -863,11 +867,17 @@ def cmd_correct_listing_status(args) -> int:
 
 
 def cmd_promote_furas(args) -> int:
-    """Run the Furas promotion dry run with the platform's environment. No real run is exposed."""
+    """Run the Furas promotion (dry run or CREATE-only apply) with the platform's environment."""
     import subprocess
     settings = load(resolve_layout())
-    completed = subprocess.run([sys.executable, "-m", "app.furas_promotion", "--dry-run", "--out", args.out],
-                               env=app_environment(settings), cwd=PROJECT_ROOT)
+    if args.dry_run:
+        command = [sys.executable, "-m", "app.furas_promotion", "--dry-run", "--out", args.out]
+    else:
+        if not (args.plan and args.backup_id):
+            raise RuntimeError("--apply needs --plan and --backup-id")
+        command = [sys.executable, "-m", "app.furas_promotion", "--apply", "--out", args.out,
+                   "--plan", args.plan, "--backup-id", args.backup_id]
+    completed = subprocess.run(command, env=app_environment(settings), cwd=PROJECT_ROOT)
     return completed.returncode
 
 

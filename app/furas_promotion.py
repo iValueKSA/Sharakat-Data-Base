@@ -214,6 +214,59 @@ def apply(db, source, public_ids: set[int], *, now=None) -> dict:
     return done
 
 
+class PromotionRefused(RuntimeError):
+    """The apply was refused; nothing was written."""
+
+
+def apply_creates(db, source, public_ids: set[int], planned: list[dict], *, backup_id: str, now=None) -> dict:
+    """Owner-approved CREATE-only run. Only the CREATE rows of the dry-run plan are applied.
+
+    Refuses (and rolls back) unless the live classification still has exactly the same CREATE rows as the
+    dry run, so a run never acts on a stale plan. LINK and REVIEW rows are never written here.
+    """
+    from .service import _safe_record  # validated record path; imported here to avoid a cycle
+    if not backup_id or not backup_id.strip():
+        raise PromotionRefused("a backup id is required")
+    now = now or datetime.now(timezone.utc)
+    wanted = {(e["source_record_id"], e["objectid"]) for e in planned if e["outcome"] == CREATE}
+    fresh = classify(db, source, public_ids)
+    if {(e["source_record_id"], e["objectid"]) for e in fresh if e["outcome"] == CREATE} != wanted:
+        db.rollback()
+        raise PromotionRefused("the database or the public listing changed since the dry run; re-run the dry run")
+    created = []
+    for entry in fresh:
+        if entry["outcome"] != CREATE:
+            continue
+        row = db.get(SourceOpportunity, entry["source_record_id"])
+        raw, blocked = _gate(db, source, row)
+        if blocked:
+            db.rollback()
+            raise PromotionRefused(f"record {row.id} is now blocked: {blocked}")
+        _safe_record(db, source, raw, defaultdict(int), allow_master_creation=True, match_existing=False)
+        master_id = db.scalar(select(SourceOpportunity.master_opportunity_id).where(SourceOpportunity.id == row.id))
+        if master_id is None:
+            db.rollback()
+            raise PromotionRefused(f"record {row.id} was not linked to a new master; rolled back")
+        audit(db, "FURAS_PROMOTION_CREATE", None, "source_opportunity", str(row.id), before=None,
+              after={"outcome": CREATE, "master_ids": [master_id]},
+              metadata={"actor": ACTOR, "reason": entry["reason"], "evidence": entry["evidence"],
+                        "objectid": entry["objectid"], "backup_id": backup_id, "applied_at": now.isoformat()})
+        created.append({"source_record_id": row.id, "source_opportunity_id": row.source_opportunity_id,
+                        "objectid": entry["objectid"], "master_id": master_id})
+    from .authority_sector import classify_all as classify_authority_sectors
+    classify_authority_sectors(db, now=now)   # authority sector for new Masters; outcome counts stay unchanged
+    db.commit()
+    return {"created": created, "backup_id": backup_id}
+
+
+def revert_file(result: dict) -> dict:
+    """What a revert would have to undo: the created Masters and the record links that point at them."""
+    return {"created_masters": [c["master_id"] for c in result["created"]],
+            "source_links": [{"source_record_id": c["source_record_id"], "master_id": c["master_id"]}
+                             for c in result["created"]],
+            "backup_id": result["backup_id"]}
+
+
 def write_plan_xlsx(plan: list[dict], path: Path) -> Path:
     """Arabic, right-to-left workbook of the dry-run plan (one row per Furas record)."""
     from openpyxl import Workbook
@@ -251,11 +304,15 @@ def plan_json(plan: list[dict]) -> str:
 
 
 def main(argv=None) -> int:
-    """Dry run only. The real run is not exposed here until the owner approves it after a backup."""
+    """Dry run writes files only. --apply creates Masters for the CREATE rows of an earlier dry-run plan, after a backup."""
     from .database import SessionLocal
     parser = argparse.ArgumentParser(prog="python -m app.furas_promotion")
-    parser.add_argument("--dry-run", action="store_true", required=True)
-    parser.add_argument("--out", required=True, help="directory outside the repository for plan.xlsx and plan.json")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run", action="store_true")
+    mode.add_argument("--apply", action="store_true")
+    parser.add_argument("--out", required=True, help="directory outside the repository for plan/revert files")
+    parser.add_argument("--plan", help="plan.json from the dry run (apply)")
+    parser.add_argument("--backup-id", help="backup taken before the apply (apply)")
     parser.add_argument("--public-ids-file", help="optional JSON list of public OBJECTIDs (default: live listing query)")
     args = parser.parse_args(argv)
     if args.public_ids_file:
@@ -263,6 +320,18 @@ def main(argv=None) -> int:
     else:
         public_ids = public_objectids()
     out = Path(args.out)
+    if args.apply:
+        if not (args.plan and args.backup_id):
+            raise SystemExit("--apply needs --plan and --backup-id")
+        planned = json.loads(Path(args.plan).read_text(encoding="utf-8"))["rows"]
+        with SessionLocal() as db:
+            source = db.scalar(select(Source).where(Source.source_key == "furas"))
+            result = apply_creates(db, source, public_ids, planned, backup_id=args.backup_id)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "revert.json").write_text(json.dumps(revert_file(result), ensure_ascii=False, indent=1), encoding="utf-8")
+        print(json.dumps({"created": len(result["created"]), "backup_id": args.backup_id,
+                          "revert": str(out / "revert.json")}, ensure_ascii=False))
+        return 0
     with SessionLocal() as db:
         source = db.scalar(select(Source).where(Source.source_key == "furas"))
         plan = classify(db, source, public_ids)
