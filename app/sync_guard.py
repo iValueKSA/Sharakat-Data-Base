@@ -1,28 +1,54 @@
-"""Keeps a sync from hanging the platform: heartbeats, a wall-clock limit, and stale-job recovery without workers.
+"""Keeps a sync from hanging the platform, on every entry path, even when the sync body blocks.
 
-- A running job writes its heartbeat every SYNC_HEARTBEAT_SECONDS (with_heartbeat, around the sync body).
-- A job whose heartbeat is older than SYNC_STALE_AFTER_SECONDS is stale. mark_stale_jobs abandons stale jobs using
-  only the database: it does not need worker inspection, which does not answer when the broker's broadcast channel
-  is unavailable. The scheduled recovery calls it when inspection is unavailable, and an operator can run it on the
-  machine: `python -m sharakat_runtime recover-stale-jobs`.
-- A job that exceeds the wall-clock limit is ended as FAILED with error "TIMED_OUT" (mark_timed_out). Its
-  uncommitted work is rolled back when the sync is cancelled; work committed earlier (job creation, checkpoints) stays.
+- run_guarded runs the sync body in its own thread with its own event loop, and starts a watchdog thread. The
+  watchdog writes the heartbeat every SYNC_HEARTBEAT_SECONDS and enforces the wall-clock limit
+  (SYNC_JOB_WALL_LIMIT_SECONDS). Neither depends on the event loop or on the sync's transaction, so a body that
+  blocks the loop cannot stop them.
+- At the limit the watchdog marks the job FAILED/TIMED_OUT, sets the cancellation flag that the body observes at
+  its checkpoints (checkpoint()), and releases the serial turn. Python cannot kill a thread: a body blocked inside
+  one call cannot stop until that call returns. Its late writes are refused by the job's compare-and-set. This is
+  the documented limit of cooperative cancellation.
+- Heartbeat and timeout-write failures are logged (sharakat.sync_guard), never swallowed silently.
+- abandon_stale_jobs / mark_stale_jobs abandon RUNNING/RETRYING jobs whose heartbeat is stale (database only).
 - The review step (autonomous_review_resolution.apply_ledger) counts only jobs with a fresh heartbeat as active.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from .models import Source, SyncJob, SystemEvent
 from .sync_lifecycle import transition_sync_job
-from .sync_serial import heartbeat_seconds, stale_after_seconds, wall_limit_seconds
+from .sync_serial import stale_after_seconds
 
 logger = logging.getLogger("sharakat.sync_guard")
 ACTIVE_JOB_STATES = ("RUNNING", "RETRYING")
+LOCK_WAIT = "5s"   # a heartbeat or a timeout write never waits longer than this for a row lock
+
+_thread_state = threading.local()
+_ACTIVE: set[str] = set()
+_ACTIVE_LOCK = threading.Lock()
+
+
+class SyncCancelled(RuntimeError):
+    """The watchdog ended this sync at its wall-clock limit; the body stops at its next checkpoint."""
+
+
+def checkpoint() -> None:
+    """Called by the sync body between units of work. Raises SyncCancelled once the watchdog has ended the run."""
+    event = getattr(_thread_state, "cancelled", None)
+    if event is not None and event.is_set():
+        raise SyncCancelled("sync ended by the wall-clock limit")
+
+
+def is_active(source_key: str) -> bool:
+    with _ACTIVE_LOCK:
+        return source_key in _ACTIVE
 
 
 def _utc(value):
@@ -31,11 +57,17 @@ def _utc(value):
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
+def _short_lock_wait(db) -> None:
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.execute(text(f"SET LOCAL lock_timeout = '{LOCK_WAIT}'"))
+
+
 def touch_heartbeat(source_key: str, *, now: datetime | None = None) -> int:
     """Write the heartbeat of this source's running job. Returns the number of jobs touched."""
     from .database import SessionLocal
     now = now or datetime.now(timezone.utc)
     with SessionLocal() as db:
+        _short_lock_wait(db)
         source_id = db.scalar(select(Source.id).where(Source.source_key == source_key))
         if source_id is None:
             return 0
@@ -46,44 +78,103 @@ def touch_heartbeat(source_key: str, *, now: datetime | None = None) -> int:
         return len(jobs)
 
 
-async def _beat(source_key: str, stop: asyncio.Event) -> None:
-    interval = max(1, heartbeat_seconds())
-    while not stop.is_set():
-        try:
-            await asyncio.wait_for(stop.wait(), timeout=interval)
-            return
-        except asyncio.TimeoutError:
-            await asyncio.to_thread(touch_heartbeat, source_key)
-
-
-async def with_heartbeat(source_key: str, coro):
-    """Run the sync body while its heartbeat is written in the background."""
-    stop = asyncio.Event()
-    beat = asyncio.create_task(_beat(source_key, stop))
-    try:
-        return await coro
-    finally:
-        stop.set()
-        beat.cancel()
-
-
-def mark_timed_out(source_key: str, *, limit_seconds: int | None = None, now: datetime | None = None) -> list[int]:
+def mark_timed_out(source_key: str, *, limit_seconds: int, now: datetime | None = None) -> list[int]:
     """End the running job(s) of a source that exceeded the wall-clock limit. Returns the job ids ended."""
     from .database import SessionLocal
     now = now or datetime.now(timezone.utc)
-    limit = limit_seconds if limit_seconds is not None else wall_limit_seconds()
     ended = []
     with SessionLocal() as db:
+        _short_lock_wait(db)
         source_id = db.scalar(select(Source.id).where(Source.source_key == source_key))
-        for job in db.scalars(select(SyncJob).where(SyncJob.source_id == source_id, SyncJob.job_state.in_(ACTIVE_JOB_STATES))).all():
+        for job in db.scalars(select(SyncJob).where(SyncJob.source_id == source_id,
+                                                    SyncJob.job_state.in_(ACTIVE_JOB_STATES))).all():
             if transition_sync_job(db, job, target_state="FAILED", target_status="FAILED", finished_at=now,
                                    allowed_from=set(ACTIVE_JOB_STATES),
-                                   values={"error_message": f"TIMED_OUT: the sync exceeded the wall-clock limit of {limit} s"}):
+                                   values={"error_message": f"TIMED_OUT: the sync exceeded the wall-clock limit of {limit_seconds} s"}):
                 db.add(SystemEvent(event_type="SYNC_JOB_TIMED_OUT", created_at=now,
-                                   payload={"job_id": job.id, "source_key": source_key, "limit_seconds": limit}))
+                                   payload={"job_id": job.id, "source_key": source_key, "limit_seconds": limit_seconds}))
                 ended.append(job.id)
         db.commit()
     return ended
+
+
+def _watchdog(source_key, *, limit, interval, stop, cancelled, settle, outcome, release_turn):
+    """Own thread: heartbeat every interval; at the limit cancel, mark TIMED_OUT, release the turn. Never silent."""
+    started = time.monotonic()
+    deadline = started + limit
+    next_beat = started + interval
+    try:
+        while not stop.is_set():
+            now = time.monotonic()
+            if now >= deadline:
+                cancelled.set()
+                outcome["timed_out"] = True
+                for attempt in range(1, 13):
+                    try:
+                        mark_timed_out(source_key, limit_seconds=limit)
+                        break
+                    except Exception as error:  # noqa: BLE001 - logged; the turn is released regardless
+                        logger.error("could not mark %s TIMED_OUT (attempt %d): %s: %s", source_key, attempt,
+                                     type(error).__name__, str(error)[:200])
+                        stop.wait(5)
+                logger.warning("sync of %s reached the wall-clock limit of %s s; ended as TIMED_OUT", source_key, limit)
+                return
+            if now >= next_beat:
+                try:
+                    touch_heartbeat(source_key)
+                except Exception as error:  # noqa: BLE001 - never silent
+                    logger.error("heartbeat write failed for %s: %s: %s", source_key, type(error).__name__,
+                                 str(error)[:200])
+                next_beat = now + interval
+            stop.wait(timeout=max(0.05, min(next_beat, deadline) - time.monotonic()))
+    finally:
+        release_turn()
+        settle.set()
+
+
+async def run_guarded(source_key: str, body, *, gate, limit: int, interval: int) -> dict:
+    """Run one sync body under the watchdog. `body` is a zero-argument callable returning the sync coroutine.
+
+    The body runs in its own thread with its own event loop; the watchdog runs in another thread. The serial turn
+    (`gate`) is released by whichever finishes first, exactly once.
+    """
+    with _ACTIVE_LOCK:
+        _ACTIVE.add(source_key)
+
+    stop = threading.Event()
+    cancelled = threading.Event()
+    settle = threading.Event()
+    outcome: dict = {"timed_out": False}
+
+    def release_turn():
+        gate.release_once()
+        with _ACTIVE_LOCK:
+            _ACTIVE.discard(source_key)
+
+    def run_body():
+        _thread_state.cancelled = cancelled
+        try:
+            outcome["value"] = asyncio.run(body())
+        except BaseException as error:  # noqa: BLE001 - re-raised in the caller
+            outcome["error"] = error
+        finally:
+            stop.set()
+            release_turn()
+            settle.set()
+
+    body_thread = threading.Thread(target=run_body, name=f"sync-body-{source_key}", daemon=True)
+    watchdog = threading.Thread(
+        target=_watchdog, name=f"sync-watchdog-{source_key}", daemon=True,
+        kwargs=dict(source_key=source_key, limit=limit, interval=max(1, interval), stop=stop, cancelled=cancelled,
+                    settle=settle, outcome=outcome, release_turn=release_turn))
+    body_thread.start()
+    watchdog.start()
+    await asyncio.to_thread(settle.wait)
+    if outcome.get("timed_out") and "value" not in outcome:
+        return {"status": "FAILED", "source_key": source_key, "error": "TIMED_OUT", "limit_seconds": limit}
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["value"]
 
 
 def abandon_stale_jobs(db, *, now: datetime | None = None, stale_after: int | None = None,

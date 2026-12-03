@@ -9,7 +9,9 @@ from app.service import _safe_record, reconcile_missing_records
 from app.normalization import normalize_reference
 
 def setup_db():
-    engine=create_engine("sqlite:///:memory:")
+    from sqlalchemy.pool import StaticPool
+    # The sync body runs in its own thread (app/sync_guard.py): one shared connection, usable from that thread.
+    engine=create_engine("sqlite:///:memory:",connect_args={"check_same_thread":False},poolclass=StaticPool)
     Base.metadata.create_all(engine)
     db=Session(engine)
     sources=[]

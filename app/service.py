@@ -1,5 +1,6 @@
 from __future__ import annotations
 import asyncio, difflib, os, hashlib, json, logging
+from contextlib import asynccontextmanager
 from collections import defaultdict
 from statistics import median
 from types import SimpleNamespace
@@ -1484,33 +1485,37 @@ def reconcile_status_lifecycle(db:Session,checked_at=None):
 
 async def sync_source(source_key:str,queued_job_id:int|None=None,*,defer_failure_finalization:bool=False,
                       furas_stop_after_batches:int|None=None):
-    """One source sync at a time across the platform (app/sync_serial.py): a batch queues, it never rolls back."""
-    from .sync_serial import SerialSyncGate
-    lock=locks.setdefault(source_key,asyncio.Lock())
-    if lock.locked(): return {"status":"ALREADY_RUNNING","source_key":source_key}
-    from .sync_guard import mark_stale_jobs, mark_timed_out, with_heartbeat
-    from .sync_serial import wall_limit_seconds
+    """One source sync at a time across the platform (app/sync_serial.py): a batch queues, it never rolls back.
+
+    Every entry path (worker task, admin route, CLI) comes through here. The sync body runs under the watchdog in
+    app/sync_guard.py: its own thread writes the heartbeat and enforces SYNC_JOB_WALL_LIMIT_SECONDS, and releases the
+    serial turn on every exit path, so a body that blocks the event loop cannot hold the turn.
+    """
+    from .sync_guard import is_active, mark_stale_jobs, run_guarded
+    from .sync_serial import SerialSyncGate, heartbeat_seconds, wall_limit_seconds
+    if is_active(source_key): return {"status":"ALREADY_RUNNING","source_key":source_key}
     # Self-healing: a job whose heartbeat stopped (suspended, killed or crashed process) must not hold the turn.
     try:
         await asyncio.to_thread(mark_stale_jobs)
     except Exception as error:  # noqa: BLE001 - the turn is still taken below
-        logger.warning('stale-job sweep failed before sync %s: %s', source_key, type(error).__name__)
-    async with SerialSyncGate(source_key):
-        limit=wall_limit_seconds()
-        # A sync may never run longer than the wall-clock limit: on expiry the run is cancelled (its uncommitted work
-        # rolls back), the job ends as FAILED/TIMED_OUT, and the serial turn is released when this block exits.
-        try:
-            return await asyncio.wait_for(with_heartbeat(source_key,_sync_source_unlocked(source_key,queued_job_id,
-                defer_failure_finalization=defer_failure_finalization,furas_stop_after_batches=furas_stop_after_batches)),timeout=limit)
-        except asyncio.TimeoutError:
-            await asyncio.to_thread(mark_timed_out,source_key,limit_seconds=limit)
-            return {"status":"FAILED","source_key":source_key,"error":"TIMED_OUT","limit_seconds":limit}
+        logger.warning("stale-job sweep failed before sync %s: %s", source_key, type(error).__name__)
+    async with SerialSyncGate(source_key) as gate:
+        return await run_guarded(
+            source_key,
+            lambda: _sync_source_unlocked(source_key,queued_job_id,defer_failure_finalization=defer_failure_finalization,
+                                          furas_stop_after_batches=furas_stop_after_batches),
+            gate=gate, limit=wall_limit_seconds(), interval=heartbeat_seconds())
+
+@asynccontextmanager
+async def _turn_held():
+    """The serial turn is held by the sync guard (app/sync_guard.py); the body takes no per-source lock of its own."""
+    yield
 
 async def _sync_source_unlocked(source_key:str,queued_job_id:int|None=None,*,defer_failure_finalization:bool=False,
                       furas_stop_after_batches:int|None=None):
-    lock=locks.setdefault(source_key,asyncio.Lock())
-    if lock.locked(): return {"status":"ALREADY_RUNNING","source_key":source_key}
-    async with lock:
+    from .sync_guard import checkpoint
+    async with _turn_held():
+        checkpoint()
         db=SessionLocal()
         source=db.scalar(select(Source).where(Source.source_key==source_key))
         if not source or not source.enabled:

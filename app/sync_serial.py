@@ -66,12 +66,18 @@ def _redis():
 
 
 class SerialSyncGate:
-    """Async context manager: holds the serial turn for the duration of one source sync."""
+    """Async context manager: holds the serial turn for one source sync.
+
+    The turn can be released from any thread and exactly once: the sync guard's watchdog releases it at the
+    wall-clock limit, and the normal exit releases it when the sync returns. Whichever comes first wins.
+    """
 
     def __init__(self, source_key: str):
         self.source_key = source_key
         self.token = None
         self.client = None
+        self._held = False
+        self._state = threading.Lock()
 
     def _acquire(self) -> None:
         wait = _wait_seconds()
@@ -87,14 +93,23 @@ class SerialSyncGate:
                         raise SyncQueueTimeout(f"sync turn not available within {int(wait)} s")
                     time.sleep(0.5)
                 self.token = token
+            self._held = True
         except BaseException:
             _PROCESS_LOCK.release()
             raise
 
-    def _release(self) -> None:
+    def release_once(self) -> None:
+        """Release the turn if this gate still holds it. Safe from any thread, any number of times."""
+        with self._state:
+            if not self._held:
+                return
+            self._held = False
         try:
             if self.client is not None and self.token is not None:
                 self.client.eval(_RELEASE, 1, SERIAL_KEY, self.token)
+        except Exception as error:  # noqa: BLE001 - the key expires at its TTL; the process lock must still go
+            logger.error("serial turn for %s: Redis release failed (%s); the key expires at its TTL",
+                         self.source_key, type(error).__name__)
         finally:
             self.token = None
             _PROCESS_LOCK.release()
@@ -104,5 +119,5 @@ class SerialSyncGate:
         return self
 
     async def __aexit__(self, exc_type, exc, tb):
-        self._release()
+        self.release_once()
         return False

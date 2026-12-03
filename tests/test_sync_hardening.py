@@ -322,3 +322,118 @@ def test_the_wall_clock_limit_ends_a_sync_that_keeps_heartbeating_but_never_fini
         job = db.get(SyncJob, job_id)
         assert job.job_state == "FAILED"
         assert _as_utc(job.heartbeat_at) > start          # it was heartbeating right up to the limit
+
+
+# ---------------------------------------------------------------- the body blocks the event loop (real load)
+def _file_factory(tmp_path):
+    """A file database: the watchdog thread and the test thread may both use it (an in-memory one is per thread)."""
+    engine = create_engine(f"sqlite:///{tmp_path / 'sync.db'}", connect_args={"check_same_thread": False, "timeout": 30})
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    with factory() as db:
+        db.add(Source(source_key="invest-saudi", source_name_ar="x", organization_name="x", base_url="https://e.test",
+                      opportunities_url="https://e.test", priority=1, polling_frequency_minutes=60, enabled=True,
+                      extraction_method="t", notes="", missing_confirmation_threshold=3))
+        db.commit()
+    return factory
+
+
+def test_heartbeats_keep_advancing_while_the_sync_body_blocks_the_event_loop(monkeypatch, tmp_path):
+    """The live-proof failure: synchronous work inside the sync body starved the loop-bound heartbeat."""
+    from app import service
+    import app.database as database
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    monkeypatch.setenv("SYNC_HEARTBEAT_SECONDS", "1")
+    monkeypatch.setenv("SYNC_JOB_WALL_LIMIT_SECONDS", "30")
+    factory = _file_factory(tmp_path)
+    monkeypatch.setattr(database, "SessionLocal", factory)
+    start = datetime.now(timezone.utc)
+    job_id = _job(factory, state="RUNNING", heartbeat=start)
+
+    async def blocking_body(source_key, *args, **kwargs):
+        import time as _t
+        _t.sleep(3.5)                       # the event loop is blocked for 3.5 s
+        return {"status": "OK", "source_key": source_key}
+
+    monkeypatch.setattr(service, "_sync_source_unlocked", blocking_body)
+    assert asyncio.run(service.sync_source("invest-saudi"))["status"] == "OK"
+    with factory() as db:
+        assert (_as_utc(db.get(SyncJob, job_id).heartbeat_at) - start).total_seconds() >= 2.0
+
+
+def test_the_watchdog_fires_at_the_limit_even_when_the_body_blocks(monkeypatch, tmp_path):
+    from app import service
+    import app.database as database
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    monkeypatch.setenv("SYNC_HEARTBEAT_SECONDS", "1")
+    monkeypatch.setenv("SYNC_JOB_WALL_LIMIT_SECONDS", "2")
+    factory = _file_factory(tmp_path)
+    monkeypatch.setattr(database, "SessionLocal", factory)
+    job_id = _job(factory, state="RUNNING", heartbeat=datetime.now(timezone.utc))
+
+    async def blocking_body(source_key, *args, **kwargs):
+        import time as _t
+        _t.sleep(8)                          # would block far past the limit
+        return {"status": "OK", "source_key": source_key}
+
+    monkeypatch.setattr(service, "_sync_source_unlocked", blocking_body)
+    started = __import__("time").monotonic()
+    result = asyncio.run(service.sync_source("invest-saudi"))
+    assert result["error"] == "TIMED_OUT"
+    assert __import__("time").monotonic() - started < 6       # ended at the limit, not when the body unblocks
+    with factory() as db:
+        job = db.get(SyncJob, job_id)
+        assert job.job_state == "FAILED" and job.error_message.startswith("TIMED_OUT")
+
+
+def test_the_watchdog_releases_the_serial_turn_while_the_body_is_still_blocked(monkeypatch, tmp_path):
+    from app import service
+    import app.database as database
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    monkeypatch.setenv("SYNC_HEARTBEAT_SECONDS", "1")
+    monkeypatch.setenv("SYNC_JOB_WALL_LIMIT_SECONDS", "1")
+    factory = _file_factory(tmp_path)
+    monkeypatch.setattr(database, "SessionLocal", factory)
+
+    async def blocking_body(source_key, *args, **kwargs):
+        import time as _t
+        _t.sleep(6)                          # the first body stays blocked for the whole test
+        return {"status": "OK", "source_key": source_key}
+
+    monkeypatch.setattr(service, "_sync_source_unlocked", blocking_body)
+    assert asyncio.run(service.sync_source("invest-saudi"))["error"] == "TIMED_OUT"
+
+    async def fast_sync(source_key, *args, **kwargs):
+        return {"status": "OK", "source_key": source_key}
+
+    monkeypatch.setattr(service, "_sync_source_unlocked", fast_sync)
+    started = __import__("time").monotonic()
+    assert asyncio.run(service.sync_source("invest-saudi"))["status"] == "OK"
+    assert __import__("time").monotonic() - started < 4      # the turn was free, not held by the blocked body
+    assert not sync_guard.is_active("invest-saudi")
+
+
+def test_a_heartbeat_failure_is_logged_not_silent(monkeypatch, tmp_path, caplog):
+    from app import service
+    import app.database as database
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    monkeypatch.setenv("SYNC_HEARTBEAT_SECONDS", "1")
+    monkeypatch.setenv("SYNC_JOB_WALL_LIMIT_SECONDS", "30")
+    factory = _file_factory(tmp_path)
+    monkeypatch.setattr(database, "SessionLocal", factory)
+    _job(factory, state="RUNNING", heartbeat=datetime.now(timezone.utc))
+
+    def broken_heartbeat(source_key, **kwargs):
+        raise RuntimeError("heartbeat store unavailable")
+
+    monkeypatch.setattr(sync_guard, "touch_heartbeat", broken_heartbeat)
+
+    async def slow_sync(source_key, *args, **kwargs):
+        import time as _t
+        _t.sleep(2.5)
+        return {"status": "OK", "source_key": source_key}
+
+    monkeypatch.setattr(service, "_sync_source_unlocked", slow_sync)
+    with caplog.at_level("ERROR", logger="sharakat.sync_guard"):
+        assert asyncio.run(service.sync_source("invest-saudi"))["status"] == "OK"
+    assert any("heartbeat write failed" in record.getMessage() for record in caplog.records)
