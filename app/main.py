@@ -845,6 +845,12 @@ async def lifespan(app:FastAPI):
             if not db.scalar(select(User).where(User.email==bootstrap_email.lower())):
                 db.add(User(email=bootstrap_email.lower(),display_name="Administrator",role="admin",password_hash=hash_password(bootstrap_password),is_active=True,created_at=utcnow()))
                 db.commit()
+    # Self-healing at startup: a sync left RUNNING by a process that died or was suspended is abandoned now (database only).
+    from .sync_guard import mark_stale_jobs
+    try:
+        await asyncio.to_thread(mark_stale_jobs)
+    except Exception as error:  # noqa: BLE001 - startup must not fail on the sweep
+        print(f'stale-job sweep at startup failed: {type(error).__name__}', flush=True)
     yield
     if task: task.cancel()
 

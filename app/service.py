@@ -1,5 +1,5 @@
 from __future__ import annotations
-import asyncio, difflib, os, hashlib, json
+import asyncio, difflib, os, hashlib, json, logging
 from collections import defaultdict
 from statistics import median
 from types import SimpleNamespace
@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 import httpx
 from .adapters import ADAPTERS, FurasAdapter, InvestSaudiAdapter, PARSER_VERSION, LOCATION_ACCEPTANCE_THRESHOLD, normalized_record, SourceBlocked, normalize_sector
 from .database import SessionLocal
+logger = logging.getLogger("sharakat.service")
 from .models import Source, Opportunity, SourceOpportunity, SourceOpportunityDatasetMembership, SourceObservation, SourceOpportunityTaxonomy, OpportunityLocation, QualificationReview, SyncJob, SourceError, ChangeHistory, SystemEvent, AuditEvent, FieldProvenance, DuplicateCandidate, OpportunityConflict, SourceContentItem, LocationReview, TaxonomyMapping, OrganizationAlias, SourceLimitation, ModonLocation, NcpProjectEvent, AlertEvent, OpportunityAssetFacilityType, GeographicReferenceDataset, GeographicReferenceUnit
 from .filter_canonicalization import canonical_value, comparison_key
 from .standardization import STANDARDIZATION_VERSION, canonical_identity, standardize_opportunity
@@ -1487,8 +1488,13 @@ async def sync_source(source_key:str,queued_job_id:int|None=None,*,defer_failure
     from .sync_serial import SerialSyncGate
     lock=locks.setdefault(source_key,asyncio.Lock())
     if lock.locked(): return {"status":"ALREADY_RUNNING","source_key":source_key}
-    from .sync_guard import mark_timed_out, with_heartbeat
+    from .sync_guard import mark_stale_jobs, mark_timed_out, with_heartbeat
     from .sync_serial import wall_limit_seconds
+    # Self-healing: a job whose heartbeat stopped (suspended, killed or crashed process) must not hold the turn.
+    try:
+        await asyncio.to_thread(mark_stale_jobs)
+    except Exception as error:  # noqa: BLE001 - the turn is still taken below
+        logger.warning('stale-job sweep failed before sync %s: %s', source_key, type(error).__name__)
     async with SerialSyncGate(source_key):
         limit=wall_limit_seconds()
         # A sync may never run longer than the wall-clock limit: on expiry the run is cancelled (its uncommitted work

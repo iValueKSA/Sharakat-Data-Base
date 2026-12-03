@@ -209,3 +209,116 @@ def test_the_runtime_has_an_operator_command_for_stale_jobs():
     cli = (ROOT / "sharakat_runtime" / "cli.py").read_text(encoding="utf-8")
     assert "recover-stale-jobs" in cli and "app.sync_guard" in cli and "--recover" in cli
     assert re.search(r"SYNC_JOB_WALL_LIMIT_SECONDS", (ROOT / "app" / "sync_serial.py").read_text(encoding="utf-8"))
+
+
+# ---------------------------------------------------------------- self-healing on every path (suspended processes)
+def _as_utc(value):
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+def test_a_frozen_job_is_abandoned_by_the_next_sync_attempt_and_does_not_block_it(monkeypatch):
+    """A suspended or dead process leaves a RUNNING job with a frozen heartbeat; the next sync attempt abandons it."""
+    from app import service
+    import app.database as database
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    factory = _factory()
+    monkeypatch.setattr(database, "SessionLocal", factory)
+    frozen = _job(factory, state="RUNNING", heartbeat=datetime.now(timezone.utc) - timedelta(hours=1))
+
+    async def fast_sync(source_key, *args, **kwargs):
+        return {"status": "OK", "source_key": source_key}
+
+    monkeypatch.setattr(service, "_sync_source_unlocked", fast_sync)
+    assert asyncio.run(service.sync_source("invest-saudi"))["status"] == "OK"
+    with factory() as db:
+        assert db.get(SyncJob, frozen).job_state == "ABANDONED"
+
+
+def test_the_review_step_abandons_a_frozen_job_before_counting(monkeypatch):
+    from app.autonomous_review_resolution import apply_ledger
+    factory = _factory()
+    now = datetime.now(timezone.utc)
+    with factory() as db:
+        source = db.scalar(select(Source).where(Source.source_key == "invest-saudi"))
+        frozen = SyncJob(source_id=source.id, started_at=now - timedelta(hours=2), queued_at=now, status="RUNNING",
+                         job_state="RUNNING", heartbeat_at=now - timedelta(hours=2))
+        own = SyncJob(source_id=source.id, started_at=now, queued_at=now, status="RUNNING", job_state="RUNNING", heartbeat_at=now)
+        db.add_all([frozen, own])
+        db.commit()
+        frozen_id, own_id = frozen.id, own.id
+        assert apply_ledger(db, [], expected_versions={}, allow_active_job_id=own_id, commit=False)["resolved"] == 0
+        assert db.get(SyncJob, frozen_id).job_state == "ABANDONED"
+        assert db.get(SyncJob, own_id).job_state == "RUNNING"
+
+
+def test_the_api_startup_runs_the_stale_sweep():
+    src = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    body = src[src.index("async def lifespan(app:FastAPI):"):]
+    body = body[:body.index("    yield")]
+    assert "mark_stale_jobs" in body
+
+
+@pytest.mark.parametrize("entry", ["service", "worker_task", "admin_route"])
+def test_a_sync_started_through_each_entry_point_writes_heartbeats(monkeypatch, entry):
+    from app import service
+    import app.database as database
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    monkeypatch.setenv("SYNC_HEARTBEAT_SECONDS", "1")
+    monkeypatch.setenv("SYNC_JOB_WALL_LIMIT_SECONDS", "30")
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    factory = _factory()
+    monkeypatch.setattr(database, "SessionLocal", factory)
+    start = datetime.now(timezone.utc)
+    job_id = _job(factory, state="RUNNING", heartbeat=start)
+
+    async def slow_sync(source_key, *args, **kwargs):
+        await asyncio.sleep(2.5)
+        return {"status": "OK", "source_key": source_key}
+
+    monkeypatch.setattr(service, "_sync_source_unlocked", slow_sync)
+    if entry == "service":
+        run = lambda: asyncio.run(service.sync_source("invest-saudi"))
+    elif entry == "worker_task":
+        import app.tasks as tasks
+
+        class _NoRedis:                       # the worker's own Redis locks are not under test here
+            def exists(self, *a, **k): return 0
+            def get(self, *a, **k): return None
+            def set(self, *a, **k): return True
+            def delete(self, *a, **k): return 1
+            def eval(self, *a, **k): return 0
+
+        monkeypatch.setattr(tasks, "SessionLocal", factory)
+        monkeypatch.setattr(tasks, "redis_client", lambda: _NoRedis())
+        run = lambda: tasks.sync_source_task("invest-saudi", "manual", None, None, None)
+    else:
+        import app.main as main
+        monkeypatch.setattr(main, "admin_auth", lambda token: None)
+        run = lambda: asyncio.run(main.trigger_sync("invest-saudi", x_admin_token=None))
+    run()
+    with factory() as db:
+        assert _as_utc(db.get(SyncJob, job_id).heartbeat_at) > start
+
+
+def test_the_wall_clock_limit_ends_a_sync_that_keeps_heartbeating_but_never_finishes(monkeypatch):
+    from app import service
+    import app.database as database
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    monkeypatch.setenv("SYNC_HEARTBEAT_SECONDS", "1")
+    monkeypatch.setenv("SYNC_JOB_WALL_LIMIT_SECONDS", "2")
+    factory = _factory()
+    monkeypatch.setattr(database, "SessionLocal", factory)
+    start = datetime.now(timezone.utc)
+    job_id = _job(factory, state="RUNNING", heartbeat=start)
+
+    async def never_finishes(source_key, *args, **kwargs):
+        while True:
+            await asyncio.sleep(0.2)
+
+    monkeypatch.setattr(service, "_sync_source_unlocked", never_finishes)
+    result = asyncio.run(service.sync_source("invest-saudi"))
+    assert result["error"] == "TIMED_OUT"
+    with factory() as db:
+        job = db.get(SyncJob, job_id)
+        assert job.job_state == "FAILED"
+        assert _as_utc(job.heartbeat_at) > start          # it was heartbeating right up to the limit

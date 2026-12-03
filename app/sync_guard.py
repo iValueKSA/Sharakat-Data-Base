@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
@@ -20,6 +21,7 @@ from .models import Source, SyncJob, SystemEvent
 from .sync_lifecycle import transition_sync_job
 from .sync_serial import heartbeat_seconds, stale_after_seconds, wall_limit_seconds
 
+logger = logging.getLogger("sharakat.sync_guard")
 ACTIVE_JOB_STATES = ("RUNNING", "RETRYING")
 
 
@@ -84,28 +86,38 @@ def mark_timed_out(source_key: str, *, limit_seconds: int | None = None, now: da
     return ended
 
 
-def mark_stale_jobs(*, now: datetime | None = None, stale_after: int | None = None) -> list[int]:
-    """Abandon every RUNNING/RETRYING job whose heartbeat (or start, if none) is older than the stale threshold.
+def abandon_stale_jobs(db, *, now: datetime | None = None, stale_after: int | None = None,
+                       exclude_job_id: int | None = None) -> list[int]:
+    """Abandon RUNNING/RETRYING jobs whose heartbeat is older than the threshold, using the caller's session.
 
-    Reads only the database. Returns the ids abandoned. A job with a fresh heartbeat is never touched.
+    Database only, no worker inspection. The caller commits. Each abandonment is logged and recorded as an event.
     """
-    from .database import SessionLocal
     now = now or datetime.now(timezone.utc)
     threshold = stale_after if stale_after is not None else stale_after_seconds()
     cutoff = now - timedelta(seconds=threshold)
     abandoned = []
+    for job in db.scalars(select(SyncJob).where(SyncJob.job_state.in_(ACTIVE_JOB_STATES))).all():
+        if exclude_job_id is not None and job.id == exclude_job_id:
+            continue
+        last = _utc(job.heartbeat_at or job.started_at)
+        if last is not None and last >= cutoff:
+            continue
+        silent_for = int((now - last).total_seconds()) if last else None
+        if transition_sync_job(db, job, target_state="ABANDONED", target_status="ABANDONED", finished_at=now,
+                               allowed_from=set(ACTIVE_JOB_STATES),
+                               values={"error_message": f"STALE_HEARTBEAT: no heartbeat for {silent_for} s; abandoned without worker inspection"}):
+            db.add(SystemEvent(event_type="SYNC_JOB_STALE_ABANDONED", created_at=now,
+                               payload={"job_id": job.id, "source_id": job.source_id, "silent_seconds": silent_for}))
+            logger.warning("sync job %s abandoned: no heartbeat for %s s", job.id, silent_for)
+            abandoned.append(job.id)
+    return abandoned
+
+
+def mark_stale_jobs(*, now: datetime | None = None, stale_after: int | None = None) -> list[int]:
+    """Abandon stale jobs in their own session (operator command, scheduled recovery, API startup, sync entry)."""
+    from .database import SessionLocal
     with SessionLocal() as db:
-        for job in db.scalars(select(SyncJob).where(SyncJob.job_state.in_(ACTIVE_JOB_STATES))).all():
-            last = _utc(job.heartbeat_at or job.started_at)
-            if last is not None and last >= cutoff:
-                continue
-            silent_for = int((now - last).total_seconds()) if last else None
-            if transition_sync_job(db, job, target_state="ABANDONED", target_status="ABANDONED", finished_at=now,
-                                   allowed_from=set(ACTIVE_JOB_STATES),
-                                   values={"error_message": f"STALE_HEARTBEAT: no heartbeat for {silent_for} s; abandoned without worker inspection"}):
-                db.add(SystemEvent(event_type="SYNC_JOB_STALE_ABANDONED", created_at=now,
-                                   payload={"job_id": job.id, "source_id": job.source_id, "silent_seconds": silent_for}))
-                abandoned.append(job.id)
+        abandoned = abandon_stale_jobs(db, now=now, stale_after=stale_after)
         db.commit()
     return abandoned
 
