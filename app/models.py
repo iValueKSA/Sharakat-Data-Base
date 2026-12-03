@@ -803,6 +803,23 @@ class AlertEvent(Base):
     notification_error: Mapped[str | None] = mapped_column(Text)
 
 
+class OpportunityRelisting(Base):
+    """A re-listing (إعادة طرح): the new Master is the same tender re-published after an earlier one.
+
+    Stored as a relation only: nothing is merged. The new Master's detail shows the previous one
+    (سبق طرحها (الموعد السابق: ...)). One row per (new, previous) pair.
+    """
+    __tablename__ = "opportunity_relisting"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    new_master_id: Mapped[int] = mapped_column(ForeignKey("opportunities.id", ondelete="CASCADE"), index=True)
+    previous_master_id: Mapped[int] = mapped_column(ForeignKey("opportunities.id", ondelete="CASCADE"), index=True)
+    previous_deadline: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    evidence: Mapped[str] = mapped_column(Text, default="")
+    decided_by: Mapped[str] = mapped_column(String(120))
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (UniqueConstraint("new_master_id", "previous_master_id", name="uq_opportunity_relisting_pair"),)
+
+
 class OpportunityAuthoritySector(Base):
     """Authority sector (القطاع حسب تصنيف الهيئة), kept apart from the source sector: one row per Master.
 

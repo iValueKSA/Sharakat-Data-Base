@@ -139,7 +139,7 @@ def test_0027_upgrade_preserves_legacy_rows_enforces_gates_and_downgrades():
 
         command.upgrade(config, "head")
         with engine.begin() as db:
-            assert db.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0031_authority_sector"
+            assert db.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0032_opportunity_relisting"
             assert {"document_collection_runs","document_collection_candidates","document_verification_events",
                     "opportunity_document_verifications"}.issubset(
                 set(db.execute(text("SELECT tablename FROM pg_tables WHERE schemaname='public'")).scalars()))
@@ -160,7 +160,7 @@ def test_0027_upgrade_preserves_legacy_rows_enforces_gates_and_downgrades():
             assert db.execute(text("SELECT count(*) FROM opportunity_documents")).scalar_one() == 3
         command.upgrade(config, "head")
         with engine.begin() as db:
-            assert db.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0031_authority_sector"
+            assert db.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0032_opportunity_relisting"
             assert db.execute(text("SELECT count(*) FROM opportunity_documents")).scalar_one() == 3
             assert db.execute(text("SELECT count(*) FROM document_collection_candidates")).scalar_one() == 0
     finally:

@@ -2283,6 +2283,8 @@ def opportunity_detail(opportunity_id:int):
         data=opp_json(item,_opportunity_geography(db,item))
         data["documents"] = _verified_opportunity_documents(db, item)
         data["document_source_pages"] = official_source_pages(item.source_records)
+        from .relisting import relisted_from
+        data["relisted_from"] = relisted_from(db, item.id)
         data["changes"]=[{
             "field": "نوع الفرصة" if c.changed_field == "opportunity_type" else "نموذج الاستثمار" if c.changed_field == "investment_model" else c.changed_field,
             "before": ("قيمة غير معتمدة" if c.previous_value is not None else OPPORTUNITY_TYPE_UNSPECIFIED_LABEL)

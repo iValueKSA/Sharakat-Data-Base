@@ -845,6 +845,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--plan", help="plan.json from the dry run (apply)")
     p.add_argument("--backup-id", help="backup taken before the apply (apply)")
     p.set_defaults(func=cmd_reconcile_deadlines)
+    p = sub.add_parser("link-relistings", help="Store the owner-reviewed re-listing relations (no merge): dry run, then apply after a backup")
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run", action="store_true")
+    mode.add_argument("--apply", action="store_true")
+    p.add_argument("--pairs", help="owner-reviewed pairs JSON (dry run)")
+    p.add_argument("--out", required=True, help="output directory outside the repository")
+    p.add_argument("--plan", help="plan.json from the dry run (apply)")
+    p.add_argument("--backup-id", help="backup taken before the apply (apply)")
+    p.set_defaults(func=cmd_link_relistings)
     p = sub.add_parser("recover-stale-jobs", help="Abandon sync jobs whose heartbeat stopped (database only; no worker needed)")
     p.set_defaults(func=cmd_recover_stale_jobs)
     p = sub.add_parser("supervise")   # internal: used by start and service managers
@@ -872,6 +881,23 @@ def cmd_correct_listing_status(args) -> int:
         if not (args.plan and args.backup_id):
             raise RuntimeError("--apply needs --plan and --backup-id")
         command = [sys.executable, "-m", "app.status_correction", "--apply", "--plan", args.plan, "--backup-id", args.backup_id]
+    completed = subprocess.run(command, env=app_environment(settings), cwd=PROJECT_ROOT)
+    return completed.returncode
+
+
+def cmd_link_relistings(args) -> int:
+    """Dry run or apply of the re-listing relations, with the platform's environment."""
+    import subprocess
+    settings = load(resolve_layout())
+    if args.dry_run:
+        if not args.pairs:
+            raise RuntimeError("--dry-run needs --pairs")
+        command = [sys.executable, "-m", "app.relisting", "--dry-run", "--pairs", args.pairs, "--out", args.out]
+    else:
+        if not (args.plan and args.backup_id):
+            raise RuntimeError("--apply needs --plan and --backup-id")
+        command = [sys.executable, "-m", "app.relisting", "--apply", "--pairs", args.pairs or "", "--out", args.out,
+                   "--plan", args.plan, "--backup-id", args.backup_id]
     completed = subprocess.run(command, env=app_environment(settings), cwd=PROJECT_ROOT)
     return completed.returncode
 
