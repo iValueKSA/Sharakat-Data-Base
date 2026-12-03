@@ -60,7 +60,7 @@ def test_field_review_requires_actor_and_records_atomic_complete_decision(monkey
     duration_queue=client.get("/api/admin/review-queue?domain=field_conflict&status=OPEN",headers=headers)
     duration_item=next(item for item in duration_queue.json() if item["id"]==duration_id)
     assert duration_item["reason_key"]=="DURATION_UNIT_OR_SEMANTICS_UNVERIFIED"
-    assert duration_item["reason_label"]=="وحدة أو دلالة مدة المصدر غير موثقة"
+    assert duration_item["reason_label"]=="مدة العقد في المصدر بلا وحدة واضحة (سنوات أم شهور؟)"
     value_item=next(item for item in duration_queue.json() if item["id"]==value_id)
     assert value_item["reason_key"]=="INVESTMENT_VALUE_ZERO_WITHOUT_UNIT_OR_MEANING"
     duration_note={"note":note["note"],"version_token":review_version(factory,"field_conflict",duration_id)}

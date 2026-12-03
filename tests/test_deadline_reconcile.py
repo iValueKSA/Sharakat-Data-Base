@@ -60,7 +60,9 @@ def test_classify_expires_only_passed_non_displayed_masters_without_open_source(
     plan = dr.classify(db, TODAY)
     assert [e["master_id"] for e in plan["entries"]] == [db.expired_ok.id]
     reasons = {x["master_id"]: x["reason"] for x in plan["excluded"]}
-    assert reasons == {db.still_open.id: "SOURCE_DEADLINE_STILL_OPEN"}
+    # still_open: its master deadline passed, but an enabled source is still متاحة with a future deadline,
+    # so the unified availability rule displays it; it is therefore excluded as DISPLAYED, never expired.
+    assert reasons == {db.still_open.id: "DISPLAYED"}
     assert db.still_open.id not in [e["master_id"] for e in plan["entries"]]
 
 

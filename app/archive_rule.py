@@ -17,8 +17,12 @@ from datetime import date, datetime, time, timedelta, timezone
 
 from sqlalchemy import and_, func, not_, or_, select
 
-from .models import ChangeHistory, Opportunity
+from .models import ChangeHistory, Opportunity, Source, SourceOpportunity
 from .status_lifecycle import SAUDI_TZ, local_today
+from .deadline_distribution import ACTIVE_OPPORTUNITY_STATUSES
+
+# A source record whose canonical status is one of these explicitly says the opportunity is open.
+OPEN_SOURCE_STATUSES = tuple(status for status in ACTIVE_OPPORTUNITY_STATUSES)
 
 ARCHIVE_DAYS = 30
 ARCHIVE_VIEWS = ("current", "recent", "archive")
@@ -56,12 +60,39 @@ def _deadline_day():
     return func.substr(Opportunity.submission_deadline, 1, 10)
 
 
+def _reliable_deadline():
+    """A canonical, calendar-shaped YYYY-MM-DD deadline. Anything else is "الموعد غير محدد" (no reliable deadline)."""
+    return and_(Opportunity.submission_deadline.is_not(None),
+                Opportunity.submission_deadline.like("____-__-__%"),
+                func.substr(Opportunity.submission_deadline, 6, 2).between("01", "12"),
+                func.substr(Opportunity.submission_deadline, 9, 2).between("01", "31"))
+
+
+def _source_says_open(today_iso: str):
+    """An enabled source record for this master reports an open status AND its own deadline has not passed.
+
+    Mirrors app/deadline_reconcile.py: a source record whose own deadline is already past does not keep
+    the master available. A source with no deadline at all is taken at its word.
+    """
+    raw_deadline = SourceOpportunity.raw_dates["deadline"].as_string()
+    source_not_passed = or_(raw_deadline.is_(None), raw_deadline == "",
+                            func.substr(raw_deadline, 1, 10) >= today_iso)
+    return (select(SourceOpportunity.id)
+            .join(Source, Source.id == SourceOpportunity.source_id)
+            .where(SourceOpportunity.master_opportunity_id == Opportunity.id,
+                   Source.enabled.is_(True),
+                   SourceOpportunity.canonical_status.in_(OPEN_SOURCE_STATUSES),
+                   source_not_passed)
+            .correlate(Opportunity).exists())
+
+
 def archive_parts(today: date | None = None):
     today_iso, archive_iso, archive_moment = _cutoffs(today)
-    has_deadline = and_(Opportunity.submission_deadline.is_not(None),
-                        Opportunity.submission_deadline.like("____-__-__%"))
-    deadline_passed = and_(has_deadline, _deadline_day() < today_iso)
-    deadline_archived = and_(has_deadline, _deadline_day() < archive_iso)
+    has_deadline = _reliable_deadline()
+    # A passed deadline counts as expired unless an enabled source explicitly says the opportunity is open.
+    source_open = _source_says_open(today_iso)
+    deadline_passed = and_(has_deadline, _deadline_day() < today_iso, not_(source_open))
+    deadline_archived = and_(has_deadline, _deadline_day() < archive_iso, not_(source_open))
     closed = func.coalesce(Opportunity.status, "").in_(CLOSED_STATUSES)
     last_status_change = (select(func.max(ChangeHistory.detected_at))
                           .where(ChangeHistory.opportunity_id == Opportunity.id,

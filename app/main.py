@@ -1629,6 +1629,28 @@ def retry_failed_job(job_id:int,x_admin_token:str|None=Header(default=None)):
     from .tasks import enqueue_source
     return enqueue_source(source_key,"retry",request_context.get().get("correlation_id"))
 
+@app.get("/api/admin/deadline-conflicts")
+def deadline_conflicts(x_admin_token:str|None=Header(default=None)):
+    """Admin list, read-only. (1) Masters whose canonical deadline passed while the status still reads open and no
+    enabled source says so: they are NOT available. (2) Masters with a deadline that is not a valid canonical date:
+    they count as "الموعد غير محدد" and need an admin look."""
+    admin_auth(x_admin_token)
+    today=local_today()
+    with SessionLocal() as db:
+        base=[Opportunity.merged_into_id.is_(None)]
+        passed=db.execute(select(Opportunity.id,Opportunity.canonical_id,Opportunity.title_ar,Opportunity.status,Opportunity.submission_deadline)
+            .where(*base,Opportunity.submission_deadline.like("____-__-__%"),func.substr(Opportunity.submission_deadline,1,10)<today.isoformat(),
+                   Opportunity.status.in_(ACTIVE_OPPORTUNITY_STATUSES),~available_condition(today))
+            .order_by(Opportunity.submission_deadline,Opportunity.id).limit(500)).all()
+        malformed=db.execute(select(Opportunity.id,Opportunity.canonical_id,Opportunity.title_ar,Opportunity.status,Opportunity.submission_deadline)
+            .where(*base,Opportunity.submission_deadline.is_not(None),~Opportunity.submission_deadline.like("____-__-__%") | ~(func.substr(Opportunity.submission_deadline,6,2).between("01","12") & func.substr(Opportunity.submission_deadline,9,2).between("01","31")))
+            .order_by(Opportunity.id).limit(500)).all()
+        def row(r): return {"id":r.id,"canonical_id":r.canonical_id,"title":r.title_ar,"status":r.status,"deadline":r.submission_deadline}
+        return {"as_of_date":today.isoformat(),"passed_deadline_open_status":{"count":len(passed),"items":[row(r) for r in passed],
+                "rule":"الموعد انتهى والحالة ما زالت مفتوحة، ولا يوجد مصدر مفعّل يؤكد أنها متاحة: لا تُحسب ضمن الفرص المتاحة."},
+                "malformed_deadline":{"count":len(malformed),"items":[row(r) for r in malformed],
+                "rule":"الموعد ليس تاريخًا صالحًا بصيغة YYYY-MM-DD: يُعامل كـ«الموعد غير محدد»."}}
+
 @app.get("/api/admin/alerts/summary")
 def alerts_summary(x_admin_token:str|None=Header(default=None)):
     """Sidebar badge: open alerts that need attention (HIGH or CRITICAL). Read-only."""
@@ -2589,7 +2611,7 @@ def review_queue(x_admin_token:str|None=Header(default=None),domain:str=Query("a
                 a=db.get(Opportunity,row.left_opportunity_id);b=db.get(Opportunity,row.right_opportunity_id);created=row.created_at
                 items.append({"id":row.id,"domain":"duplicate","status":"OPEN" if row.status=="PENDING" else "RESOLVED","source_status":row.status,
                     "created_at":dt(created),"master_ids":[row.left_opportunity_id,row.right_opportunity_id],"title":f"{a.title_ar if a else 'سجل غير متاح'} ↔ {b.title_ar if b else 'سجل غير متاح'}",
-                    "reason_key":"DUPLICATE_IDENTITY_AMBIGUITY","reason":"candidate_match","reason_label":"تشابه في هوية الفرصة يتطلب مراجعة",
+                    "reason_key":"DUPLICATE_IDENTITY_AMBIGUITY","reason":"candidate_match","reason_label":"هل هاتان الفرصتان في الأصل فرصة واحدة؟",
                     "evidence":{"confidence_score":row.confidence_score,"explanation":row.explanation_json or {}},"url":None})
         if domain in ("all","location"):
             for row in db.scalars(select(LocationReview).order_by(LocationReview.created_at.desc()).limit(limit)).all():
@@ -2597,7 +2619,7 @@ def review_queue(x_admin_token:str|None=Header(default=None),domain:str=Query("a
                 source=db.get(Source,row.source_id);record=db.get(SourceOpportunity,row.source_record_id) if row.source_record_id else None;created=row.created_at
                 items.append({"id":row.id,"domain":"location","status":"OPEN" if row.status=="PENDING" else "RESOLVED","source_status":row.status,
                     "created_at":dt(created),"master_ids":[record.master_opportunity_id] if record and record.master_opportunity_id else [],"title":row.title,
-                    "reason_key":"LOCATION_EVIDENCE_AMBIGUITY","reason":row.reason or "location_review","reason_label":"تحقق من دليل الموقع ونطاق الأحساء",
+                    "reason_key":"LOCATION_EVIDENCE_AMBIGUITY","reason":row.reason or "location_review","reason_label":"هل تقع هذه الفرصة فعلًا في محافظة الأحساء؟",
                     "source":source.source_name_ar if source else None,"source_record_id":row.source_record_id,
                     "evidence":{"location":row.source_location,"evidence":row.evidence,"description":row.description,"score":row.confidence_score},"url":record.source_url if record else None})
         if domain in ("all","qualification"):
@@ -2606,7 +2628,7 @@ def review_queue(x_admin_token:str|None=Header(default=None),domain:str=Query("a
                 source=db.get(Source,row.source_id);record=db.get(SourceOpportunity,row.source_record_id) if row.source_record_id else None;created=row.created_at
                 items.append({"id":row.id,"domain":"qualification","status":"OPEN" if row.status=="PENDING" else "RESOLVED","source_status":row.status,
                     "created_at":dt(created),"master_ids":[record.master_opportunity_id] if record and record.master_opportunity_id else [],"title":row.title,
-                    "reason_key":"INVESTMENT_ELIGIBILITY_AMBIGUITY","reason":row.reason or "qualification_review","reason_label":"تحقق من أهلية الفرصة الاستثمارية",
+                    "reason_key":"INVESTMENT_ELIGIBILITY_AMBIGUITY","reason":row.reason or "qualification_review","reason_label":"هل هذه الفرصة استثمارية ومؤهلة للعرض؟",
                     "source":source.source_name_ar if source else None,"source_record_id":row.source_record_id,
                     "evidence":{"proposed_type":row.proposed_type},"url":row.source_url})
         if domain in ("all","field_conflict","taxonomy_conflict"):
@@ -2616,7 +2638,7 @@ def review_queue(x_admin_token:str|None=Header(default=None),domain:str=Query("a
                 if domain not in ("all",case_domain) or not wanted(row.status):continue
                 master=db.get(Opportunity,row.opportunity_id);source=db.get(Source,row.source_id);record=db.get(SourceOpportunity,row.source_record_id);created=row.detected_at
                 reason_key={"contract_duration_years":"DURATION_UNIT_OR_SEMANTICS_UNVERIFIED","investment_value":"INVESTMENT_VALUE_ZERO_WITHOUT_UNIT_OR_MEANING"}.get(row.field_name,"STANDARDIZATION_EVIDENCE_REVIEW") if row.conflict_type=="STANDARDIZATION_REVIEW" else f"FIELD_CONFLICT:{row.field_name}"
-                reason_label={"DURATION_UNIT_OR_SEMANTICS_UNVERIFIED":"وحدة أو دلالة مدة المصدر غير موثقة","INVESTMENT_VALUE_ZERO_WITHOUT_UNIT_OR_MEANING":"قيمة مصدر صفرية بلا عملة أو دلالة موثقة"}.get(reason_key,f"تعارض في {field_labels.get(row.field_name,row.field_name)}")
+                reason_label={"DURATION_UNIT_OR_SEMANTICS_UNVERIFIED":"مدة العقد في المصدر بلا وحدة واضحة (سنوات أم شهور؟)","INVESTMENT_VALUE_ZERO_WITHOUT_UNIT_OR_MEANING":"القيمة الاستثمارية في المصدر صفر وبلا عملة أو توضيح"}.get(reason_key,f"المصدران يذكران قيمتين مختلفتين لـ{field_labels.get(row.field_name,row.field_name)}")
                 items.append({"id":row.id,"domain":case_domain,"status":"OPEN" if row.status=="OPEN" else "RESOLVED","source_status":row.status,
                     "created_at":dt(created),"master_ids":[row.opportunity_id],"title":master.title_ar if master else "فرصة غير متاحة",
                     "reason_key":reason_key,"reason":reason_key,
@@ -2735,15 +2757,15 @@ def _workbench_allowed_actions(item:dict, role:str):
     if item.get("disposition")=="SOURCE_RECHECK_REQUIRED": return []
     domain=item.get("domain")
     if domain in ("field_conflict","taxonomy_conflict"):
-        actions=[{"key":"keep","label":"اعتماد القيمة الحالية"},{"key":"use_source","label":"اعتماد قيمة المصدر"}]
+        actions=[{"key":"keep","label":"الإبقاء على القيمة الحالية"},{"key":"use_source","label":"استخدام القيمة من المصدر"}]
         if item.get("evidence",{}).get("guarded_standardization"):
             actions=[{"key":"keep","label":"تأكيد بقاء القيمة الحالية"}]
         if domain=="taxonomy_conflict" and item.get("field")=="sector" and not _valid_canonical_sector(item.get("evidence",{}).get("conflicting")):
             actions=[action for action in actions if action["key"]!="use_source"]
         return actions
-    if domain=="duplicate": return [{"key":"reject","label":"ليستا نفس الفرصة"},{"key":"merge","label":"نفس الفرصة — معاينة الدمج"}]
-    if domain=="location": return [{"key":"accept","label":"تأكيد ارتباط الأحساء"},{"key":"reject","label":"رفض المطابقة المحلية"}]
-    if domain=="qualification": return ([{"key":"accept","label":"اعتماد الأهلية"},{"key":"reject","label":"رفض الأهلية"}] if role in ("admin","admin_token") else [])
+    if domain=="duplicate": return [{"key":"reject","label":"لا، فرصتان مختلفتان"},{"key":"merge","label":"نعم، ادمجهما في فرصة واحدة"}]
+    if domain=="location": return [{"key":"accept","label":"نعم، الفرصة في الأحساء"},{"key":"reject","label":"لا، ليست في الأحساء"}]
+    if domain=="qualification": return ([{"key":"accept","label":"نعم، فرصة استثمارية مؤهلة"},{"key":"reject","label":"لا، ليست مؤهلة"}] if role in ("admin","admin_token") else [])
     return []
 
 def _valid_canonical_sector(value):

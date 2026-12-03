@@ -21,13 +21,14 @@ UNKNOWN_STATUSES = ("حالة غير معروفة", "UNKNOWN", "Unknown", "unkno
 
 
 def available_condition(today: date | None = None, archive=None):
-    """SQL form: current view, excluding UNKNOWN statuses. NULL status counts as available (not UNKNOWN).
+    """SQL form: current view, excluding merged masters and UNKNOWN statuses. NULL status counts as available (not UNKNOWN).
 
     `archive` lets the caller pass the archive function it is patched with (app.main passes its own name).
     """
     archive = archive or archive_condition
     current = archive("current", today) if today is not None else archive("current")
     return and_(current,
+                Opportunity.merged_into_id.is_(None),
                 or_(Opportunity.status.is_(None), not_(Opportunity.status.in_(UNKNOWN_STATUSES))))
 
 
