@@ -200,8 +200,8 @@ const AHDA_LABEL_MAPS = {
     "Deleted": "محذوفة من المصدر", "DELETED": "محذوفة من المصدر", "محذوفة من المصدر": "محذوفة من المصدر",
     "NOT_LISTED_AT_SOURCE": "لم تعد معروضة على منصة فرص", "لم تعد معروضة على منصة فرص": "لم تعد معروضة على منصة فرص",
     "أزيلت من المصدر": "أزيلت من المصدر", "أزيلت_من_المصدر": "أزيلت من المصدر",
-    "UNKNOWN": "غير محددة", "Unknown": "غير محددة", "unknown": "غير محددة",
-    "حالة غير معروفة": "غير محددة", "غير محددة": "غير محددة", "قيد مراجعة الحالة": "قيد مراجعة الحالة"
+    "UNKNOWN": "تحتاج مراجعة", "Unknown": "تحتاج مراجعة", "unknown": "تحتاج مراجعة",
+    "حالة غير معروفة": "تحتاج مراجعة", "غير محددة": "متاحة", "قيد مراجعة الحالة": "قيد مراجعة الحالة"
   },
   "alert_status": {
     "OPEN": "مفتوح", "ACKNOWLEDGED": "تم الاطلاع", "RESOLVED": "تمت المعالجة", "INFO": "للعلم"
@@ -263,7 +263,7 @@ const AHDA_LABEL_FALLBACK = {
   source_status: "لم تُعرف الحالة بعد", freshness: "غير معروفة", freshness_explain: "لا تتوفر معلومات كافية عن حداثة البيانات.",
   coverage: "غير محددة", source_type: "مصدر رسمي", operational_type: "غير محدد", owner: null, location: null,
   access_level: "غير متحقق", document_type: "نوع غير مؤكد", lifecycle_status: "غير محددة", link_health: "",
-  status_review_flag: "تحتاج مراجعة", opportunity_status: "غير محددة", alert_status: "غير محدد",
+  status_review_flag: "تحتاج مراجعة", opportunity_status: "غير محدد", alert_status: "غير محدد",
   job_message: "انتهت المحاولة بحالة غير معروفة.", api_message: "تعذر إكمال الطلب."
 };
 const AHDA_UNMAPPED = new Set();

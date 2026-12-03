@@ -97,7 +97,7 @@ def test_unknown_codes_never_render_raw():
     # ahdaLabel: unmapped Latin values fall back to Arabic text; free Arabic text passes through.
     assert "if (!/[A-Za-z]/.test(text)) return text;" in LABELS_JS
     assert 'return fallback === null || fallback === undefined ? "غير محدد" : fallback;' in LABELS_JS
-    for helper in ('function statusLabel(value) { return ahdaStatusLabel(value); }',
+    for helper in ('function statusLabel(value) { return value === null || value === undefined || value === "" ? "متاحة" : ahdaStatusLabel(value); }',
                    'const coverageLabel = value => ahdaLabel("coverage", value);',
                    'function sourceTypeLabel(value) { return ahdaLabel("source_type", value); }'):
         assert helper in APP_JS, helper

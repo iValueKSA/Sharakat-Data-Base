@@ -97,7 +97,8 @@ def test_data_dashboard_aggregates_distinct_masters_and_exposes_scoped_filters(m
         activity_id = options["option_ids"]["activities"]["تصنيع"]
         subsector_id = options["option_ids"]["subsectors"]["تجزئة"]
         assert options["option_ids"]["sectors"]["غير محدد"] == "sector:unspecified"
-        assert options["option_ids"]["subsectors"]["قيمة مفقودة"] == "subsector:missing"
+        assert options["option_ids"]["subsectors"]["غير محدد"] == "subsector:missing"
+        assert "قيمة مفقودة" not in options["option_ids"]["subsectors"]
         by_ids = client.get("/api/data-dashboard", params={"sector": sector_id, "subsector": subsector_id})
         assert by_ids.status_code == 200
         assert by_ids.json()["kpis"]["total"] == 1

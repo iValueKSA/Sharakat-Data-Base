@@ -59,8 +59,9 @@ def test_waha_appears_in_source_coverage_and_filter_without_opportunity_records(
             filters_response = client.get("/api/filters")
             assert filters_response.status_code == 200
             filters = filters_response.json()
-            assert any(row["key"] == "waha-development" for row in filters["sources"])
-            assert filters["option_counts"]["sources"]["waha-development"] == 0
+            # A source with no displayed Master is not offered in the filter (empty options are hidden); coverage still lists it.
+            assert not any(row["key"] == "waha-development" for row in filters["sources"])
+            assert "waha-development" not in filters["option_counts"]["sources"]
         finally:
             client.close()
     finally:

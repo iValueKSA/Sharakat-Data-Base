@@ -39,6 +39,10 @@ from .opportunity_kind import KIND_LABELS, KINDS, OPEN_NO_DEADLINE_TEXT, UNDATED
 from .archive_rule import ARCHIVE_VIEW_LABELS, archive_condition, resolve_archive_view
 from .rcu_review_safety import rcu_conflict_source_value_is_promotable
 from .availability import available_condition, is_available, review_condition
+from .status_filter import ADMIN_ONLY_GROUPS, AVAILABLE as STATUS_AVAILABLE, group_condition, is_group
+from . import status_filter
+from .models import OpportunityRelisting
+from sqlalchemy import true as sql_true
 
 def _available(today=None):
     return available_condition(today, archive=archive_condition)
@@ -129,21 +133,30 @@ def _count_pairs(values):
     for value in values: counts[value]=counts.get(value,0)+1
     return list(counts.items())
 
-def _canonical_option_data(db, column, dimension: str):
-    rows=_count_pairs(db.execute(select(column).where(Opportunity.merged_into_id.is_(None))).scalars().all())
-    raw_values=[value for value,_ in rows if value is not None and str(value).strip()]
-    labels=option_labels(dimension,raw_values)
+OPTION_LAST_LABELS = ("غير محدد", "أخرى", "غير مصنف")
+
+def _canonical_option_data(db, column, dimension: str, *, base=None):
+    """Option labels, counts and ids over the displayed set (the default view), never 'قيمة مفقودة'.
+
+    Each count is the number of displayed Masters that match that option alone, so selecting an option returns exactly
+    that many Masters. Options with no displayed Master are dropped; the missing value is shown as 'غير محدد'.
+    """
+    condition=base if base is not None else _available()
+    rows=_count_pairs(db.execute(select(column).where(Opportunity.merged_into_id.is_(None),condition)).scalars().all())
     count_by_id={};label_by_id={}
     for value,count in rows:
         identity=canonical_id(dimension,value);label=canonical_value(dimension,value)
         count_by_id[identity]=count_by_id.get(identity,0)+int(count);label_by_id[identity]=label
-    counts={label_by_id[identity]:count for identity,count in count_by_id.items()}
-    option_ids={label:identity for identity,label in label_by_id.items()}
-    missing_label = (SECTOR_UNSPECIFIED_LABEL if dimension == "sector"
-                     else ACTIVITY_UNSPECIFIED_LABEL if dimension == "activity"
-                     else "غير محدد" if dimension in {"opportunity_type", "type", "investment_model", "owner", "opportunity_owner"}
-                     else MISSING_LABEL)
-    if counts.get(missing_label) and missing_label not in labels: labels.append(missing_label)
+    counts={};option_ids={}
+    for identity,label in label_by_id.items():
+        shown="غير محدد" if label==MISSING_LABEL else label
+        if count_by_id[identity]<=0: continue
+        counts[shown]=counts.get(shown,0)+count_by_id[identity]
+        option_ids.setdefault(shown,identity)
+    # A filter whose only value is "غير محدد" has nothing to choose from, so it is hidden (empty list).
+    if set(counts) <= {"غير محدد"}:
+        counts={};option_ids={}
+    labels=sorted(counts,key=lambda label:(label in OPTION_LAST_LABELS,-counts[label],comparison_key(label)))
     return labels,counts,option_ids
 
 def _canonical_filter_condition(db, column, dimension: str, selected: str):
@@ -480,19 +493,21 @@ def _opportunity_geography(db,o,pending=None,source_locations_by_master=None,
 
 
 def _asset_facility_type_options(db):
-    total = db.scalar(select(func.count(Opportunity.id)).where(Opportunity.merged_into_id.is_(None))) or 0
+    """Asset/facility-type options and counts over the displayed set (the default view), one count per Master."""
+    displayed = and_(Opportunity.merged_into_id.is_(None), _available())
+    total = db.scalar(select(func.count(Opportunity.id)).where(displayed)) or 0
     rows = db.execute(
         select(AssetFacilityType.canonical_id, AssetFacilityType.label_ar, func.count(func.distinct(OpportunityAssetFacilityType.opportunity_id)))
         .join(OpportunityAssetFacilityType, OpportunityAssetFacilityType.canonical_id == AssetFacilityType.canonical_id)
         .join(Opportunity, Opportunity.id == OpportunityAssetFacilityType.opportunity_id)
-        .where(AssetFacilityType.active.is_(True), Opportunity.merged_into_id.is_(None))
+        .where(AssetFacilityType.active.is_(True), displayed)
         .group_by(AssetFacilityType.canonical_id, AssetFacilityType.label_ar)
         .order_by(AssetFacilityType.label_ar)
     ).all()
     labels = [label for _, label, count in rows if count]
     counts = {label: int(count) for _, label, count in rows}
     ids = {label: canonical_id for canonical_id, label, _ in rows}
-    assigned = db.scalar(select(func.count(func.distinct(OpportunityAssetFacilityType.opportunity_id))).join(Opportunity, Opportunity.id == OpportunityAssetFacilityType.opportunity_id).where(Opportunity.merged_into_id.is_(None))) or 0
+    assigned = db.scalar(select(func.count(func.distinct(OpportunityAssetFacilityType.opportunity_id))).join(Opportunity, Opportunity.id == OpportunityAssetFacilityType.opportunity_id).where(displayed)) or 0
     missing = max(0, int(total) - int(assigned))
     if missing:
         labels.append(ASSET_FACILITY_TYPE_MISSING_LABEL)
@@ -699,8 +714,9 @@ def _archive_basis():
     return {"archive_view":view,"count_basis":ARCHIVE_VIEW_LABELS[view]}
 
 
-def _opportunity_filter_conditions(db, *, q="", sector="", activity="", sub_activity="", status="", owner="", source="", location="", opportunity_type="", investment_model="", asset_facility_type="", subsector="", lifecycle="", country_id="", region_id="", governorate_id="", city_id="", geographic_scope="", kind="", booklet=""):
-    conditions=[Opportunity.merged_into_id.is_(None),_archive_visibility_condition()]
+def _opportunity_filter_conditions(db, *, q="", sector="", activity="", sub_activity="", status="", owner="", source="", location="", opportunity_type="", investment_model="", asset_facility_type="", subsector="", lifecycle="", country_id="", region_id="", governorate_id="", city_id="", geographic_scope="", kind="", booklet="", relisted="", status_scope_all=False):
+    # status_scope_all: an admin/analyst status group (منتهية, أزيلت، ...) is listed across archive views.
+    conditions=[Opportunity.merged_into_id.is_(None),(sql_true() if status_scope_all else _archive_visibility_condition())]
     if geographic_scope:
         normalized_scope={"LOCATION_UNSPECIFIED":"UNSPECIFIED",
                           "MULTIPLE_LOCATIONS":"MULTIPLE_VERIFIED_LOCATIONS"}.get(geographic_scope,geographic_scope)
@@ -733,7 +749,8 @@ def _opportunity_filter_conditions(db, *, q="", sector="", activity="", sub_acti
     if sector: conditions.append(_canonical_filter_condition(db,AUTHORITY_SECTOR,"sector",sector))
     if activity: conditions.append(_canonical_filter_condition(db,Opportunity.activity,"activity",activity))
     if sub_activity: conditions.append(_canonical_filter_condition(db,Opportunity.sub_activity,"sub_activity",sub_activity))
-    if status: conditions.append(_canonical_filter_condition(db,Opportunity.status,"status",status))
+    if status: conditions.append(group_condition(db,status) if is_group(status) else _canonical_filter_condition(db,Opportunity.status,"status",status))
+    if relisted: conditions.append(Opportunity.id.in_(select(OpportunityRelisting.new_master_id)))
     if source:
         conditions.append(Opportunity.id.in_(select(SourceOpportunity.master_opportunity_id).join(Source,Source.id==SourceOpportunity.source_id).where(Source.source_key==source,SourceOpportunity.master_opportunity_id.is_not(None))))
     if owner: conditions.append(_canonical_filter_condition(db,OWNER_ENTITY,"owner",owner))
@@ -1813,13 +1830,16 @@ def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activit
             "completeness":completeness,"area_by_sector":area_by_sector,"latest_source_update":last_update.isoformat() if last_update else None}
 
 @app.get("/api/opportunities")
-def opportunities(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str="",sort_by:str="",sort_order:str="desc",booklet:str="",limit:int=Query(50,ge=1,le=500),offset:int=Query(0,ge=0)):
+def opportunities(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str="",sort_by:str="",sort_order:str="desc",booklet:str="",relisted:str="",limit:int=Query(50,ge=1,le=500),offset:int=Query(0,ge=0)):
     if booklet and booklet not in BOOKLET_FILTERS:
         raise HTTPException(422,"قيمة مرشح الكراسة غير صالحة")
     with SessionLocal() as db:
         query=select(Opportunity).where(Opportunity.merged_into_id.is_(None)).options(selectinload(Opportunity.source_records).selectinload(SourceOpportunity.source),selectinload(Opportunity.asset_facility_type_assignments).selectinload(OpportunityAssetFacilityType.asset_type))
         count_query=select(func.count(func.distinct(Opportunity.id))).select_from(Opportunity).where(Opportunity.merged_into_id.is_(None))
-        filters=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,owner=owner,source=source,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
+        _role=(request_context.get().get("user") or {}).get("role")
+        _scope_all=bool(status) and status in ADMIN_ONLY_GROUPS and _role in ("admin","analyst")
+        if relisted not in ("", "1"): raise HTTPException(422,"قيمة مرشح سبق طرحها غير صالحة")
+        filters=_opportunity_filter_conditions(db,status_scope_all=_scope_all,relisted=relisted,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,owner=owner,source=source,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
         if deadline_status: filters.extend(_deadline_status_conditions(db,deadline_status))
         if sector_values: filters.append(_sector_values_filter_condition(db,sector_values))
         period_start=_period_start(period)
@@ -1860,10 +1880,12 @@ def opportunities(q:str="",sector:str="",sector_values:str="",activity:str="",su
         pending=_pending_location_reviews_by_master(db,row_ids)
         source_locations=_source_location_values_by_master(db,row_ids)
         booklets=_booklet_summary_by_master(db,row_ids)
+        relisted_ids=set(db.scalars(select(OpportunityRelisting.new_master_id).where(OpportunityRelisting.new_master_id.in_(row_ids))).all()) if row_ids else set()
         items=[]
         for row in rows:
             item=opp_json(row,_opportunity_geography(db,row,pending,source_locations))
             item["booklet"]=booklets.get(row.id)
+            item["previously_listed"]=row.id in relisted_ids
             items.append(item)
         return {"items":items,"total":count,"limit":limit,"offset":offset,**_archive_basis()}
 
@@ -3897,8 +3919,12 @@ def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_
 def filters():
     with SessionLocal() as db:
         sectors,sector_counts,sector_ids=_canonical_option_data(db,AUTHORITY_SECTOR,"sector")
-        statuses,status_counts,status_ids=_canonical_option_data(db,Opportunity.status,"status")
         owners,owner_counts,owner_ids=_canonical_option_data(db,OWNER_ENTITY,"owner")
+        status_public=status_filter.option_counts(db,admin=False,available_condition=_available())
+        status_admin=status_filter.option_counts(db,admin=True,available_condition=_available())
+        status_counts={row["label"]:row["count"] for row in status_admin}
+        statuses=[row["label"] for row in status_admin]
+        status_ids={label:label for label in statuses}
         locations,location_counts,location_ids,location_hierarchy=_location_option_data(db)
         types,type_counts,type_ids=_canonical_option_data(db,Opportunity.opportunity_type,"opportunity_type")
         activities,activity_counts,activity_ids=_canonical_option_data(db,Opportunity.activity,"activity")
@@ -3906,11 +3932,22 @@ def filters():
         investment_models,investment_model_counts,investment_model_ids=_canonical_option_data(db,Opportunity.investment_model,"investment_model")
         asset_facility_types,asset_facility_type_counts,asset_facility_type_ids=_asset_facility_type_options(db)
         subsectors,subsector_counts,subsector_ids=_canonical_option_data(db,Opportunity.subsector,"subsector")
-        sources=[{"key":key,"name":name} for key,name in db.execute(select(Source.source_key,Source.source_name_ar).order_by(Source.priority)).all()]
-        source_counts={key:(db.scalar(select(func.count(func.distinct(SourceOpportunity.master_opportunity_id))).join(Source,Source.id==SourceOpportunity.source_id).where(Source.source_key==key,SourceOpportunity.master_opportunity_id.is_not(None),SourceOpportunity.master_opportunity_id.in_(select(Opportunity.id).where(Opportunity.merged_into_id.is_(None))))) or 0) for key,_ in db.execute(select(Source.source_key,Source.source_name_ar).order_by(Source.priority)).all()}
+        relisted_count=db.scalar(select(func.count(func.distinct(OpportunityRelisting.new_master_id)))
+            .join(Opportunity,Opportunity.id==OpportunityRelisting.new_master_id)
+            .where(Opportunity.merged_into_id.is_(None),_available())) or 0
+        kind_counts={kind:int(db.scalar(select(func.count(Opportunity.id)).where(Opportunity.merged_into_id.is_(None),_available(),kind_condition(kind,Opportunity,SourceOpportunity,Source))) or 0) for kind in KINDS}
+        booklet_counts={}
+        for _key,_level in BOOKLET_FILTERS.items():
+            booklet_counts[_key]=int(db.scalar(select(func.count(Opportunity.id)).where(Opportunity.merged_into_id.is_(None),_available(),Opportunity.id.in_(_published_booklet_opportunities(_level)))) or 0)
+        historical_count=db.scalar(select(func.count(Opportunity.id)).where(Opportunity.merged_into_id.is_(None),Opportunity.status.in_(HISTORICAL_STATUSES))) or 0
+        archive_counts={view:int(db.scalar(select(func.count(Opportunity.id)).where(Opportunity.merged_into_id.is_(None),(_available() if view=="current" else archive_condition(view)))) or 0) for view in ("current","recent","archive")}
+        displayed_ids=select(Opportunity.id).where(Opportunity.merged_into_id.is_(None),_available())
+        source_counts={key:(db.scalar(select(func.count(func.distinct(SourceOpportunity.master_opportunity_id))).join(Source,Source.id==SourceOpportunity.source_id).where(Source.source_key==key,SourceOpportunity.master_opportunity_id.is_not(None),SourceOpportunity.master_opportunity_id.in_(displayed_ids))) or 0) for key,_ in db.execute(select(Source.source_key,Source.source_name_ar).order_by(Source.priority)).all()}
+        sources=[{"key":key,"name":name} for key,name in db.execute(select(Source.source_key,Source.source_name_ar).order_by(Source.priority)).all() if source_counts.get(key,0)>0]
+        source_counts={key:count for key,count in source_counts.items() if count>0}
         return {
-            "sectors":sectors,"statuses":statuses,"owners":owners,"sources":sources,"locations":locations,"location_hierarchy":location_hierarchy,"types":types,"activities":activities,"sub_activities":sub_activities,"investment_models":investment_models,"asset_facility_types":asset_facility_types,"subsectors":subsectors,
-            "option_counts":{"sectors":sector_counts,"statuses":status_counts,"owners":owner_counts,"sources":source_counts,"locations":location_counts,"types":type_counts,"activities":activity_counts,"sub_activities":sub_activity_counts,"investment_models":investment_model_counts,"asset_facility_types":asset_facility_type_counts,"subsectors":subsector_counts},
+            "sectors":sectors,"statuses":statuses,"status_options":{"public":status_public,"admin":status_admin},"relisted_count":relisted_count,"historical_count":historical_count,"archive_counts":archive_counts,"owners":owners,"sources":sources,"locations":locations,"location_hierarchy":location_hierarchy,"types":types,"activities":activities,"sub_activities":sub_activities,"investment_models":investment_models,"asset_facility_types":asset_facility_types,"subsectors":subsectors,
+            "option_counts":{"kinds":kind_counts,"booklets":booklet_counts,"sectors":sector_counts,"statuses":status_counts,"owners":owner_counts,"sources":source_counts,"locations":location_counts,"types":type_counts,"activities":activity_counts,"sub_activities":sub_activity_counts,"investment_models":investment_model_counts,"asset_facility_types":asset_facility_type_counts,"subsectors":subsector_counts},
             "option_ids":{
                 "sectors":sector_ids,
                 "statuses":status_ids,
