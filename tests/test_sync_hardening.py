@@ -437,3 +437,16 @@ def test_a_heartbeat_failure_is_logged_not_silent(monkeypatch, tmp_path, caplog)
     with caplog.at_level("ERROR", logger="sharakat.sync_guard"):
         assert asyncio.run(service.sync_source("invest-saudi"))["status"] == "OK"
     assert any("heartbeat write failed" in record.getMessage() for record in caplog.records)
+
+
+def test_every_heartbeat_beat_leaves_one_info_line_with_the_job_id(monkeypatch, tmp_path, caplog):
+    import app.database as database
+    factory = _file_factory(tmp_path)
+    monkeypatch.setattr(database, "SessionLocal", factory)
+    job_id = _job(factory, state="RUNNING", heartbeat=datetime.now(timezone.utc))
+    with caplog.at_level("INFO", logger="sharakat.sync_guard"):
+        assert sync_guard.touch_heartbeat("invest-saudi") == 1
+        assert sync_guard.touch_heartbeat("invest-saudi") == 1
+    lines = [r.getMessage() for r in caplog.records if "heartbeat job_id=" in r.getMessage()]
+    assert len(lines) == 2
+    assert all(f"heartbeat job_id={job_id} source=invest-saudi" in line for line in lines)

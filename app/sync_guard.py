@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -27,6 +28,13 @@ from .sync_lifecycle import transition_sync_job
 from .sync_serial import stale_after_seconds
 
 logger = logging.getLogger("sharakat.sync_guard")
+# Heartbeat beats are evidence: one INFO line per beat, on stderr (the supervisor writes it to api.log).
+logger.setLevel(logging.INFO)
+if not logger.handlers:
+    _handler = logging.StreamHandler(sys.stderr)
+    _handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+    logger.addHandler(_handler)
+    logger.propagate = False
 ACTIVE_JOB_STATES = ("RUNNING", "RETRYING")
 LOCK_WAIT = "5s"   # a heartbeat or a timeout write never waits longer than this for a row lock
 
@@ -75,6 +83,8 @@ def touch_heartbeat(source_key: str, *, now: datetime | None = None) -> int:
         for job in jobs:
             job.heartbeat_at = now
         db.commit()
+        for job in jobs:
+            logger.info("heartbeat job_id=%s source=%s beat_at=%s", job.id, source_key, now.isoformat())
         return len(jobs)
 
 
