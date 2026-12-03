@@ -54,7 +54,7 @@ const locationLabel = value => ahdaLabel("location", value);
 // Plain-text area for escaped contexts: LRI/PDI isolate the number so it reads 120 م² in RTL text.
 function areaText(item) {
   if (item.area === null || item.area === undefined || item.area === "") return "—";
-  return `⁦${Number(item.area).toLocaleString("en-US")}⁩ م²`;
+  return `${Number(item.area).toLocaleString("en-US")} م²`;
 }
 // Area as read in Arabic: the number isolated left-to-right, then the Arabic unit (120 م²).
 function areaMarkup(item) {
@@ -121,7 +121,7 @@ function renderOpportunityDetail(item, documentsMarkup) {
   return `<div class="detail-head"><div class="eyebrow">${safe(item.canonical_id)}</div><h2 id="modalTitle">${safe(item.title)}</h2><p>الجهة المالكة: ${safe(item.owner || "غير محددة")} · الحالة الموحدة: ${safe(statusLabel(item.status))}</p>${relistCallout}</div>${grid}${documentsMarkup}${admin ? technical : publicBlock}`;
 }
 function GRID_FIELDS(item) {
-  return [["القطاع حسب تصنيف الهيئة", item.sector], ["القطاع في المصدر", item.source_sector], ["النشاط", item.activity], ["النشاط الفرعي", item.sub_activity], ["نوع الفرصة", item.type], ["نموذج الاستثمار", item.investment_model], ["نوع الأصل أو الموقع", item.asset_facility_type || "غير محدد"], ["الدولة", item.geography?.country], ["المنطقة", item.geography?.region], ["المحافظة", item.geography?.governorate], ["المدينة / الموقع", item.geography?.locality || (item.geography?.confirmed ? item.geography?.governorate : item.geography?.status_ar)], ["الحي", item.geography?.district], ["حالة الموقع الجغرافي", item.geography?.status_ar], ["سبب المراجعة", item.geography?.reason], ["وصف الموقع", item.location], ["المساحة", item.area !== null && item.area !== undefined ? areaText(item) : null], ["القيمة الاستثمارية", item.investment_value !== null && item.investment_value !== undefined ? Number(item.investment_value).toLocaleString("en-US") + (item.currency ? " " + item.currency : "") : null], ["مدة العقد", item.duration !== null && item.duration !== undefined ? item.duration + " " + (item.duration_unit === "year" ? "سنة" : item.duration_unit) : null], ["آخر موعد للتقديم", item.deadline || "غير محدد"], ["الرقم المرجعي", item.reference], ["مستوى ثقة الموقع", Math.round((item.confidence || 0) * 100) + "٪"], ["عدد المصادر", item.source_count]];
+  return [["القطاع حسب تصنيف الهيئة", item.sector], ["القطاع في المصدر", item.source_sector], ["النشاط", item.activity], ["النشاط الفرعي", item.sub_activity], ["نوع الفرصة", item.type], ["نموذج الاستثمار", item.investment_model], ["نوع الأصل أو الموقع", item.asset_facility_type || "غير محدد"], ["الدولة", item.geography?.country], ["المنطقة", item.geography?.region], ["المحافظة", item.geography?.governorate], ["المدينة / الموقع", item.geography?.locality || (item.geography?.confirmed ? item.geography?.governorate : item.geography?.status_ar)], ["الحي", item.geography?.district], ["حالة الموقع الجغرافي", item.geography?.status_ar], ["سبب المراجعة", item.geography?.reason], ["وصف الموقع", item.location], ["المساحة", item.area !== null && item.area !== undefined ? areaText(item) : null], ["القيمة الاستثمارية", item.investment_value !== null && item.investment_value !== undefined ? Number(item.investment_value).toLocaleString("en-US") + (item.currency ? " " + item.currency : "") : null], ["مدة العقد", item.duration !== null && item.duration !== undefined ? item.duration + " " + (item.duration_unit === "year" ? "سنة" : item.duration_unit) : null], ["آخر موعد للتقديم", item.deadline || "غير محدد"], ["الرقم المرجعي", item.reference || item.canonical_id], ["مستوى ثقة الموقع", Math.round((item.confidence || 0) * 100) + "٪"], ["عدد المصادر", item.source_count]];
 }
 function SOURCES_TECHNICAL(item) {
   return `<div class="detail-sources"><h3>النشر حسب المصدر</h3>${(item.sources || []).map(source => `<article>${sourceAnnouncementMarkup(source)}<small class="source-location-evidence">جهة النشر: ${safe(source.publishing_entity || "غير محددة في سجل المصدر")} · مشغل المنصة: ${safe(source.source_operator || "غير محدد")}</small>${source.source_external_id ? `<small class="source-location-evidence">معرّف المصدر التقني: ${safe(source.source_external_id)}</small>` : ""}<small class="source-location-evidence">الحالة: ${safe(statusLabel(source.canonical_status))} · كما وردت في المصدر: ${safe(source.raw_status ? statusLabel(source.raw_status) : "غير محددة")}</small>${source.status_review_flags?.length ? `<small class="source-location-evidence">تنبيه مراجعة: ${safe(source.status_review_flags.map(flag => ahdaLabel("status_review_flag", flag)).join("، "))}</small>` : ""}${source.raw_location ? `<small class="source-location-evidence">الموقع كما ورد: ${safe(source.raw_location)}</small>` : ""}</article>`).join("") || "—"}</div>`;
@@ -184,16 +184,22 @@ async function promptLogin() {
       event.preventDefault(); $("loginError").textContent = "";
       try {
         const response = await fetch("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ email: $("loginEmail").value, password: $("loginPassword").value }) });
+        if (response.status === 429) throw Error("محاولات كثيرة، حاول بعد دقائق.");
         if (!response.ok) throw Error("تعذر تسجيل الدخول. تحقق من البريد وكلمة المرور.");
         state.user = (await response.json()).user; $("loginPassword").value = ""; dialog.close(); setUserLabel(); applyRoleVisibility(); finish(true);
       } catch (error) { $("loginError").textContent = error.message; }
     };
   });
 }
+// Background reads never open the sign-in dialog: a panel that needs a session shows a quiet note.
+// Only a write the visitor asked for (POST/PATCH/PUT/DELETE) may ask them to sign in.
+const AUTH_NOTE = "متاح بعد تسجيل الدخول";
 async function api(url, options = {}) {
   const headers = { ...(options.headers || {}) };
+  const method = String(options.method || "GET").toUpperCase();
   let response = await fetch(url, { ...options, headers, credentials: "same-origin" });
   if (response.status === 401 && !url.startsWith("/api/auth/")) {
+    if (method === "GET") throw Error(AUTH_NOTE);
     if (await promptLogin()) response = await fetch(url, { ...options, headers, credentials: "same-origin" });
   }
   if (!response.ok) { let message = "تعذر إكمال الطلب"; try { const detail = (await response.json()).detail; if (typeof detail === "string" && detail) message = ahdaLabel("api_message", detail); } catch {} throw Error(message); }
@@ -397,6 +403,12 @@ function renderOverviewHero(exec) {
       <a class="ov-seg ov-seg-tender" href="${OV_BASE}&kind=tender" style="width:${tenderPct}%" tabindex="-1"></a><a class="ov-seg ov-seg-open" href="${OV_BASE}&kind=open" style="width:${openPct}%" tabindex="-1"></a></div>
       <nav class="ov-legend" aria-label="تصفية الفرص حسب النوع">${legendItem("tender", `${OV_BASE}&kind=tender`, "منافسات", tender)}${legendItem("open", `${OV_BASE}&kind=open`, "فرص ترويجية", open)}</nav></div>`;
 }
+// Public overview for visitors who are not signed in: the public available count, and a quiet note where the signed-in panels would be.
+function renderOverviewSignedOut(dashboard) {
+  $("ovHero").innerHTML = `<div class="ov-hero-main"><span class="ov-kicker">الفرص المتاحة</span><b class="ov-hero-number">${ovNum(dashboard.active || 0)}</b><span class="ov-hero-sub">منافسات وفرص ترويجية</span></div>`;
+  const note = `<p class="ov-empty">${AUTH_NOTE}.</p>`;
+  for (const id of ["ovPriority", "ovAssets", "ovNearest", "deadlineMonths"]) $(id).innerHTML = note;
+}
 function renderOverviewPriority(exec) {
   $("ovPriority").innerHTML = exec.priority.map(item => {
     const name = `<span class="ov-tile-name">${safe(item.sector)}</span>`;
@@ -501,13 +513,19 @@ async function renderOverviewMap() {
 }
 async function loadDashboard() {
   try {
-    const [dashboard, exec] = await Promise.all([api("/api/dashboard"), api("/api/executive")]);
+    const dashboard = await api("/api/dashboard");
     $("navCount").textContent = Number(dashboard.total || 0).toLocaleString("en-US-u-nu-latn");
     const reviewTotal = Number(dashboard.pending_review_total ?? 0);
     $("reviewCount").textContent = reviewTotal.toLocaleString("en-US-u-nu-latn");
-    renderOverviewHero(exec); renderOverviewPriority(exec); renderOverviewAssets(exec); renderOverviewNearest(exec);
+    // The detailed summary is a protected endpoint: visitors who are not signed in never request it.
+    const exec = state.user ? await api("/api/executive").catch(() => null) : null;
+    if (exec) {
+      renderOverviewHero(exec); renderOverviewPriority(exec); renderOverviewAssets(exec); renderOverviewNearest(exec);
+      renderDeadlineMonths(exec.months || [], exec.deadline_buckets?.undated || 0);
+    } else {
+      renderOverviewSignedOut(dashboard);
+    }
     renderSectorChart(dashboard.sectors || [], dashboard.total);
-    renderDeadlineMonths(exec.months || [], exec.deadline_buckets?.undated || 0);
     await loadKpiTiles(dashboard);
     renderOverviewMap();
   } catch (error) { toast(error.message); }

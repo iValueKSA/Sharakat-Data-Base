@@ -58,10 +58,13 @@ def test_anonymous_requests_are_refused(review_api):
     assert client.post(PATH + "/1/reject", json={"reason": "Reviewed the official evidence."}).status_code == 401
 
 
-def test_viewer_reads_the_page_data_but_cannot_decide(review_api):
+def test_viewer_cannot_read_the_review_page_data_or_decide(review_api):
+    # Server-side: viewers have no /api/admin access at all (the review page is for analysts and admins).
     client, factory = review_api
     viewer = _cookie(factory, "viewer")
-    response = client.get(PATH, cookies=viewer)
+    assert client.get(PATH, cookies=viewer).status_code == 403
+    analyst = _cookie(factory, "analyst")
+    response = client.get(PATH, cookies=analyst)
     assert response.status_code == 200
     booklet = next(item for item in response.json()["items"] if item["url"] == BOOKLET_URL)
     assert booklet["investor_access_level"] == "DIRECT_DOWNLOAD" and booklet["master_title"] and booklet["created_at"]
@@ -75,12 +78,12 @@ def test_viewer_reads_the_page_data_but_cannot_decide(review_api):
 
 def test_access_level_filter(review_api):
     client, factory = review_api
-    viewer = _cookie(factory, "viewer")
-    direct = client.get(PATH + "?access_level=DIRECT_DOWNLOAD", cookies=viewer).json()
+    analyst = _cookie(factory, "analyst")
+    direct = client.get(PATH + "?access_level=DIRECT_DOWNLOAD", cookies=analyst).json()
     assert direct["total"] >= 1 and all(item["investor_access_level"] == "DIRECT_DOWNLOAD" for item in direct["items"])
-    page_only = client.get(PATH + "?access_level=OFFICIAL_PAGE_ONLY", cookies=viewer).json()
+    page_only = client.get(PATH + "?access_level=OFFICIAL_PAGE_ONLY", cookies=analyst).json()
     assert all(item["investor_access_level"] == "OFFICIAL_PAGE_ONLY" for item in page_only["items"])
-    assert client.get(PATH + "?access_level=EVERYTHING", cookies=viewer).status_code == 422
+    assert client.get(PATH + "?access_level=EVERYTHING", cookies=analyst).status_code == 422
 
 
 @pytest.mark.parametrize("reason", ["", "short", "       "])

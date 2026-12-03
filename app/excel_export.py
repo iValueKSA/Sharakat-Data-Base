@@ -299,7 +299,7 @@ def build_opportunities_workbook(
     return workbook
 
 
-def _opportunity_export_values(opportunity, source_fact_summary, spreadsheet_safe, canonicalize, geography_for):
+def _opportunity_export_values(opportunity, source_fact_summary, spreadsheet_safe, canonicalize, geography_for, include_source_ids=True):
     details = source_fact_summary(opportunity)
     geography = geography_for(opportunity) or {}
     confirmed_location = bool(geography.get("confirmed"))
@@ -324,12 +324,13 @@ def _opportunity_export_values(opportunity, source_fact_summary, spreadsheet_saf
         _excel_date(opportunity.submission_deadline),
         canonicalize("status", opportunity.status),
         str(opportunity.reference_number) if opportunity.reference_number is not None else None,
-        " | ".join(
+        # Technical source ids stay in the internal (admin/analyst) export only; the column keeps its position.
+        (" | ".join(
             record.source_opportunity_id
             if ":" in record.source_opportunity_id
             else f"{record.source.source_key}:{record.source_opportunity_id}"
             for record in opportunity.source_records
-        ),
+        ) if include_source_ids else None),
         canonicalize("publication_platform", opportunity.primary_publication_platform),
         len(opportunity.source_records),
         " | ".join(record.source.source_name_ar for record in opportunity.source_records),
@@ -393,12 +394,13 @@ def build_opportunities_workbook_write_only(
     geography_for: Callable | None = None,
     applied_filters_text: str = "",
     scratch_directory=None,
+    include_source_ids: bool = True,
 ) -> None:
     """Write an incremental workbook and keep its scratch files in its private directory."""
     with _write_only_scratch_in_export_directory(path, scratch_directory):
         return _build_opportunities_workbook_write_only(
             path, opportunities, opportunity_count, source_fact_summary, spreadsheet_safe,
-            exported_at, canonicalize, geography_for, applied_filters_text)
+            exported_at, canonicalize, geography_for, applied_filters_text, include_source_ids)
 
 
 def _build_opportunities_workbook_write_only(
@@ -411,6 +413,7 @@ def _build_opportunities_workbook_write_only(
     canonicalize: Callable | None = None,
     geography_for: Callable | None = None,
     applied_filters_text: str = "",
+    include_source_ids: bool = True,
 ) -> None:
     """Write the established workbook incrementally to a path with bounded cell memory."""
     exported_at = exported_at or export_timestamp()
@@ -491,7 +494,7 @@ def _build_opportunities_workbook_write_only(
 
     for row_index, opportunity in enumerate(opportunities, start=7):
         raw_values = _opportunity_export_values(
-            opportunity, source_fact_summary, spreadsheet_safe, canonicalize, geography_for)
+            opportunity, source_fact_summary, spreadsheet_safe, canonicalize, geography_for, include_source_ids)
         cells = []
         for column, raw_value in enumerate(raw_values, start=1):
             value = spreadsheet_safe(raw_value)

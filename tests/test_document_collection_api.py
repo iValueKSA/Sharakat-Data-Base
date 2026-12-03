@@ -47,6 +47,9 @@ def test_collection_admin_api_requires_session_and_uses_existing_rbac(api_client
     assert client.get(path).status_code==401
     viewer=_session_cookie(factory,"viewer")
     response=client.get(path,cookies={security.SESSION_COOKIE:viewer})
+    assert response.status_code==403,response.text  # viewers have no /api/admin access (server-side)
+    analyst=_session_cookie(factory,"analyst")
+    response=client.get(path,cookies={security.SESSION_COOKIE:analyst})
     assert response.status_code==200 and response.json()["items"]==[]
     denied=client.post(path+"/1/approve",json={"reason":"Reviewed evidence"},
         cookies={security.SESSION_COOKIE:viewer})

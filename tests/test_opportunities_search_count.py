@@ -77,7 +77,8 @@ def test_opportunity_search_count_uses_filters_and_page_limit(monkeypatch):
         assert csv_response.status_code == 200
         csv_rows = list(csv.reader(io.StringIO(csv_response.content.decode("utf-8-sig"))))
         assert len(csv_rows) == 4
-        assert len(csv_rows[0]) == 32
+        # Anonymous export: the technical source-id column is internal-only, so the public CSV has 31 columns.
+        assert len(csv_rows[0]) == 31
         csv_fixture = next(row for row in csv_rows[1:] if row[0] == "مستودع صناعي أول")
         assert csv_fixture[14] == "1250000.5"
         assert csv_fixture[15] == "USD"
@@ -202,12 +203,13 @@ def test_exports_batch_geography_and_source_locations_without_changing_export_va
         assert query_count[0] < 25
         csv_rows = list(csv.reader(io.StringIO(csv_response.content.decode("utf-8-sig"))))
         assert len(csv_rows) == 26
-        assert len(csv_rows[0]) == 32
+        # Anonymous export: the technical source-id column is internal-only, so the public CSV has 31 columns.
+        assert len(csv_rows[0]) == 31
         assert csv_rows[0] == ["اسم الفرصة", "الجهة المالكة", "القطاع", "النشاط", "النشاط الفرعي",
             "القطاع الفرعي", "نوع الفرصة", "المدينة", "الحي / الموقع", "المواقع التفصيلية",
             "مرحلة المشروع", "نموذج الاستثمار", "نوع الأصل أو الموقع", "المساحة (م²)",
             "القيمة الاستثمارية", "العملة", "مدة العقد (سنة)", "تاريخ النشر", "آخر موعد للتقديم",
-            "الحالة", "الرقم المرجعي الرسمي", "معرّفات المصدر التقنية", "المصدر الرئيسي", "عدد المصادر",
+            "الحالة", "الرقم المرجعي الرسمي", "المصدر الرئيسي", "عدد المصادر",
             "المصادر", "رابط الفرصة", "الدولة", "المنطقة", "المحافظة", "المدينة / الموقع", "الحي",
             "حالة الموقع الجغرافي"]
         assert csv_rows[1][0] == "فرصة دفعة 0"

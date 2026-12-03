@@ -262,7 +262,8 @@ def test_no_font_size_below_14px_outside_the_token_scale():
 
 def test_area_is_rendered_as_number_then_arabic_unit():
     assert "function areaMarkup(item)" in APP_JS and '<bdi dir="ltr">' in APP_JS
-    assert "function areaText(item)" in APP_JS and "⁦" in APP_JS
+    # Invisible bidi isolate characters are no longer embedded in text (they leaked into copied values).
+    assert "function areaText(item)" in APP_JS and "⁦" not in APP_JS and "⁩" not in APP_JS
     assert 'm2|م²' in APP_JS or "m²|m2|م²|م2" in APP_JS
     assert "m² " not in APP_JS.replace("m²|m2", "")          # no Latin unit rendered before the number
     assert '${Number(item.area).toLocaleString("en-US")} ${safe(item.area_unit' not in APP_JS

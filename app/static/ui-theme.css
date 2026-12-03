@@ -629,6 +629,8 @@ a.ov-click:hover, button.ov-click:hover { background: rgba(195,152,83,.08); }
 .ov-legend-link { padding: 6px 28px 6px 12px; }
 .ov-arrow { inset-block-start: 50%; transform: translateY(-50%); inset-inline-end: 10px; }
 .ov-row-button .ov-arrow { inset-block-start: 50%; }
+/* The arrow is absolutely positioned: its tile or row must be the containing block, or it floats to the page edge. */
+.ov-tile, .ov-row, .ov-row-button, .ov-click { position: relative; }
 
 /* ---- Al-Ahsa entity map (overview hero) and the split bar (D6). Tokens only for type; brand colours via tokens. */
 .map-hero { position: relative; margin: 0 0 14px; padding: 18px 20px 16px; border: 1px solid var(--ui-line); border-radius: 14px;

@@ -1,3 +1,4 @@
+import secrets
 from datetime import datetime, timezone
 
 from sqlalchemy import create_engine
@@ -359,7 +360,11 @@ def test_health_metrics_and_streamed_exports(monkeypatch):
     try:
         assert client.get("/health/live").json()["status"]=="ok"
         assert client.get("/health/ready").json()["status"]=="ready"
-        assert "api_requests_total" in client.get("/metrics").text
+        # /metrics is not public: it needs an admin session or the configured admin token.
+        assert client.get("/metrics").status_code==401
+        scrape_value=secrets.token_urlsafe(16)
+        monkeypatch.setenv("ADMIN_TOKEN",scrape_value)
+        assert "api_requests_total" in client.get("/metrics",headers={"X-Admin-Token":scrape_value}).text
         assert client.get("/api/export.csv").status_code==200
         assert client.get("/api/export.xlsx").status_code==200
         assert main.spreadsheet_safe("=1+1")=="'=1+1"

@@ -941,7 +941,9 @@ async def security_and_correlation(request:Request,call_next):
         protected=request.url.path.startswith("/api/admin/") and request.method in ("POST","PATCH","PUT","DELETE") or request.url.path.startswith("/api/export.")
         if protected:
             address=request.client.host if request.client else "unknown"
-            if not allow_rate(f"{address}:{request.url.path}",20 if request.url.path.startswith("/api/export.") else 40,60):
+            # Signed-in users are counted per account, so several people (or QA roles) behind one address do not share a bucket.
+            subject=f"user:{identity['id']}" if identity and identity.get("id") else f"ip:{address}"
+            if not allow_rate(f"{subject}:{request.url.path}",120 if request.url.path.startswith("/api/export.") else 40,60):
                 status=429
                 return Response(content='{"detail":"Rate limit exceeded"}',media_type="application/json",status_code=429)
         response=await call_next(request);status=response.status_code
@@ -982,8 +984,8 @@ def admin_auth(token:str|None):
                      or path=="/api/admin/validation-report"
                      or path in ("/api/admin/location-reviews","/api/admin/conflicts","/api/admin/duplicates")
                      or any(part in path for part in ("/location-reviews/","/conflicts/","/duplicates/")))
+        # Analysts read and decide reviews; viewers have no /api/admin access at all (server-side, not just hidden in the UI).
         if identity.get("role")=="analyst" and review_path: return identity
-        if identity.get("role")=="viewer" and request_context.get().get("method")=="GET" and review_path: return identity
         raise HTTPException(403,"Insufficient permissions")
     if protected: raise HTTPException(401,"Authentication required")
     expected=os.getenv("ADMIN_TOKEN","")
@@ -1326,7 +1328,7 @@ def disable_user(user_id:int,confirm:bool=Query(False),x_admin_token:str|None=He
 @app.post("/api/auth/login")
 def login(payload:LoginPayload,request:Request,response:Response):
     address=request.client.host if request.client else "unknown"
-    if not allow_login_attempt(f"{address}:{payload.email.lower()}"): raise HTTPException(429,"Too many login attempts")
+    if not allow_login_attempt(f"{address}:{payload.email.lower()}"): raise HTTPException(429,"محاولات كثيرة، حاول بعد دقائق.")
     with SessionLocal() as db:
         user=db.scalar(select(User).where(User.email==payload.email.lower()))
         now=utcnow()
@@ -1473,7 +1475,18 @@ def health_ready():
     return Response(content=json.dumps({"status":"ready" if ready else "not_ready","checks":checks,**payload}),media_type="application/json",status_code=200 if ready else 503)
 
 @app.get("/metrics")
-def metrics():
+def metrics(x_admin_token:str|None=Header(default=None)):
+    """Process counters. Admin session or the configured ADMIN_TOKEN header only (scrapers send X-Admin-Token).
+
+    Loopback is deliberately not trusted here: the API sits behind a reverse proxy, so proxied public
+    requests can also arrive from a loopback address.
+    """
+    identity=request_context.get().get("user")
+    if not (identity and identity.get("role")=="admin"):
+        expected=os.getenv("ADMIN_TOKEN","")
+        if not (expected and x_admin_token==expected):
+            if identity: raise HTTPException(403,"Insufficient permissions")
+            raise HTTPException(401,"Authentication required")
     lines=["# HELP api_requests_total Requests served by this API process.","# TYPE api_requests_total counter",f"api_requests_total {_request_count}","# HELP api_errors_total Error responses served by this API process.","# TYPE api_errors_total counter",f"api_errors_total {_request_errors}","# HELP api_request_duration_seconds_sum Total request duration in seconds.","# TYPE api_request_duration_seconds_sum counter",f"api_request_duration_seconds_sum {_request_seconds:.6f}"]
     return Response("\n".join(lines)+"\n",media_type="text/plain; version=0.0.4")
 
@@ -1542,6 +1555,11 @@ def system_status(x_admin_token:str|None=Header(default=None)):
         except Exception:result["last_backup"]=None
     return result
 
+def _utc_aware(value):
+    """Naive values (SQLite) are UTC by convention; aware values are converted to UTC."""
+    if value is None: return None
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
 @app.get("/api/admin/schedules")
 def schedules(x_admin_token:str|None=Header(default=None)):
     admin_auth(x_admin_token)
@@ -1550,10 +1568,12 @@ def schedules(x_admin_token:str|None=Header(default=None)):
         for source in db.scalars(select(Source).order_by(Source.priority)).all():
             interval=max(15,source.polling_frequency_minutes or 60)
             latest=db.scalar(select(SyncJob).where(SyncJob.source_id==source.id).order_by(SyncJob.id.desc()).limit(1))
-            success=source.last_successful_sync
-            next_run=(source.last_attempted_sync or now)+timedelta(minutes=interval)
+            # SQLite returns naive datetimes, PostgreSQL aware ones: compare only aware UTC values.
+            success=_utc_aware(source.last_successful_sync)
+            attempted=_utc_aware(source.last_attempted_sync)
+            next_run=(attempted or now)+timedelta(minutes=interval)
             stale=bool(success and (now-success).total_seconds()>2*interval*60)
-            result.append({"source_key":source.source_key,"enabled":source.enabled,"interval_minutes":interval,"last_run":dt(source.last_attempted_sync),"last_success":dt(success),"next_run":dt(next_run),"current_job":latest.id if latest and latest.job_state in ("QUEUED","RUNNING","RETRYING") else None,"last_job_state":latest.job_state if latest else None,"health":"STALE" if stale else source.technical_health})
+            result.append({"source_key":source.source_key,"enabled":source.enabled,"interval_minutes":interval,"last_run":dt(attempted),"last_success":dt(success),"next_run":dt(next_run),"current_job":latest.id if latest and latest.job_state in ("QUEUED","RUNNING","RETRYING") else None,"last_job_state":latest.job_state if latest else None,"health":"STALE" if stale else source.technical_health})
         paused=db.scalar(select(SystemSetting).where(SystemSetting.key=="pause_all_scheduled_syncs"))
         maintenance=db.scalar(select(SystemSetting).where(SystemSetting.key=="maintenance_mode"))
         return {"paused":bool(paused and paused.value=="true"),"maintenance_mode":bool(maintenance and maintenance.value=="true"),"sources":result}
@@ -1741,7 +1761,11 @@ def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activit
         global_total=db.scalar(select(func.count(Opportunity.id)).where(Opportunity.merged_into_id.is_(None),_archive_visibility_condition())) or 0
         total=db.scalar(select(func.count(Opportunity.id)).where(*conditions)) or 0
         active=db.scalar(select(func.count(Opportunity.id)).where(*conditions,_available())) or 0
-        historical=db.scalar(select(func.count(Opportunity.id)).where(*conditions,Opportunity.status.in_(HISTORICAL_STATUSES))) or 0
+        # Historical = non-merged Masters in a historical status. The default current-view scope would hide them all,
+        # so this count uses the same filters without that scope (the same definition as /api/filters historical_count).
+        historical_conditions=[Opportunity.merged_into_id.is_(None),*_opportunity_filter_conditions(db,status_scope_all=True,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,owner=owner,source=source,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)[1:]]
+        if period_start: historical_conditions.append(Opportunity.first_seen_at>=period_start)
+        historical=db.scalar(select(func.count(Opportunity.id)).where(*historical_conditions,Opportunity.status.in_(HISTORICAL_STATUSES))) or 0
         recent_start=now-timedelta(days=30)
         new_30d=db.scalar(select(func.count(Opportunity.id)).where(*conditions,Opportunity.first_seen_at>=recent_start)) or 0
         source_count=db.scalar(select(func.count(func.distinct(SourceOpportunity.source_id))).join(Source,Source.id==SourceOpportunity.source_id).where(SourceOpportunity.master_opportunity_id.in_(master_ids))) or 0
@@ -1920,7 +1944,7 @@ def opportunities(q:str="",sector:str="",sector_values:str="",activity:str="",su
             item=opp_json(row,_opportunity_geography(db,row,pending,source_locations))
             item["booklet"]=booklets.get(row.id)
             item["previously_listed"]=row.id in relisted_ids
-            items.append(item)
+            items.append(item if requester_sees_internal_detail() else investor_opportunity(item))
         return {"items":items,"total":count,"limit":limit,"offset":offset,**_archive_basis()}
 
 def _published_booklet_rows():
@@ -2349,7 +2373,7 @@ def opportunity_detail(opportunity_id:int):
                 if c.changed_field == "opportunity_type" else canonical_value("investment_model", c.new_value) if c.changed_field in {"investment_model", "investment_model_source_projection"} else _business_history_value(c.new_value),
             "date": dt(c.detected_at),
         } for c in changes if c.changed_field != "investment_model_source_projection"]
-        return data
+        return data if requester_sees_internal_detail() else investor_opportunity(data)
 
 @app.get("/api/sources")
 def sources(request:Request, scope:str="al_ahsa"):
@@ -3726,6 +3750,12 @@ def resolve_qualification_review(review_id:int,action:str,payload:ReviewDecision
 @app.get("/api/export.csv")
 def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str=""):
     headers=["اسم الفرصة","الجهة المالكة","القطاع","النشاط","النشاط الفرعي","القطاع الفرعي","نوع الفرصة","المدينة","الحي / الموقع","المواقع التفصيلية","مرحلة المشروع","نموذج الاستثمار","نوع الأصل أو الموقع","المساحة (م²)","القيمة الاستثمارية","العملة","مدة العقد (سنة)","تاريخ النشر","آخر موعد للتقديم","الحالة","الرقم المرجعي الرسمي","معرّفات المصدر التقنية","المصدر الرئيسي","عدد المصادر","المصادر","رابط الفرصة","الدولة","المنطقة","المحافظة","المدينة / الموقع","الحي","حالة الموقع الجغرافي"]
+    # Technical source ids are internal: investors and viewers get the export without that column (decided here, not in the lazy generator).
+    internal=requester_sees_internal_detail()
+    technical_column=headers.index("معرّفات المصدر التقنية")
+    if not internal: headers=headers[:technical_column]+headers[technical_column+1:]
+    def public_row(values):
+        return values if internal else values[:technical_column]+values[technical_column+1:]
     def generate():
         with SessionLocal() as db:
             conditions=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,source=source,owner=owner,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
@@ -3766,7 +3796,7 @@ def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_a
                 source_link=resolve_preferred_source_link(o.source_records)
                 source_external_ids=" | ".join(r.source_opportunity_id if ":" in r.source_opportunity_id else f"{r.source.source_key}:{r.source_opportunity_id}" for r in o.source_records)
                 values=[o.title_ar,canonical_value("owner",o.opportunity_owner),canonical_value("sector",o.sector),canonical_value("activity",o.activity),canonical_value("sub_activity",o.sub_activity),o.subsector,canonical_value("opportunity_type",o.opportunity_type),safe_city,safe_location,details["locations"],details["stages"],canonical_value("investment_model",o.investment_model),asset_facility_type_display(o),o.land_area_sqm,o.investment_value,o.currency if o.investment_value is not None else None,o.contract_duration_years,o.publication_date,o.submission_deadline,canonical_value("status",o.status),o.reference_number,source_external_ids,canonical_value("publication_platform",o.primary_publication_platform),len(o.source_records)," | ".join(r.source.source_name_ar for r in o.source_records),source_link.get("url") or "",geo.get("country"),geo.get("region"),geo.get("governorate"),geo.get("display_location"),geo.get("district"),geo.get("status_ar")]
-                chunk=io.StringIO();csv.writer(chunk).writerow([spreadsheet_safe(v) for v in values]);yield chunk.getvalue()
+                chunk=io.StringIO();csv.writer(chunk).writerow([spreadsheet_safe(v) for v in public_row(values)]);yield chunk.getvalue()
     return StreamingResponse(generate(),media_type="text/csv; charset=utf-8",headers={"Content-Disposition":"attachment; filename=al-ahsa-opportunities.csv"})
 
 @app.get("/api/executive")
@@ -3866,6 +3896,7 @@ def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_
     export_directory=None
     output_fd=None
     response_owns_slot=False
+    internal_export=requester_sees_internal_detail()
     try:
         with SessionLocal() as db:
             if db.get_bind().dialect.name == "postgresql":
@@ -3923,7 +3954,8 @@ def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_
                     LimitedFileWriter(output_file),export_rows(),opportunity_count,
                     source_fact_summary,spreadsheet_safe,generated_at,canonicalize=canonical_value,
                     geography_for=lambda opportunity:getattr(opportunity,"_xlsx_export_geography",{}),
-                    applied_filters_text=applied_text,scratch_directory=export_directory)
+                    applied_filters_text=applied_text,scratch_directory=export_directory,
+                    include_source_ids=internal_export)
 
         filename=f"فرص_الأحساء_{generated_at.date().isoformat()}.xlsx"
         disposition=f"attachment; filename=al-ahsa-opportunities-{generated_at.date().isoformat()}.xlsx; filename*=UTF-8''{quote(filename)}"
@@ -4038,6 +4070,33 @@ def deadline_label_for(kind,deadline,status):
     if kind=="open": return OPEN_NO_DEADLINE_TEXT
     if status in ACTIVE_OPPORTUNITY_STATUSES and kind=="tender": return UNDATED_TEXT
     return UNVERIFIED_DEADLINE_TEXT
+
+# ---- Investor-facing projection -------------------------------------------------
+# Anonymous visitors and viewers get this projection from the server: no source record
+# ids, provider references, raw source fields, change log, review or quality data.
+# Admin and analyst payloads keep the full shape. Enforced here, not only in the UI.
+INVESTOR_HIDDEN_OPPORTUNITY_FIELDS = {"owner_source","source_facts","confidence","changes","reason","review","evidence"}
+INVESTOR_SOURCE_FIELDS = ("name","publication_platform","publishing_entity","source_operator","url","canonical_status","opportunity_locations")
+INVESTOR_DOCUMENT_HIDDEN = {"source_id","source_key","source_opportunity_id","provider_opportunity_reference","master_opportunity_id"}
+INVESTOR_PAGE_HIDDEN = {"source_id","source_key","source_opportunity_id","provider_opportunity_reference"}
+INTERNAL_ROLES = ("admin","analyst")
+
+def requester_sees_internal_detail() -> bool:
+    """True only for an authenticated admin or analyst (the request context is set by the middleware)."""
+    return ((request_context.get().get("user") or {}).get("role")) in INTERNAL_ROLES
+
+def investor_opportunity(data: dict) -> dict:
+    """Investor projection of one Master payload (list item or detail)."""
+    public = {key: value for key, value in data.items() if key not in INVESTOR_HIDDEN_OPPORTUNITY_FIELDS}
+    public["sources"] = [{key: source.get(key) for key in INVESTOR_SOURCE_FIELDS} for source in data.get("sources", [])]
+    geography = data.get("geography")
+    if isinstance(geography, dict):
+        public["geography"] = {key: value for key, value in geography.items() if key not in {"reason","evidence","review_reason","source_location_values"}}
+    if "documents" in data:
+        public["documents"] = [{key: value for key, value in doc.items() if key not in INVESTOR_DOCUMENT_HIDDEN} for doc in data["documents"]]
+    if "document_source_pages" in data:
+        public["document_source_pages"] = [{key: value for key, value in page.items() if key not in INVESTOR_PAGE_HIDDEN} for page in data["document_source_pages"]]
+    return public
 
 def opp_json(o, geography=None):
     from .entity_resolution import lifecycle_status
