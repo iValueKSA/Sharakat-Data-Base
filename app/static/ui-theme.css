@@ -824,3 +824,28 @@ a.ov-click:hover, button.ov-click:hover { background: rgba(195,152,83,.08); }
 #view-review details.review-tech { margin-top: 8px; border-top: 1px dashed var(--ui-line); padding-top: 8px; }
 #view-review details.review-tech > summary { cursor: pointer; color: var(--ui-muted); font-size: var(--fs-caption); }
 #view-review details.review-tech small { display: block; color: var(--ui-muted); font-size: var(--fs-caption); margin: 6px 0; }
+
+/* Review filters (dark theme, AA contrast): same control style as the opportunities filters. */
+#view-review .review-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); gap: 12px; align-items: end; padding: 14px 16px; background: var(--ui-raised); border-radius: 14px; }
+#view-review .review-filters > label, #view-review .review-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; color: var(--ui-muted); font-size: var(--fs-caption); line-height: 1.3; }
+#view-review .review-field-label { color: var(--ui-muted); font-size: var(--fs-caption); }
+#view-review .review-field-help { color: var(--ui-muted); font-size: var(--fs-caption); line-height: 1.4; }
+#view-review .review-filters select, #view-review .review-filters input { height: 42px; width: 100%; min-width: 0; padding: 0 10px; border: 1px solid #475569; border-radius: 8px; background: #0b0d15; color: var(--ui-text); font: inherit; font-size: var(--fs-label); }
+#view-review .review-filters input::placeholder { color: var(--ui-muted); opacity: 1; }
+#view-review .review-filters option { background: #0b0d15; color: var(--ui-text); }
+#view-review .review-filters select:focus-visible, #view-review .review-filters input:focus-visible { outline: 2px solid var(--ui-indigo); outline-offset: 2px; }
+#view-review .review-age-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+/* Split bar (available opportunities): one continuous track; outer ends rounded by the track, no inner gap. */
+.ov-split { display: flex; height: 26px; border-radius: 999px; overflow: hidden; background: rgba(148,163,184,.15); }
+.ov-seg { display: block; height: 100%; min-width: 0; flex: 0 0 auto; border: 0; }
+.ov-seg-tender { background: #378aa4; }
+.ov-seg-open { background: var(--brand-gold); }
+.ov-split > a:hover { filter: brightness(1.12); }
+.ov-legend { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ov-legend .ov-legend-item { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid transparent; border-radius: 10px; color: #dbe2ed; font-size: var(--fs-label); text-decoration: none; background: transparent; }
+.ov-legend .ov-legend-item:hover { background: rgba(148,163,184,.1); border-color: rgba(148,163,184,.25); }
+.ov-legend .ov-legend-item:focus-visible { outline: 2px solid var(--ui-indigo); outline-offset: 2px; }
+.ov-legend .ov-legend-item b { font-size: var(--fs-body); color: var(--brand-gold); }
+.ov-legend .ov-legend-share { color: var(--ui-muted); }
+.ov-legend .ov-dot-open { background: var(--brand-gold); }
+.ov-legend .ov-dot-tender { background: #378aa4; }
