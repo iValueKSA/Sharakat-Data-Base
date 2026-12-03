@@ -253,3 +253,9 @@ td small{font-size:var(--font-size-caption)}.detail-head h2{font-size:var(--fs-t
 
 /* Source card timestamps stay on one line (the AM/PM marker must not wrap alone). */
 .source-meta b[dir="ltr"]{white-space:nowrap}
+
+/* Re-listing (سبق طرحها): toggle in the opportunities filter bar and a badge on cards and in the detail. */
+.relist-toggle{display:inline-flex;align-items:center;gap:.35rem;padding:.35rem .6rem;border:1px solid #cfd6df;border-radius:8px;font-size:.9rem;cursor:pointer;white-space:nowrap}
+.relist-toggle input{margin:0}
+.relist-count{color:#64748b;font-variant-numeric:tabular-nums}
+.relist-badge{background:#fff4e5;color:#8a4b00;border:1px solid #f5c98a}

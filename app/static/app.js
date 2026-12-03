@@ -496,10 +496,54 @@ function restoreFilterValue(select, value, dimension) {
   const match = [...select.options].find(option => spelled(option.value) === spelled(value) || spelled(option.textContent) === spelled(value));
   if (match) select.value = match.value;
 }
-function fillSelect(id, values, defaultLabel, labelFn = value => value, valueFn = value => value) {
-  const select = $(id), current = select.value;
-  select.innerHTML = `<option value="">${safe(defaultLabel)}</option>` + values.map(item => `<option value="${safe(valueFn(item))}">${safe(labelFn(item))}</option>`).join("");
+const OPTION_LAST_LABELS = ["غير محدد", "أخرى", "غير مصنف"];
+// One option per label, with its count; options with no displayed Master are not offered (see /api/filters).
+function optionRows(values, labelFn, valueFn, counts = null, countKeyFn = labelFn) {
+  const seen = new Set(), rows = [];
+  for (const item of values || []) {
+    const label = String(labelFn(item) ?? "").trim(), value = String(valueFn(item) ?? "");
+    if (!label || label === "قيمة مفقودة" || seen.has(label)) continue;
+    const count = counts ? counts[String(countKeyFn(item))] : undefined;
+    if (count !== undefined && count <= 0) continue;
+    seen.add(label); rows.push({ label, value, count });
+  }
+  return rows.sort((a, b) => (OPTION_LAST_LABELS.includes(a.label) - OPTION_LAST_LABELS.includes(b.label))
+    || ((b.count ?? 0) - (a.count ?? 0)) || a.label.localeCompare(b.label, "ar"));
+}
+function fillSelect(id, values, defaultLabel, labelFn = value => value, valueFn = value => value, counts = null, countKeyFn = labelFn) {
+  const select = $(id), current = select.value, rows = optionRows(values, labelFn, valueFn, counts, countKeyFn);
+  select.innerHTML = `<option value="">${safe(defaultLabel)}</option>` + rows.map(row => `<option value="${safe(row.value)}">${safe(row.count === undefined ? row.label : `${row.label} (${formatIntegerLatin(row.count)})`)}</option>`).join("");
+  // An empty filter is hidden (the subsector filter, for example, while no displayed Master has a subsector).
+  select.hidden = rows.length === 0; select.style.display = rows.length === 0 ? "none" : "";
   if ([...select.options].some(option => option.value === current)) select.value = current;
+}
+function statusRowsFor(payload) {
+  const admin = ["admin", "analyst"].includes(state.user?.role);
+  return (admin ? payload.status_options?.admin : payload.status_options?.public) || [];
+}
+function fillStatusFilter() {
+  const payload = state.filtersPayload; if (!payload) return;
+  const rows = statusRowsFor(payload), counts = Object.fromEntries(rows.map(row => [row.label, row.count]));
+  fillSelect("statusFilter", rows.map(row => row.label), "كل الحالات", value => value, value => value, counts);
+}
+// Static options (kind, booklet, archive) show their count and disappear when they match nothing.
+function applyStaticCounts(payload) {
+  const admin = ["admin", "analyst"].includes(state.user?.role), counts = payload.option_counts || {};
+  const apply = (id, countFor) => {
+    for (const option of $(id).options) {
+      if (!option.value) continue;
+      option.dataset.base ??= option.textContent.replace(/ \(.*\)$/, "");
+      const count = countFor(option.value);
+      option.textContent = count === undefined ? option.dataset.base : `${option.dataset.base} (${formatIntegerLatin(count)})`;
+      option.hidden = count !== undefined && count <= 0;
+    }
+  };
+  apply("kindFilter", value => counts.kinds?.[value]);
+  apply("bookletFilter", value => counts.booklets?.[value]);
+  apply("archiveFilter", value => value === "" ? undefined : payload.archive_counts?.[value]);
+  $("lifecycleFilter").style.display = admin ? "" : "none";
+  $("relistedCount").textContent = payload.relisted_count ? `(${formatIntegerLatin(payload.relisted_count)})` : "";
+  $("relistedFilter").closest(".relist-toggle").hidden = !payload.relisted_count;
 }
 // The analysis follows the list tab: the same controls, the same API parameters, the same archive view.
 const ANALYSIS_FILTERS = [["q", "searchInput"], ["sector", "sectorFilter"], ["activity", "activityFilter"], ["sub_activity", "subActivityFilter"],
@@ -583,10 +627,19 @@ async function loadOpportunities() {
     if (!state.filtersLoaded) {
       const filters = await api("/api/filters");
       state.filterOptionIds = filters.option_ids || state.filterOptionIds;
-      fillSelect("sectorFilter", filters.sectors, "كل القطاعات", sectorLabel, label => optionId("sectors", label)); fillSelect("activityFilter", filters.activities || [], "كل الأنشطة", value => value, label => optionId("activities", label)); fillSelect("subActivityFilter", filters.sub_activities || [], "كل الأنشطة الفرعية", value => value, label => optionId("sub_activities", label)); fillSelect("subsectorFilter", filters.subsectors || [], "كل القطاعات الفرعية", value => value, label => optionId("subsectors", label));
-      fillSelect("statusFilter", filters.statuses, "كل الحالات", statusLabel, label => optionId("statuses", label));
-      fillSelect("ownerFilter", filters.owners, "كل الجهات", ownerLabel, label => optionId("owners", label)); fillSelect("sourceFilter", filters.sources, "كل المصادر", item => item.name, item => item.key); fillSelect("typeFilter", filters.types, "كل الأنواع", opportunityTypeLabel, label => optionId("types", label)); fillSelect("investmentModelFilter", filters.investment_models || [], "كل نماذج الاستثمار", value => value, label => optionId("investment_models", label)); fillSelect("assetFacilityTypeFilter", filters.asset_facility_types || [], "كل أنواع الأصول والمواقع", value => value, label => optionId("asset_facility_types", label)); state.filtersLoaded = true;
+      state.filtersPayload = filters; const counts = filters.option_counts || {};
+      fillSelect("sectorFilter", filters.sectors, "كل القطاعات", sectorLabel, label => optionId("sectors", label), counts.sectors);
+      fillSelect("activityFilter", filters.activities || [], "كل الأنشطة", value => value, label => optionId("activities", label), counts.activities);
+      fillSelect("subActivityFilter", filters.sub_activities || [], "كل الأنشطة الفرعية", value => value, label => optionId("sub_activities", label), counts.sub_activities);
+      fillSelect("subsectorFilter", filters.subsectors || [], "كل القطاعات الفرعية", value => value, label => optionId("subsectors", label), counts.subsectors);
+      fillSelect("ownerFilter", filters.owners, "كل الجهات", ownerLabel, label => optionId("owners", label), counts.owners);
+      fillSelect("sourceFilter", filters.sources, "كل المصادر", item => item.name, item => item.key, counts.sources, item => item.key);
+      fillSelect("typeFilter", filters.types, "كل الأنواع", opportunityTypeLabel, label => optionId("types", label), counts.types);
+      fillSelect("investmentModelFilter", filters.investment_models || [], "كل نماذج الاستثمار", value => value, label => optionId("investment_models", label), counts.investment_models);
+      fillSelect("assetFacilityTypeFilter", filters.asset_facility_types || [], "كل أنواع الأصول والمواقع", value => value, label => optionId("asset_facility_types", label), counts.asset_facility_types);
+      state.filtersLoaded = true;
     }
+    if (state.filtersPayload) { fillStatusFilter(); applyStaticCounts(state.filtersPayload); }
     if (!state.tableGeo && window.NationalGeographyUI) state.tableGeo = await window.NationalGeographyUI.init("table", () => { state.opportunityPage = 0; updateOpportunityUrl(); loadOpportunities(); });
     if (!state.opportunityFiltersInitialized) {
       const params = new URLSearchParams(location.search);
@@ -595,6 +648,7 @@ async function loadOpportunities() {
         const groupedSector = new Option("أخرى (تشمل بقية القطاعات)", aggregatedOtherSectorValue);
         $("sectorFilter").add(groupedSector); $("sectorFilter").value = aggregatedOtherSectorValue;
       }
+      if (params.get("relisted") === "1") $("relistedFilter").checked = true;
       if (params.has("lifecycle")) $("lifecycleFilter").value = params.get("lifecycle");
       if (["recent", "archive"].includes(params.get("archive"))) $("archiveFilter").value = params.get("archive");
       if (params.has("kind") && [...$("kindFilter").options].some(option => option.value === params.get("kind"))) $("kindFilter").value = params.get("kind");
@@ -607,6 +661,7 @@ async function loadOpportunities() {
     const params = new URLSearchParams(location.search); state.sortBy = params.get("sort_by") || ""; state.sortOrder = params.get("sort_order") === "asc" ? "asc" : "desc";
     document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button=>{const active=button.dataset.sortKey===state.sortBy;button.textContent=button.dataset.sortLabel+(active?` ${state.sortOrder==="asc"?"↑":"↓"}`:"");button.toggleAttribute("aria-sort",active);if(active)button.setAttribute("aria-sort",state.sortOrder==="asc"?"ascending":"descending");});
     const query = new URLSearchParams({ q: $("searchInput").value, sector: sectorValue, activity: $("activityFilter").value, sub_activity: $("subActivityFilter").value, subsector: $("subsectorFilter").value, status: $("statusFilter").value, owner: $("ownerFilter").value, source: $("sourceFilter").value, opportunity_type: $("typeFilter").value, investment_model: $("investmentModelFilter").value, asset_facility_type: $("assetFacilityTypeFilter").value, lifecycle: $("lifecycleFilter").value, archive: $("archiveFilter").value, kind: $("kindFilter").value, booklet: $("bookletFilter").value, limit: String(pageSize), offset: String(state.opportunityPage * pageSize) });
+    if ($("relistedFilter").checked) query.set("relisted", "1");
     if (state.sortBy) { query.set("sort_by", state.sortBy); query.set("sort_order", state.sortOrder); }
     if (state.tableGeo?.enabled) for (const [key, value] of Object.entries(state.tableGeo.read())) if (value) query.set(key, value);
     const urlParams = new URLSearchParams(location.search); for (const key of ["deadline_after","deadline_before","deadline_status","created_after","created_before","period","map_ids","sector_values"]) if (urlParams.has(key)) query.set(key,urlParams.get(key));
@@ -627,7 +682,7 @@ async function loadOpportunities() {
       return `<article class="opportunity-card" role="listitem" data-opportunity-card="${safe(item.id)}">
         <div class="opportunity-sector-icon" aria-hidden="true">${sectorIconMarkup(item.sector)}</div>
         <div class="opportunity-card-main">
-          <header class="opportunity-card-heading"><div class="opportunity-card-title" data-column="opportunity"><h3>${title}</h3><small>${safe(item.reference || item.canonical_id || "—")}</small>${geographyStatusMarkup(item)}${kindBadgeMarkup(item)}${bookletBadgeMarkup(item.booklet)}</div><span class="tag opportunity-sector-tag" data-column="sector">${safe(sector)}</span></header>
+          <header class="opportunity-card-heading"><div class="opportunity-card-title" data-column="opportunity"><h3>${title}</h3><small>${safe(item.reference || item.canonical_id || "—")}</small>${geographyStatusMarkup(item)}${kindBadgeMarkup(item)}${item.previously_listed ? '<span class="tag relist-badge">سبق طرحها</span>' : ""}${bookletBadgeMarkup(item.booklet)}</div><span class="tag opportunity-sector-tag" data-column="sector">${safe(sector)}</span></header>
           <div class="opportunity-card-fields">
             ${field("owner","الجهة المالكة",safe(item.owner ? ownerLabel(item.owner) : "—"))}
             ${field("activity","النشاط",safe(item.activity || "غير محدد"))}
@@ -642,7 +697,7 @@ async function loadOpportunities() {
         <div class="opportunity-card-action" data-column="action"><button type="button" class="row-action" data-detail="${safe(item.id)}" aria-label="عرض تفاصيل: ${title}">عرض التفاصيل <span aria-hidden="true">↗</span></button></div>
       </article>`;
     }).join(""); bindDetailButtons();
-    $("activeFilters").innerHTML = [$("searchInput").value && `بحث: ${safe($("searchInput").value)}`, state.tableGeo?.enabled && state.tableGeo.selectedLabel?.() && `المنطقة: ${safe(state.tableGeo.selectedLabel())}`, state.tableGeo?.enabled && state.tableGeo.selectedGovernorateLabel?.() && `المحافظة: ${safe(state.tableGeo.selectedGovernorateLabel())}`, groupedSectorActive ? "القطاع: أخرى (تشمل بقية القطاعات)" : $("sectorFilter").value && safe($("sectorFilter").selectedOptions[0]?.textContent), $("activityFilter").value && safe($("activityFilter").selectedOptions[0]?.textContent), $("subActivityFilter").value && safe($("subActivityFilter").selectedOptions[0]?.textContent), $("subsectorFilter").value && safe($("subsectorFilter").selectedOptions[0]?.textContent), $("statusFilter").value && safe($("statusFilter").selectedOptions[0]?.textContent), $("lifecycleFilter").value && safe($("lifecycleFilter").selectedOptions[0]?.textContent), $("bookletFilter").value && safe($("bookletFilter").selectedOptions[0]?.textContent), $("ownerFilter").value && safe($("ownerFilter").selectedOptions[0]?.textContent), $("sourceFilter").value && safe($("sourceFilter").selectedOptions[0]?.textContent), $("typeFilter").value && safe($("typeFilter").selectedOptions[0]?.textContent), $("investmentModelFilter").value && safe($("investmentModelFilter").selectedOptions[0]?.textContent), $("assetFacilityTypeFilter").value && safe($("assetFacilityTypeFilter").selectedOptions[0]?.textContent), urlParams.get("period") && `الفترة: ${safe(urlParams.get("period"))}`, urlParams.get("deadline_after") && `موعد من ${safe(urlParams.get("deadline_after"))}`, urlParams.get("deadline_before") && `موعد حتى ${safe(urlParams.get("deadline_before"))}`, urlParams.get("deadline_status") === "without_reliable_deadline" && "الموعد: بدون موعد محدد"].filter(Boolean).map(value => `<span class="filter-chip">${value}</span>`).join("");
+    $("activeFilters").innerHTML = [$("relistedFilter").checked && "سبق طرحها", $("searchInput").value && `بحث: ${safe($("searchInput").value)}`, state.tableGeo?.enabled && state.tableGeo.selectedLabel?.() && `المنطقة: ${safe(state.tableGeo.selectedLabel())}`, state.tableGeo?.enabled && state.tableGeo.selectedGovernorateLabel?.() && `المحافظة: ${safe(state.tableGeo.selectedGovernorateLabel())}`, groupedSectorActive ? "القطاع: أخرى (تشمل بقية القطاعات)" : $("sectorFilter").value && safe($("sectorFilter").selectedOptions[0]?.textContent), $("activityFilter").value && safe($("activityFilter").selectedOptions[0]?.textContent), $("subActivityFilter").value && safe($("subActivityFilter").selectedOptions[0]?.textContent), $("subsectorFilter").value && safe($("subsectorFilter").selectedOptions[0]?.textContent), $("statusFilter").value && safe($("statusFilter").selectedOptions[0]?.textContent), $("lifecycleFilter").value && safe($("lifecycleFilter").selectedOptions[0]?.textContent), $("bookletFilter").value && safe($("bookletFilter").selectedOptions[0]?.textContent), $("ownerFilter").value && safe($("ownerFilter").selectedOptions[0]?.textContent), $("sourceFilter").value && safe($("sourceFilter").selectedOptions[0]?.textContent), $("typeFilter").value && safe($("typeFilter").selectedOptions[0]?.textContent), $("investmentModelFilter").value && safe($("investmentModelFilter").selectedOptions[0]?.textContent), $("assetFacilityTypeFilter").value && safe($("assetFacilityTypeFilter").selectedOptions[0]?.textContent), urlParams.get("period") && `الفترة: ${safe(urlParams.get("period"))}`, urlParams.get("deadline_after") && `موعد من ${safe(urlParams.get("deadline_after"))}`, urlParams.get("deadline_before") && `موعد حتى ${safe(urlParams.get("deadline_before"))}`, urlParams.get("deadline_status") === "without_reliable_deadline" && "الموعد: بدون موعد محدد"].filter(Boolean).map(value => `<span class="filter-chip">${value}</span>`).join("");
   } catch (error) { toast(error.message); }
 }
 
@@ -661,7 +716,7 @@ document.querySelectorAll('a[href="/api/export.xlsx"]').forEach(link => {
 });
 
 function healthClass(value) { const status = String(value || ""); return status === "HEALTHY" ? "healthy" : status.includes("WARNING") || ["PARSER_BROKEN", "RATE_LIMITED", "INCOMPLETE_COLLECTION_WARNING"].includes(status) ? "warning" : ["FAILED", "BLOCKED"].includes(status) ? "failed" : ""; }
-function statusLabel(value) { return ahdaStatusLabel(value); }
+function statusLabel(value) { return value === null || value === undefined || value === "" ? "متاحة" : ahdaStatusLabel(value); }
 window.AHDADisplayLabels = Object.freeze({ sector: sectorLabel, opportunity_type: opportunityTypeLabel, owner: ownerLabel, location: locationLabel, status: value => { const mapped = statusLabel(value); return /^[A-Za-z][A-Za-z0-9 _-]*$/.test(mapped) ? "قيمة عرض غير معتمدة" : mapped; }, coverage: value => { const mapped = coverageLabel(value); return /^[A-Za-z][A-Za-z0-9 _-]*$/.test(mapped) ? "تغطية غير محددة" : mapped; } });
 function sourceTypeLabel(value) { return ahdaLabel("source_type", value); }
 function sourceCoverageNote(source) { const notes = { modon: "لا يعرض الكتالوج العام جردًا حيًا كاملًا للإتاحة الاستثمارية في الأحساء. النتائج العامة المحدودة لا تعني عدم توفر أصول.", ncp: "يرصد النطاق العام أرشيف الأخبار الإنجليزي ومقالاته المرتبطة. لا يشمل خط المستثمرين الأوسع، وتعذّر استكمال آخر صفحة من الأرشيف العربي.", nhc: "تعرض الصفحات العامة فئات الاستثمار ومسارات التأهيل والتقديم، ولا تعرض جردًا حاليًا مفصلًا للأحساء. الخدمات التي تتطلب تسجيل دخول خارج النطاق.", pif: "يعرض المسار العام صفحات المنظومات، لكن سجل الشركات والفرص لا يمكن استعراضه حاليًا بطريقة عامة حتمية. لم يُستدعَ أي واجه API خاصة.", mwan: "يشمل الرصد المشروعات الاستثمارية المنشورة صراحة. لم تُثبت الفرص العامة المنشورة ارتباطًا بمحافظة الأحساء.", "waha-development": source.coverage_notes || "تعرض الصفحات العامة مجالات استثمار فقط، ولا تعرض فرصًا تفصيلية متاحة للجمهور." , furas: "يعرض المصدر الفرص المنشورة في القنوات الرسمية العامة ضمن صفحات الكتالوج المتاحة.", "alahsa-opportunities": "يعرض المصدر إعلانات الفرص المحلية المنشورة للأحساء.", ahda: "يشمل الرصد المحتوى العام المنشور ضمن نطاق المصدر المعتمد.", "invest-saudi": "يعتمد الرصد واجهة بيانات الفرص الرسمية المنشورة، وتُراجع المطابقة المكانية قبل القبول.", kfu: "يشمل الرصد إعلانات الاستثمار والتشغيل المنشورة من الجامعة." }; return notes[source.key] || source.coverage_notes || source.notes || "لا توجد ملاحظات منشورة."; }
@@ -1100,7 +1155,8 @@ async function showDetail(id) {
     const item = await api(`/api/opportunities/${id}`);
   const documentsMarkup = renderOpportunityDocuments(item);
   const relistNote = (item.relisted_from || []).map(prev => `<p class="relist-note">سبق طرحها (الموعد السابق: ${safe(prev.deadline || "غير محدد")}) · ${safe(prev.title)}</p>`).join("");
-  $("modalBody").innerHTML = `<div class="detail-head"><div class="eyebrow">${safe(item.canonical_id)}</div><h2 id="modalTitle">${safe(item.title)}</h2><p>الجهة المالكة: ${safe(item.owner || "غير محددة")} · الحالة الموحدة: ${safe(statusLabel(item.status))}</p>${relistNote}</div><div class="detail-grid">${[["القطاع حسب تصنيف الهيئة", item.sector], ["القطاع في المصدر", item.source_sector], ["النشاط", item.activity], ["النشاط الفرعي", item.sub_activity], ["نوع الفرصة", item.type], ["نموذج الاستثمار", item.investment_model], ["نوع الأصل أو الموقع", item.asset_facility_type || "غير محدد"], ["الدولة", item.geography?.country], ["المنطقة", item.geography?.region], ["المحافظة", item.geography?.governorate], ["المدينة / الموقع", item.geography?.locality || (item.geography?.confirmed ? item.geography?.governorate : item.geography?.status_ar)], ["الحي", item.geography?.district], ["حالة الموقع الجغرافي", item.geography?.status_ar], ["سبب المراجعة", item.geography?.reason], ["وصف الموقع", item.location], ["المساحة", item.area !== null && item.area !== undefined ? areaText(item) : null], ["القيمة الاستثمارية", item.investment_value !== null && item.investment_value !== undefined ? Number(item.investment_value).toLocaleString("en-US") + (item.currency ? " " + item.currency : "") : null], ["مدة العقد", item.duration !== null && item.duration !== undefined ? item.duration + " " + (item.duration_unit === "year" ? "سنة" : item.duration_unit) : null], ["آخر موعد للتقديم", item.deadline || "غير محدد"], ["الرقم المرجعي", item.reference], ["مستوى ثقة الموقع", Math.round((item.confidence || 0) * 100) + "٪"], ["عدد المصادر", item.source_count]].map(([label, value]) => `<div class="detail-field"><small>${label}</small><b>${safe(value === null || value === undefined || value === "" ? "غير منشور" : value)}</b></div>`).join("")}</div>${documentsMarkup}<div class="detail-sources"><h3>النشر حسب المصدر</h3>${(item.sources || []).map(source => `<article>${sourceAnnouncementMarkup(source)}<small class="source-location-evidence">جهة النشر: ${safe(source.publishing_entity || "غير محددة في سجل المصدر")} · مشغل المنصة: ${safe(source.source_operator || "غير محدد")}</small>${source.source_external_id ? `<small class="source-location-evidence">معرّف المصدر التقني: ${safe(source.source_external_id)}</small>` : ""}<small class="source-location-evidence">الحالة: ${safe(statusLabel(source.canonical_status))} · كما وردت في المصدر: ${safe(source.raw_status ? statusLabel(source.raw_status) : "غير محددة")}</small>${source.status_review_flags?.length ? `<small class="source-location-evidence">تنبيه مراجعة: ${safe(source.status_review_flags.map(flag => ahdaLabel("status_review_flag", flag)).join("، "))}</small>` : ""}${source.raw_location ? `<small class="source-location-evidence">الموقع كما ورد: ${safe(source.raw_location)}</small>` : ""}</article>`).join("") || "—"}</div><div class="detail-changes"><h3>سجل التغييرات</h3>${item.changes?.length ? item.changes.map(change => `<p>${safe(change.field)}: ${safe(change.before || "—")} ← ${safe(change.after || "—")} · ${date(change.date)}</p>`).join("") : "<p>لا توجد تغييرات مسجلة.</p>"}</div>`;
+  const relistBadge = (item.relisted_from || []).length ? '<span class="tag relist-badge">سبق طرحها</span>' : "";
+  $("modalBody").innerHTML = `<div class="detail-head">${relistBadge}<div class="eyebrow">${safe(item.canonical_id)}</div><h2 id="modalTitle">${safe(item.title)}</h2><p>الجهة المالكة: ${safe(item.owner || "غير محددة")} · الحالة الموحدة: ${safe(statusLabel(item.status))}</p>${relistNote}</div><div class="detail-grid">${[["القطاع حسب تصنيف الهيئة", item.sector], ["القطاع في المصدر", item.source_sector], ["النشاط", item.activity], ["النشاط الفرعي", item.sub_activity], ["نوع الفرصة", item.type], ["نموذج الاستثمار", item.investment_model], ["نوع الأصل أو الموقع", item.asset_facility_type || "غير محدد"], ["الدولة", item.geography?.country], ["المنطقة", item.geography?.region], ["المحافظة", item.geography?.governorate], ["المدينة / الموقع", item.geography?.locality || (item.geography?.confirmed ? item.geography?.governorate : item.geography?.status_ar)], ["الحي", item.geography?.district], ["حالة الموقع الجغرافي", item.geography?.status_ar], ["سبب المراجعة", item.geography?.reason], ["وصف الموقع", item.location], ["المساحة", item.area !== null && item.area !== undefined ? areaText(item) : null], ["القيمة الاستثمارية", item.investment_value !== null && item.investment_value !== undefined ? Number(item.investment_value).toLocaleString("en-US") + (item.currency ? " " + item.currency : "") : null], ["مدة العقد", item.duration !== null && item.duration !== undefined ? item.duration + " " + (item.duration_unit === "year" ? "سنة" : item.duration_unit) : null], ["آخر موعد للتقديم", item.deadline || "غير محدد"], ["الرقم المرجعي", item.reference], ["مستوى ثقة الموقع", Math.round((item.confidence || 0) * 100) + "٪"], ["عدد المصادر", item.source_count]].map(([label, value]) => `<div class="detail-field"><small>${label}</small><b>${safe(value === null || value === undefined || value === "" ? "غير منشور" : value)}</b></div>`).join("")}</div>${documentsMarkup}<div class="detail-sources"><h3>النشر حسب المصدر</h3>${(item.sources || []).map(source => `<article>${sourceAnnouncementMarkup(source)}<small class="source-location-evidence">جهة النشر: ${safe(source.publishing_entity || "غير محددة في سجل المصدر")} · مشغل المنصة: ${safe(source.source_operator || "غير محدد")}</small>${source.source_external_id ? `<small class="source-location-evidence">معرّف المصدر التقني: ${safe(source.source_external_id)}</small>` : ""}<small class="source-location-evidence">الحالة: ${safe(statusLabel(source.canonical_status))} · كما وردت في المصدر: ${safe(source.raw_status ? statusLabel(source.raw_status) : "غير محددة")}</small>${source.status_review_flags?.length ? `<small class="source-location-evidence">تنبيه مراجعة: ${safe(source.status_review_flags.map(flag => ahdaLabel("status_review_flag", flag)).join("، "))}</small>` : ""}${source.raw_location ? `<small class="source-location-evidence">الموقع كما ورد: ${safe(source.raw_location)}</small>` : ""}</article>`).join("") || "—"}</div><div class="detail-changes"><h3>سجل التغييرات</h3>${item.changes?.length ? item.changes.map(change => `<p>${safe(change.field)}: ${safe(change.before || "—")} ← ${safe(change.after || "—")} · ${date(change.date)}</p>`).join("") : "<p>لا توجد تغييرات مسجلة.</p>"}</div>`;
     $("modal").classList.add("show"); $("modal").setAttribute("aria-hidden", "false"); $("modalClose").focus();
   } catch (error) { toast(error.message); }
 }
@@ -1127,6 +1183,7 @@ function updateOpportunityUrl() {
       const grouped = new URLSearchParams(location.search).get("sector_values"); if (grouped) params.set("sector_values", grouped);
     } else if (value) params.set(key,value);
   }
+  if ($("relistedFilter").checked) params.set("relisted", "1");
   if (state.tableGeo?.enabled) for (const [key, value] of Object.entries(state.tableGeo.read())) if (value) params.set(key, value);
   if (state.sortBy) { params.set("sort_by", state.sortBy); params.set("sort_order", state.sortOrder); }
   for (const key of ["period","deadline_after","deadline_before","deadline_status","created_after","created_before","map_ids"]) { const value = new URLSearchParams(location.search).get(key); if (value) params.set(key,value); }
@@ -1134,7 +1191,7 @@ function updateOpportunityUrl() {
   const q = $("searchInput").value; if (q) params.set("q",q);
   history.replaceState(null,"",`${location.pathname}?${params.toString()}`);
 }
-["sectorFilter","activityFilter","subActivityFilter","subsectorFilter","statusFilter","lifecycleFilter","archiveFilter","kindFilter","bookletFilter","ownerFilter","sourceFilter","typeFilter","investmentModelFilter","assetFacilityTypeFilter"].forEach(id => $(id).addEventListener("change", () => { state.opportunityPage = 0; updateOpportunityUrl(); loadOpportunities(); }));
+["sectorFilter","activityFilter","subActivityFilter","subsectorFilter","statusFilter","lifecycleFilter","archiveFilter","kindFilter","bookletFilter","relistedFilter","ownerFilter","sourceFilter","typeFilter","investmentModelFilter","assetFacilityTypeFilter"].forEach(id => $(id).addEventListener("change", () => { state.opportunityPage = 0; updateOpportunityUrl(); loadOpportunities(); }));
 document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button => button.addEventListener("click", () => {
   const key=button.dataset.sortKey;
   state.sortOrder=state.sortBy===key?(state.sortOrder==="asc"?"desc":"asc"):"asc";
@@ -1146,7 +1203,7 @@ document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button 
 }));
 $("previousPage").onclick = () => { if (state.opportunityPage > 0) { state.opportunityPage--; loadOpportunities(); } };
 $("nextPage").onclick = () => { state.opportunityPage++; loadOpportunities(); };
-$("resetFilters").onclick = async () => { $("searchInput").value = ""; for (const id of ["sectorFilter","activityFilter","subActivityFilter","subsectorFilter","statusFilter","lifecycleFilter","archiveFilter","kindFilter","bookletFilter","ownerFilter","sourceFilter","typeFilter","investmentModelFilter","assetFacilityTypeFilter"]) $(id).value = ""; if (state.tableGeo?.enabled) await state.tableGeo.reset(); state.sortBy="";state.sortOrder="desc";document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button=>button.textContent=button.dataset.sortLabel);document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button=>button.removeAttribute("aria-sort"));state.opportunityPage = 0; state.opportunityFiltersInitialized = true; history.replaceState(null,"",`${location.pathname}?view=opportunities`); loadOpportunities(); };
+$("resetFilters").onclick = async () => { $("searchInput").value = ""; $("relistedFilter").checked = false; for (const id of ["sectorFilter","activityFilter","subActivityFilter","subsectorFilter","statusFilter","lifecycleFilter","archiveFilter","kindFilter","bookletFilter","ownerFilter","sourceFilter","typeFilter","investmentModelFilter","assetFacilityTypeFilter"]) $(id).value = ""; if (state.tableGeo?.enabled) await state.tableGeo.reset(); state.sortBy="";state.sortOrder="desc";document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button=>button.textContent=button.dataset.sortLabel);document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button=>button.removeAttribute("aria-sort"));state.opportunityPage = 0; state.opportunityFiltersInitialized = true; history.replaceState(null,"",`${location.pathname}?view=opportunities`); loadOpportunities(); };
 $("alertStatus").onchange = loadAlerts; $("adminRefresh").onclick = loadAdmin;
 $("dqRunNow").onclick = async () => { const button=$("dqRunNow");button.disabled=true;button.textContent="جارٍ الفحص…";try{await api("/api/admin/data-quality/run?scope=full",{method:"POST"});toast("اكتمل فحص جودة البيانات");await loadAdmin();}catch(error){toast(error.message);}finally{button.disabled=false;button.textContent="تشغيل فحص كامل";} };
 document.querySelectorAll("[data-operation]").forEach(button => button.onclick = async () => { const action = button.dataset.operation; if (!window.confirm(action === "pause-schedules" ? "إيقاف جداول المزامنة لجميع المصادر؟" : "استئناف جداول المزامنة لجميع المصادر؟")) return; try { await api(`/api/admin/operations/${action}`, { method: "POST" }); toast("تم تحديث حالة الجداول"); loadAdmin(); } catch (error) { toast(error.message); } });
