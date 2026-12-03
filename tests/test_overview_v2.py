@@ -79,7 +79,7 @@ def test_pdf_split_is_exact_with_the_minimum_taken_from_the_large_segment():
 
 
 def test_overview_split_widths_sum_to_the_full_track():
-    assert "const openPct = open ? Math.max(4, open / Math.max(1, available) * 100) : 0;" in APP_JS
+    assert "const openPct = open ? Math.min(tender ? 96 : 100, Math.max(4, share)) : 0;" in APP_JS
     assert "const tenderPct = 100 - openPct;" in APP_JS
 
 
