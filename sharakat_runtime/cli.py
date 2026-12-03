@@ -822,9 +822,11 @@ def build_parser() -> argparse.ArgumentParser:
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true", help="writes plan.json and plan.xlsx to --out; changes nothing")
     mode.add_argument("--apply", action="store_true", help="creates Masters for the CREATE rows of --plan, after --backup-id")
+    mode.add_argument("--apply-links", action="store_true", help="links the LINK rows of --plan, after --backup-id")
     p.add_argument("--out", required=True, help="output directory outside the repository")
     p.add_argument("--plan", help="plan.json from the dry run (apply)")
     p.add_argument("--backup-id", help="backup taken before the apply (apply)")
+    p.add_argument("--approve-link", action="append", default=[], help="RECORD:MASTER owner-approved link (dry run)")
     p.set_defaults(func=cmd_promote_furas)
     p = sub.add_parser("correct-listing-status", help="Governed correction of the 68 masters made public by the 09:52 reconcile")
     mode = p.add_mutually_exclusive_group(required=True)
@@ -872,10 +874,13 @@ def cmd_promote_furas(args) -> int:
     settings = load(resolve_layout())
     if args.dry_run:
         command = [sys.executable, "-m", "app.furas_promotion", "--dry-run", "--out", args.out]
+        for pair in args.approve_link:
+            command += ["--approve-link", pair]
     else:
         if not (args.plan and args.backup_id):
-            raise RuntimeError("--apply needs --plan and --backup-id")
-        command = [sys.executable, "-m", "app.furas_promotion", "--apply", "--out", args.out,
+            raise RuntimeError("--apply and --apply-links need --plan and --backup-id")
+        flag = "--apply-links" if args.apply_links else "--apply"
+        command = [sys.executable, "-m", "app.furas_promotion", flag, "--out", args.out,
                    "--plan", args.plan, "--backup-id", args.backup_id]
     completed = subprocess.run(command, env=app_environment(settings), cwd=PROJECT_ROOT)
     return completed.returncode

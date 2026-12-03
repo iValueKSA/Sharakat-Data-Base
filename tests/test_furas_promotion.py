@@ -299,3 +299,73 @@ def test_apply_creates_only_create_rows_and_refuses_a_stale_plan(db, monkeypatch
     review_row = db.scalar(select(SourceOpportunity).where(SourceOpportunity.source_opportunity_id == "f-ar"))
     assert review_row.master_opportunity_id is None
     assert db.scalar(select(func.count(AuditEvent.id)).where(AuditEvent.event_type == "FURAS_PROMOTION_CREATE")) == 1
+
+
+# ----------------------------------------------------------------- D1: Furas identity rule
+def test_same_title_with_a_different_furas_objectid_does_not_block(db):
+    title = "تاجير مؤقت لموقع من نوع الحدائق"
+    master = _master(db, "fa-diff", title)
+    _furas_row(db, "opp-diff-a", 5001, title, master=master)
+    _furas_row(db, "opp-diff-b", 5002, title)
+    db.commit()
+    assert _plan(db, [5002])["opp-diff-b"]["outcome"] == furas_promotion.CREATE
+
+
+def test_same_title_with_the_same_furas_objectid_is_linked_by_exact_evidence(db):
+    title = "تاجير مؤقت لموقع من نوع الحدائق"
+    master = _master(db, "fa-same", title)
+    _furas_row(db, "opp-same-a", 5003, title, master=master)
+    _furas_row(db, "opp-same-b", 5003, title)
+    db.commit()
+    entry = _plan(db, [5003])["opp-same-b"]
+    assert entry["outcome"] == furas_promotion.LINK and entry["master_ids"] == [master.id]
+
+
+def test_same_title_against_a_non_furas_master_still_blocks(db):
+    title = "مركز تجاري بعنوان مشترك"
+    master = _master(db, "alt-block", title)
+    _alt_row(db, db.other, "alt-1", title, master)
+    _furas_row(db, "opp-alt", 5004, title)
+    db.commit()
+    assert _plan(db, [5004])["opp-alt"]["outcome"] == furas_promotion.REVIEW
+
+
+def test_same_title_within_batch_blocks_non_furas_sources_only():
+    from types import SimpleNamespace
+    def entries():
+        return [{"outcome": "CREATE", "title_norm": "نفس العنوان", "source_record_id": 1, "evidence": "", "reason": "x"},
+                {"outcome": "CREATE", "title_norm": "نفس العنوان", "source_record_id": 2, "evidence": "", "reason": "x"},
+                {"outcome": "CREATE", "title_norm": "عنوان آخر", "source_record_id": 3, "evidence": "", "reason": "x"}]
+    non_furas = furas_promotion.same_title_within_batch(entries(), SimpleNamespace(source_key="alahsa-opportunities"))
+    assert [e["outcome"] for e in non_furas] == ["REVIEW", "REVIEW", "CREATE"]
+    assert non_furas[0]["reason"] == "SAME_NORMALIZED_TITLE_WITHIN_BATCH"
+    furas = furas_promotion.same_title_within_batch(entries(), SimpleNamespace(source_key="furas"))
+    assert [e["outcome"] for e in furas] == ["CREATE", "CREATE", "CREATE"]
+
+
+# ----------------------------------------------------------------- D2: governed LINK path
+def test_apply_links_links_only_the_approved_row_and_refuses_bad_plans(db, monkeypatch):
+    master = _master(db, "lk-820", "تطوير مخطط المنح لضاحية تجريبية")
+    _furas_row(db, "f-link", 6001, "تطوير مخطط المنح لضاحية تجريبية")
+    _furas_row(db, "f-other", 6002, "عنوان آخر فريد للاختبار")
+    db.commit()
+    link_id = db.scalar(select(SourceOpportunity.id).where(SourceOpportunity.source_opportunity_id == "f-link"))
+    planned = furas_promotion.classify(db, db.furas, {6001, 6002}, approved_links={link_id: master.id})
+    db.rollback()
+    assert {e["outcome"] for e in planned} == {furas_promotion.LINK, furas_promotion.CREATE}
+    links_only = [e for e in planned if e["outcome"] == furas_promotion.LINK]
+    assert links_only[0]["evidence"] == "OWNER_APPROVED_LINK"
+
+    with pytest.raises(furas_promotion.PromotionRefused):
+        furas_promotion.apply_links(db, db.furas, {6001, 6002}, links_only, backup_id="")
+    stale = links_only + [{"outcome": furas_promotion.LINK, "source_record_id": 999999, "objectid": 1, "master_ids": [master.id]}]
+    with pytest.raises(furas_promotion.PromotionRefused):
+        furas_promotion.apply_links(db, db.furas, {6001, 6002}, stale, backup_id="bk-2")
+    assert db.scalar(select(SourceOpportunity.master_opportunity_id).where(SourceOpportunity.id == link_id)) is None
+
+    result = furas_promotion.apply_links(db, db.furas, {6001, 6002}, links_only, backup_id="bk-2")
+    assert len(result["linked"]) == 1
+    assert db.scalar(select(SourceOpportunity.master_opportunity_id).where(SourceOpportunity.id == link_id)) == master.id
+    other = db.scalar(select(SourceOpportunity).where(SourceOpportunity.source_opportunity_id == "f-other"))
+    assert other.master_opportunity_id is None
+    assert db.scalar(select(func.count(AuditEvent.id)).where(AuditEvent.event_type == "FURAS_PROMOTION_LINK")) == 1

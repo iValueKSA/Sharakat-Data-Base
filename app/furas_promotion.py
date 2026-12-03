@@ -119,16 +119,53 @@ def _exact_link_targets(db, source, row, oid) -> dict[int, str]:
     return targets
 
 
-def _same_title_masters(db, row) -> list[int]:
-    """Exact normalized-title equality only (no similarity scoring)."""
+def _same_title_masters(db, source, row, oid) -> list[int]:
+    """Exact normalized-title equality (no similarity scoring), with the Furas identity rule.
+
+    Furas reuses template titles for distinct lots, so a master whose only linked records are Furas rows with a
+    different OBJECTID is a different opportunity and does not count. Any non-Furas link, or the same OBJECTID,
+    still counts.
+    """
     if not row.normalized_source_title:
         return []
-    return list(db.scalars(select(Opportunity.id).where(
-        Opportunity.merged_into_id.is_(None), Opportunity.normalized_title == row.normalized_source_title)).all())
+    candidates = db.scalars(select(Opportunity.id).where(
+        Opportunity.merged_into_id.is_(None), Opportunity.normalized_title == row.normalized_source_title)).all()
+    matches = []
+    for master_id in candidates:
+        links = db.scalars(select(SourceOpportunity).where(SourceOpportunity.master_opportunity_id == master_id)).all()
+        furas_only = bool(links) and all(link.source_id == source.id for link in links)
+        if furas_only and oid is not None and all(str(_attributes(link).get("OBJECTID")) != str(oid) for link in links):
+            continue
+        matches.append(master_id)
+    return matches
 
 
-def classify(db, source, public_ids: set[int]) -> list[dict]:
-    """Read-only plan: one entry per public-listing Furas row that has no Master."""
+def same_title_within_batch(entries: list[dict], source) -> list[dict]:
+    """Non-Furas sources only: CREATE rows that share a normalized title inside the same batch become REVIEW.
+
+    Furas rows are exempt: the Furas identity rule (a different OBJECTID is a different opportunity) applies.
+    """
+    if source.source_key == "furas":
+        return entries
+    seen: dict[str, list[dict]] = defaultdict(list)
+    for entry in entries:
+        if entry["outcome"] == CREATE and entry.get("title_norm"):
+            seen[entry["title_norm"]].append(entry)
+    for group in seen.values():
+        if len(group) > 1:
+            batch_ids = ", ".join(str(e["source_record_id"]) for e in group)
+            for entry in group:
+                entry.update(outcome=REVIEW, reason="SAME_NORMALIZED_TITLE_WITHIN_BATCH", evidence="batch rows: " + batch_ids)
+    return entries
+
+
+def classify(db, source, public_ids: set[int], approved_links: dict[int, int] | None = None) -> list[dict]:
+    """Read-only plan: one entry per public-listing Furas row that has no Master.
+
+    approved_links maps source_record_id -> master_id for links the owner approved after reviewing the evidence.
+    Such a row becomes LINK with evidence OWNER_APPROVED_LINK, and only if the master exists and the gates pass.
+    """
+    approved_links = approved_links or {}
     rows = db.scalars(select(SourceOpportunity).where(
         SourceOpportunity.source_id == source.id, SourceOpportunity.master_opportunity_id.is_(None)).order_by(
         SourceOpportunity.id)).all()
@@ -143,10 +180,19 @@ def classify(db, source, public_ids: set[int]) -> list[dict]:
             continue
         entry = {"source_record_id": row.id, "source_opportunity_id": row.source_opportunity_id,
                  "objectid": oid, "title": row.source_title or "", "outcome": None, "reason": "",
-                 "evidence": "", "master_ids": []}
+                 "evidence": "", "master_ids": [], "title_norm": row.normalized_source_title or ""}
         raw, blocked = _gate(db, source, row)
         if blocked:
             entry.update(outcome=BLOCKED, reason=blocked)
+            plan.append(entry)
+            continue
+        if row.id in approved_links:
+            master_id = approved_links[row.id]
+            if db.get(Opportunity, master_id) is None:
+                entry.update(outcome=BLOCKED, reason="APPROVED_LINK_MASTER_MISSING")
+            else:
+                entry.update(outcome=LINK, master_ids=[master_id], evidence="OWNER_APPROVED_LINK",
+                             reason="OWNER_DECISION_AFTER_REVIEW")
             plan.append(entry)
             continue
         targets = _exact_link_targets(db, source, row, oid)
@@ -157,14 +203,14 @@ def classify(db, source, public_ids: set[int]) -> list[dict]:
             entry.update(outcome=REVIEW, master_ids=sorted(targets), evidence="; ".join(sorted(set(targets.values()))),
                          reason="EXACT_EVIDENCE_NAMES_SEVERAL_MASTERS")
         else:
-            same_title = _same_title_masters(db, row)
+            same_title = _same_title_masters(db, source, row, oid)
             if same_title:
                 entry.update(outcome=REVIEW, master_ids=sorted(same_title),
                              reason="SAME_NORMALIZED_TITLE_WITHOUT_EXACT_EVIDENCE")
             else:
                 entry.update(outcome=CREATE, reason="NO_EXACT_EVIDENCE_NO_SAME_TITLE")
         plan.append(entry)
-    return plan
+    return same_title_within_batch(plan, source)
 
 
 def summarize(plan: list[dict]) -> dict:
@@ -259,6 +305,49 @@ def apply_creates(db, source, public_ids: set[int], planned: list[dict], *, back
     return {"created": created, "backup_id": backup_id}
 
 
+def apply_links(db, source, public_ids: set[int], planned: list[dict], *, backup_id: str, now=None) -> dict:
+    """Owner-approved LINK-only run: sets master_opportunity_id on the LINK rows of the dry-run plan.
+
+    Refuses (and rolls back) unless the live classification has exactly the same LINK rows. CREATE and REVIEW rows
+    are never written here.
+    """
+    if not backup_id or not backup_id.strip():
+        raise PromotionRefused("a backup id is required")
+    now = now or datetime.now(timezone.utc)
+    approved = {e["source_record_id"]: e["master_ids"][0] for e in planned if e["outcome"] == LINK}
+    fresh = classify(db, source, public_ids, approved_links=approved)
+    wanted = {(e["source_record_id"], e["master_ids"][0]) for e in planned if e["outcome"] == LINK}
+    got = {(e["source_record_id"], e["master_ids"][0]) for e in fresh if e["outcome"] == LINK}
+    if got != wanted:
+        db.rollback()
+        raise PromotionRefused("the LINK rows differ from the dry run; re-run the dry run")
+    linked = []
+    for entry in fresh:
+        if entry["outcome"] != LINK:
+            continue
+        row = db.get(SourceOpportunity, entry["source_record_id"])
+        if row.master_opportunity_id is not None:
+            db.rollback()
+            raise PromotionRefused(f"record {row.id} is already linked; rolled back")
+        row.master_opportunity_id = entry["master_ids"][0]
+        audit(db, "FURAS_PROMOTION_LINK", None, "source_opportunity", str(row.id), before=None,
+              after={"outcome": LINK, "master_ids": entry["master_ids"]},
+              metadata={"actor": ACTOR, "reason": entry["reason"], "evidence": entry["evidence"],
+                        "objectid": entry["objectid"], "backup_id": backup_id, "applied_at": now.isoformat()})
+        linked.append({"source_record_id": row.id, "source_opportunity_id": row.source_opportunity_id,
+                       "objectid": entry["objectid"], "master_id": entry["master_ids"][0]})
+    db.flush()
+    db.commit()
+    return {"linked": linked, "backup_id": backup_id}
+
+
+def revert_links_file(result: dict) -> dict:
+    """Undo for a LINK run: clear the master link on each linked source record."""
+    return {"clear_master_link": [{"source_record_id": x["source_record_id"], "was_master_id": None,
+                                    "linked_to": x["master_id"]} for x in result["linked"]],
+            "backup_id": result["backup_id"]}
+
+
 def revert_file(result: dict) -> dict:
     """What a revert would have to undo: the created Masters and the record links that point at them."""
     return {"created_masters": [c["master_id"] for c in result["created"]],
@@ -310,9 +399,12 @@ def main(argv=None) -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--apply", action="store_true")
+    mode.add_argument("--apply-links", action="store_true")
     parser.add_argument("--out", required=True, help="directory outside the repository for plan/revert files")
     parser.add_argument("--plan", help="plan.json from the dry run (apply)")
     parser.add_argument("--backup-id", help="backup taken before the apply (apply)")
+    parser.add_argument("--approve-link", action="append", default=[],
+                        help="RECORD:MASTER, an owner-approved link (dry run only)")
     parser.add_argument("--public-ids-file", help="optional JSON list of public OBJECTIDs (default: live listing query)")
     args = parser.parse_args(argv)
     if args.public_ids_file:
@@ -320,6 +412,18 @@ def main(argv=None) -> int:
     else:
         public_ids = public_objectids()
     out = Path(args.out)
+    if args.apply_links:
+        if not (args.plan and args.backup_id):
+            raise SystemExit("--apply-links needs --plan and --backup-id")
+        planned = json.loads(Path(args.plan).read_text(encoding="utf-8"))["rows"]
+        with SessionLocal() as db:
+            source = db.scalar(select(Source).where(Source.source_key == "furas"))
+            result = apply_links(db, source, public_ids, planned, backup_id=args.backup_id)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "revert.json").write_text(json.dumps(revert_links_file(result), ensure_ascii=False, indent=1), encoding="utf-8")
+        print(json.dumps({"linked": len(result["linked"]), "backup_id": args.backup_id,
+                          "revert": str(out / "revert.json")}, ensure_ascii=False))
+        return 0
     if args.apply:
         if not (args.plan and args.backup_id):
             raise SystemExit("--apply needs --plan and --backup-id")
@@ -332,9 +436,13 @@ def main(argv=None) -> int:
         print(json.dumps({"created": len(result["created"]), "backup_id": args.backup_id,
                           "revert": str(out / "revert.json")}, ensure_ascii=False))
         return 0
+    approved = {}
+    for pair in args.approve_link:
+        record_id, master_id = (int(x) for x in pair.split(":"))
+        approved[record_id] = master_id
     with SessionLocal() as db:
         source = db.scalar(select(Source).where(Source.source_key == "furas"))
-        plan = classify(db, source, public_ids)
+        plan = classify(db, source, public_ids, approved_links=approved)
         db.rollback()                       # dry run: nothing is written
     write_plan_xlsx(plan, out / "plan.xlsx")
     (out / "plan.json").write_text(plan_json(plan), encoding="utf-8")
