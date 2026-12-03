@@ -46,6 +46,20 @@ from sqlalchemy import true as sql_true
 
 def _available(today=None):
     return available_condition(today, archive=archive_condition)
+
+def _deadline_range_conditions(after, before):
+    """Inclusive deadline window over canonical YYYY-MM-DD values only.
+
+    Same rule as deadline_distribution.deadline_bucket_key: a malformed stored value (e.g. 2026-13-01)
+    never falls inside a window, so every dashboard bucket count equals the matching list count.
+    """
+    canonical = (Opportunity.submission_deadline.like("____-__-__")
+                 & func.substr(Opportunity.submission_deadline, 6, 2).between("01", "12")
+                 & func.substr(Opportunity.submission_deadline, 9, 2).between("01", "31"))
+    conditions = []
+    if after: conditions.append(canonical & (Opportunity.submission_deadline >= after))
+    if before: conditions.append(canonical & (Opportunity.submission_deadline <= before))
+    return conditions
 from .deadline_distribution import ACTIVE_OPPORTUNITY_STATUSES, DEADLINE_BUCKETS, classify_deadline_population
 from .source_links import resolve_preferred_source_link, resolve_source_link
 from .documents import BOOKLET_FILTERS, document_json, investor_level_sql, not_superseded_sql, official_source_pages
@@ -1858,10 +1872,8 @@ def opportunities(q:str="",sector:str="",sector_values:str="",activity:str="",su
             try: boundary=datetime.fromisoformat(created_before).replace(tzinfo=timezone.utc)+timedelta(days=1)
             except ValueError: raise HTTPException(422,"تاريخ النهاية غير صالح")
             query=query.where(Opportunity.first_seen_at<boundary);count_query=count_query.where(Opportunity.first_seen_at<boundary)
-        if deadline_after:
-            query=query.where(Opportunity.submission_deadline>=deadline_after);count_query=count_query.where(Opportunity.submission_deadline>=deadline_after)
-        if deadline_before:
-            query=query.where(Opportunity.submission_deadline<=deadline_before);count_query=count_query.where(Opportunity.submission_deadline<=deadline_before)
+        for deadline_condition in _deadline_range_conditions(deadline_after, deadline_before):
+            query=query.where(deadline_condition);count_query=count_query.where(deadline_condition)
         # last_updated_at is not unique (source synchronization can update many
         # Masters in the same transaction). The Master ID tie-breaker makes
         # offset pagination deterministic across adjacent requests.
@@ -3710,8 +3722,7 @@ def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_a
             if created_before:
                 try: conditions.append(Opportunity.first_seen_at<datetime.fromisoformat(created_before).replace(tzinfo=timezone.utc)+timedelta(days=1))
                 except ValueError: raise HTTPException(422,"تاريخ النهاية غير صالح")
-            if deadline_after: conditions.append(Opportunity.submission_deadline>=deadline_after)
-            if deadline_before: conditions.append(Opportunity.submission_deadline<=deadline_before)
+            conditions.extend(_deadline_range_conditions(deadline_after, deadline_before))
             export_rows=db.execute(select(Opportunity.id,Opportunity.geography_reference_unit_id).where(*conditions)).all()
             export_ids=[row.id for row in export_rows]
             pending=_pending_location_reviews_by_master(db,export_ids)
@@ -3854,8 +3865,7 @@ def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_
             if created_before:
                 try: conditions.append(Opportunity.first_seen_at<datetime.fromisoformat(created_before).replace(tzinfo=timezone.utc)+timedelta(days=1))
                 except ValueError: raise HTTPException(422,"تاريخ النهاية غير صالح")
-            if deadline_after: conditions.append(Opportunity.submission_deadline>=deadline_after)
-            if deadline_before: conditions.append(Opportunity.submission_deadline<=deadline_before)
+            conditions.extend(_deadline_range_conditions(deadline_after, deadline_before))
 
             opportunity_count=int(db.scalar(select(func.count(Opportunity.id)).where(*conditions)) or 0)
             estimated_bytes=min(MAX_XLSX_EXPORT_BYTES,
