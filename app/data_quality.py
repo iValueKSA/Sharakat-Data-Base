@@ -40,6 +40,10 @@ from .status_lifecycle import local_today
 from .furas_checkpoint import CHECKPOINT_VERSION, checkpoint_is_resumable
 
 DQ_EVENT = "DATA_QUALITY_RUN_COMPLETED"
+# The only sector engine versions whose governed classification items count as coverage (one place; see
+# tests/test_data_quality.py which pins them to the engines' own constants).
+APPROVED_SECTOR_ENGINE_VERSIONS = frozenset({"ahda-governed-sector-classifier-1.0.0", "authority-sector-v1"})
+GOVERNED_SECTOR_EVENT_TYPES = ("SECTOR_GOVERNED_CLASSIFICATION_APPLIED", "SECTOR_GOVERNED_RECLASSIFIED")
 _FURAS_BROKEN_TYPE = "TemporaryRental"
 _TECHNICAL_REF_PATTERNS = (re.compile(r"^(?:furas|invest-saudi):", re.I), re.compile(r"^(?:\d{4,}|[0-9a-f]{24,})$", re.I))
 _FURAS_UNVERIFIED_DATE_FIELDS = ("STARTDATE", "ENDDATE", "LASTRFPSELLDATE", "LASTBIDATE")
@@ -1549,11 +1553,22 @@ def evaluate_data_quality(db: Session, *, scope: str = "full", trigger: str = "m
     ).order_by(SystemEvent.id.desc()).limit(1))
     pipeline_version=(pipeline_event.payload or {}).get("engine_version") if pipeline_event else None
     pipeline_time=pipeline_event.created_at if pipeline_event else None
-    new_since_pipeline=[row.id for row in masters if pipeline_time and row.created_at and row.created_at>pipeline_time]
+    # Per-master coverage: a master is covered only by its OWN governed item, from an approved engine version,
+    # whose sector is the current sector and that carries evidence. An old pipeline event does not cover anyone.
+    covered_ids=set()
+    for item in governed_rows:
+        if item.get("engine_version") in APPROVED_SECTOR_ENGINE_VERSIONS and item.get("positive_evidence") \
+                and item.get("evidence_fields") and item.get("rule_key") and item.get("inference_timestamp"):
+            covered_ids.add(item.get("master_id"))
+    def _aware(moment):
+        return None if moment is None else (moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment)
+    pipeline_time=_aware(pipeline_time)
+    new_since_pipeline=[row.id for row in masters if pipeline_time and row.created_at and _aware(row.created_at)>pipeline_time]
     new_without_classification=[ident for ident in new_since_pipeline
                                 if ident not in current_by_id
                                 or canonical_id("sector",current_by_id[ident].sector)=="sector:unspecified"
-                                or not any(item.get("master_id")==ident for item in governed_rows)]
+                                or ident not in covered_ids]
+    pipeline_engine_ok=pipeline_version in APPROVED_SECTOR_ENGINE_VERSIONS
     gates.extend([
         _gate("CURRENT_MASTER_WITH_UNSPECIFIED_SECTOR","TAXONOMY","FAIL","fast",len(unspecified_current),0,samples=unspecified_current[:40]),
         _gate("NEW_MASTER_WITH_UNSPECIFIED_SECTOR","TAXONOMY","FAIL","fast",len(new_without_classification),0,samples=new_without_classification),
@@ -1567,8 +1582,9 @@ def evaluate_data_quality(db: Session, *, scope: str = "full", trigger: str = "m
               samples=governed_without_audit[:40]),
         _gate("SECTOR_PIPELINE_NOT_EXECUTED","TAXONOMY","FAIL","fast",
               {"version":pipeline_version,"new_masters_without_classification":len(new_without_classification)},
-              {"version":"ahda-governed-sector-classifier-1.0.0","new_masters_without_classification":0},
-              status="PASS" if pipeline_version=="ahda-governed-sector-classifier-1.0.0" and not new_without_classification else "FAIL"),
+              {"version":sorted(APPROVED_SECTOR_ENGINE_VERSIONS),"new_masters_without_classification":0},
+              status="PASS" if pipeline_engine_ok and not new_without_classification else "FAIL",
+              samples=new_without_classification),
     ])
     gates.extend([
         _gate("CANONICAL_CURRENT_PUBLISHED_RECORDS", "STATUS_LIFECYCLE", "FAIL", "fast",

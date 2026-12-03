@@ -621,3 +621,77 @@ def test_reconciliation_gates_expect_the_available_count_not_every_current_maste
     assert gates["API_DASHBOARD_EXPORT_RECONCILIATION"]["expected"]=={"all_equal":1}, gates["API_DASHBOARD_EXPORT_RECONCILIATION"]
     assert gates["SECTOR_DASHBOARD_COUNT_MISMATCH"]["expected"]["db"]==1, gates["SECTOR_DASHBOARD_COUNT_MISMATCH"]
     assert gates["SECTOR_DASHBOARD_COUNT_MISMATCH"]["expected"]["available_masters"]==1
+
+
+# --- Per-master sector coverage (NEW_MASTER_WITH_UNSPECIFIED_SECTOR / SECTOR_PIPELINE_NOT_EXECUTED) ---------------
+
+def _governed_item(master_id, sector, engine="authority-sector-v1"):
+    return {"master_id": master_id, "sector": sector, "decision": "KEEP_SOURCE_SECTOR",
+            "classification_method": "SOURCE_SECTOR_KEPT", "reason": "fixture",
+            "positive_evidence": [{"rule_key": "SOURCE_SECTOR_KEEP", "weight": 1.0, "evidence": "fixture"}],
+            "evidence_fields": ["sector"], "rule_key": "SOURCE_SECTOR_KEEP", "engine_version": engine,
+            "inference_timestamp": "2026-12-03T09:00:00+00:00"}
+
+
+def _pipeline_event(db, engine="ahda-governed-sector-classifier-1.0.0", days_ago=2):
+    when = datetime.now(timezone.utc) - timedelta(days=days_ago)
+    db.add(SystemEvent(event_type="SECTOR_CLASSIFICATION_PIPELINE_COMPLETED", created_at=when,
+                       payload={"engine_version": engine}))
+    db.flush()
+
+
+def _governed_event(db, items):
+    db.add(SystemEvent(event_type="SECTOR_GOVERNED_CLASSIFICATION_APPLIED",
+                       created_at=datetime.now(timezone.utc), payload={"classifications": items}))
+    db.flush()
+
+
+def _sector_gates(db):
+    result = evaluate_data_quality(db, scope="fast", persist=False)
+    return {g["gate_key"]: g for g in result["gates"]}
+
+
+def test_sector_gates_pass_when_every_new_master_has_its_own_approved_governed_item(dq_db):
+    _pipeline_event(dq_db)
+    first = master(dq_db, "NEW-A")
+    second = master(dq_db, "NEW-B")
+    first.sector = second.sector = "صناعي"
+    _governed_event(dq_db, [_governed_item(first.id, "صناعي"), _governed_item(second.id, "صناعي", "ahda-governed-sector-classifier-1.0.0")])
+    gates = _sector_gates(dq_db)
+    assert gates["NEW_MASTER_WITH_UNSPECIFIED_SECTOR"]["observed"] == 0
+    assert gates["SECTOR_PIPELINE_NOT_EXECUTED"]["status"] == "PASS"
+
+
+def test_a_new_master_without_its_own_event_fails_even_when_a_pipeline_event_exists(dq_db):
+    _pipeline_event(dq_db)
+    covered = master(dq_db, "NEW-C")
+    uncovered = master(dq_db, "NEW-D")
+    covered.sector = uncovered.sector = "صناعي"
+    _governed_event(dq_db, [_governed_item(covered.id, "صناعي")])
+    gates = _sector_gates(dq_db)
+    assert gates["NEW_MASTER_WITH_UNSPECIFIED_SECTOR"]["observed"] == 1
+    assert uncovered.id in gates["NEW_MASTER_WITH_UNSPECIFIED_SECTOR"]["sample_ids"]
+    assert gates["SECTOR_PIPELINE_NOT_EXECUTED"]["status"] == "FAIL"
+
+
+def test_an_item_from_an_unapproved_engine_does_not_cover_a_master(dq_db):
+    _pipeline_event(dq_db)
+    new = master(dq_db, "NEW-E")
+    new.sector = "صناعي"
+    _governed_event(dq_db, [_governed_item(new.id, "صناعي", engine="some-other-engine-0.1")])
+    gates = _sector_gates(dq_db)
+    assert gates["NEW_MASTER_WITH_UNSPECIFIED_SECTOR"]["observed"] == 1
+    assert gates["SECTOR_PIPELINE_NOT_EXECUTED"]["status"] == "FAIL"
+
+
+def test_a_pipeline_event_with_an_unapproved_engine_fails_the_pipeline_gate(dq_db):
+    _pipeline_event(dq_db, engine="legacy-engine-0.9")
+    gates = _sector_gates(dq_db)
+    assert gates["SECTOR_PIPELINE_NOT_EXECUTED"]["status"] == "FAIL"
+
+
+def test_approved_engine_versions_match_the_engines_own_constants():
+    from app.authority_sector import CLASSIFIER_VERSION
+    from app.data_quality import APPROVED_SECTOR_ENGINE_VERSIONS
+    from app.sector_classification import ENGINE_VERSION
+    assert APPROVED_SECTOR_ENGINE_VERSIONS == {ENGINE_VERSION, CLASSIFIER_VERSION}

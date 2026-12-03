@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -70,3 +70,28 @@ def test_apply_writes_the_rule_assignment_and_nothing_for_uncovered_masters(db):
     assert db.scalar(select(OpportunityAuthoritySector).where(
         OpportunityAuthoritySector.opportunity_id == db.plain.id)) is None
     assert run.revert_file(result)["restore"] == [{"master_id": db.tourism.id, "before": None}]
+
+
+def test_apply_records_one_governed_event_with_keep_items_and_is_idempotent(db):
+    from app.models import SystemEvent
+
+    other = _master(db, "other", "مكتب خدمات عامة", "أخرى")
+    planned = run.plan(db, [db.tourism.id, db.plain.id, db.kept.id, other.id])
+    result = run.apply(db, planned, backup_id="bk-s", now=NOW)
+    assert result["governed_items"] == 4 and result["governed_event_id"] is not None
+    event = db.get(SystemEvent, result["governed_event_id"])
+    assert event.event_type == run.GOVERNED_EVENT
+    items = {item["master_id"]: item for item in event.payload["classifications"]}
+    assert items[db.kept.id]["decision"] == "KEEP_SOURCE_SECTOR" and items[db.kept.id]["sector"] == "صناعي"
+    assert items[db.kept.id]["authority_sector"] is None
+    assert items[other.id]["decision"] == "MAP_OTHER_TO_UNCLASSIFIED" and items[other.id]["authority_sector"] == "غير مصنف"
+    assert items[db.tourism.id]["decision"] == "AUTHORITY_RULE_RECORDED"
+    for item in items.values():
+        for key in ("positive_evidence", "evidence_fields", "rule_key", "engine_version", "inference_timestamp"):
+            assert item[key], (item["master_id"], key)
+    # Second run: the Masters are already recorded, so no new event and no new authority row.
+    again = run.apply(db, run.plan(db, [db.tourism.id, db.plain.id, db.kept.id, other.id]), backup_id="bk-s2", now=NOW)
+    assert again["governed_event_id"] is None and again["skipped_already_recorded"] == 4
+    assert db.scalar(select(func.count(SystemEvent.id)).where(SystemEvent.event_type == run.GOVERNED_EVENT)) == 1
+    # Source sectors are never changed by the run.
+    assert db.get(Opportunity, db.kept.id).sector == "صناعي"
