@@ -334,3 +334,32 @@ def test_geography_summary_is_not_called_by_the_ui_and_is_off_by_design():
     for path in STATIC.rglob("*.js"):
         assert "geography-summary" not in path.read_text(encoding="utf-8"), path
     assert "geography-summary" not in (STATIC / "index.html").read_text(encoding="utf-8")
+
+
+# ---- Export slot and dashboard review backlog ------------------------------------------------------------------
+
+def test_ten_sequential_xlsx_exports_from_one_account_all_succeed(client_and_factory):
+    client, factory, _master = client_and_factory
+    cookies = _cookies(factory, "analyst")
+    statuses = [client.get("/api/export.xlsx", cookies=cookies).status_code for _ in range(10)]
+    assert statuses == [200] * 10
+
+
+def test_export_slot_is_free_once_the_response_is_returned_not_only_after_it_is_sent(client_and_factory):
+    from app import export_storage
+
+    client, _factory, _master = client_and_factory
+    response = main.export_xlsx()  # built, not yet streamed
+    try:
+        export_storage.acquire_export_slot()  # must not raise ExportCapacityBusy
+        export_storage.release_export_slot()
+    finally:
+        response.cleanup_export_file()
+
+
+def test_pending_review_total_is_only_returned_to_admin_and_analyst(client_and_factory):
+    client, factory, _master = client_and_factory
+    assert "pending_review_total" not in client.get("/api/dashboard").json()
+    assert "pending_review_total" not in client.get("/api/dashboard", cookies=_cookies(factory, "viewer")).json()
+    assert "pending_review_total" in client.get("/api/dashboard", cookies=_cookies(factory, "analyst")).json()
+    assert "pending_review_total" in client.get("/api/dashboard", cookies=_cookies(factory, "admin")).json()

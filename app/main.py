@@ -1699,6 +1699,13 @@ def update_alert(alert_id:int,action:str,x_admin_token:str|None=Header(default=N
 
 @app.get("/api/dashboard")
 def dashboard():
+    payload=_dashboard_payload()
+    # The pending review backlog is internal operations data: admin and analyst only.
+    if not requester_sees_internal_detail():
+        payload.pop("pending_review_total",None)
+    return payload
+
+def _dashboard_payload():
     with SessionLocal() as db:
         visible=[Opportunity.merged_into_id.is_(None),_archive_visibility_condition()]
         total=db.scalar(select(func.count(Opportunity.id)).where(*visible)) or 0
@@ -3893,9 +3900,10 @@ def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_
     except ExportCapacityBusy:
         raise HTTPException(429,"يوجد تصدير XLSX قيد المعالجة؛ أعد المحاولة بعد قليل.",headers={"Retry-After":"30"})
 
+    slot_held=True
     export_directory=None
     output_fd=None
-    response_owns_slot=False
+    response_created=False
     internal_export=requester_sees_internal_detail()
     try:
         with SessionLocal() as db:
@@ -3962,7 +3970,10 @@ def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_
         response=TemporaryExportFileResponse(
             output_path,export_directory,media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             headers={"Content-Disposition":disposition})
-        response_owns_slot=True
+        response_created=True
+        # The file is fully built; free the single export slot before the response is streamed.
+        slot_held=False
+        release_export_slot()
         return response
     except ExportFileTooLarge:
         raise HTTPException(507,"تعذر إنشاء ملف التصدير ضمن حد التخزين المؤقت المسموح.")
@@ -3971,12 +3982,13 @@ def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_
     except OSError:
         raise HTTPException(507,"تعذر كتابة ملف التصدير المؤقت.")
     finally:
-        if not response_owns_slot:
+        if not response_created:
             if output_fd is not None:
                 try: os.close(output_fd)
                 except OSError: pass
             if export_directory is not None:
                 remove_export_directory(export_directory)
+        if slot_held:
             release_export_slot()
 
 @app.get("/api/filters")

@@ -50,15 +50,11 @@ def test_file_response_cleanup_is_idempotent_and_releases_export_slot(tmp_path, 
     directory = export_storage.create_export_directory(0)
     path = directory / "export.xlsx"
     path.write_bytes(b"workbook")
-    export_storage.acquire_export_slot()
     response = export_storage.TemporaryExportFileResponse(path, directory)
 
     response.cleanup_export_file()
     response.cleanup_export_file()
     assert not directory.exists()
-    # A second acquisition proves cleanup released the single process-local slot.
-    export_storage.acquire_export_slot()
-    export_storage.release_export_slot()
 
 
 @pytest.mark.parametrize("fail_send", [False, True])
@@ -68,7 +64,6 @@ def test_file_response_stream_and_send_failure_always_clean_private_directory(tm
     directory = export_storage.create_export_directory(0)
     path = directory / "export.xlsx"
     path.write_bytes(b"bounded response body")
-    export_storage.acquire_export_slot()
     response = export_storage.TemporaryExportFileResponse(path, directory)
     sent = bytearray()
 
@@ -91,8 +86,6 @@ def test_file_response_stream_and_send_failure_always_clean_private_directory(tm
         asyncio.run(response(scope, receive, send))
         assert bytes(sent) == b"bounded response body"
     assert not directory.exists()
-    export_storage.acquire_export_slot()
-    export_storage.release_export_slot()
 
 
 def test_disk_and_concurrency_limits_fail_closed(tmp_path, monkeypatch):

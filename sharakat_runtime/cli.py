@@ -864,6 +864,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--backup-id", help="backup taken before the apply (apply)")
     p.set_defaults(func=cmd_merge_furas_duplicates)
     p = sub.add_parser("recover-stale-jobs", help="Abandon sync jobs whose heartbeat stopped (database only; no worker needed)")
+    p.add_argument("--database-url", help="run against this database URL instead of the installed one (never printed)")
     p.set_defaults(func=cmd_recover_stale_jobs)
     p = sub.add_parser("supervise")   # internal: used by start and service managers
     p.add_argument("--dev", action="store_true"); p.set_defaults(func=cmd_supervise)
@@ -874,7 +875,14 @@ def cmd_recover_stale_jobs(args) -> int:
     """The same database pass the recovery task runs first. No broker or worker is contacted."""
     import subprocess
     settings = load(resolve_layout())
-    completed = subprocess.run([sys.executable, "-m", "app.sync_guard", "--recover"], env=app_environment(settings), cwd=PROJECT_ROOT)
+    env = app_environment(settings)
+    database_url = getattr(args, "database_url", None)
+    if database_url:
+        if not database_url.startswith(("postgresql://", "postgresql+psycopg://", "sqlite:///")):
+            raise SystemExit("--database-url must be a postgresql:// or sqlite:/// URL")
+        env["DATABASE_URL"] = database_url
+        say("Using the --database-url override (value not shown).")
+    completed = subprocess.run([sys.executable, "-m", "app.sync_guard", "--recover"], env=env, cwd=PROJECT_ROOT)
     return completed.returncode
 
 

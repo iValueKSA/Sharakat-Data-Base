@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
@@ -15,13 +16,25 @@ sys.path.insert(0, str(ROOT))
 from app.sector_inference_relaxed import ENGINE_VERSION, MEDIUM_MIN_CONFIDENCE, TITLE_RULES, STRUCTURED_RULES, classify_relaxed
 from app.standardization import canonical_id
 
-OUT = ROOT / "docs/validation/data/sector-controlled-relaxation"
 UNSPECIFIED = "sector:unspecified"
 
 
-def dump(name: str, data) -> None:
-    OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / name).write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
+def default_output_dir() -> Path:
+    """Evidence folder outside the repository (never a tracked path)."""
+    base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+    return base / "Sharakat" / "evidence" / "sector-controlled-relaxation"
+
+
+def resolve_output_dir(out: Path | None) -> Path:
+    target = (out or default_output_dir()).expanduser().resolve()
+    if target == ROOT or target.is_relative_to(ROOT):
+        raise SystemExit(f"Refusing to write dry-run artifacts inside the repository: {target}")
+    return target
+
+
+def write_artifact(out: Path, name: str, data) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    (out / name).write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
 
 
 def classify(record: dict) -> dict:
@@ -55,7 +68,9 @@ def audit_note(row: dict, result: dict) -> str:
             f"Asset/location context ({assets}) is not treated as sector evidence. {raw_note} The description repeats or supports the title without a competing purpose. {contradiction_context}")
 
 
-def build(snapshot_path: Path) -> dict:
+def build(snapshot_path: Path, out: Path | None = None) -> dict:
+    out_dir = resolve_output_dir(out)
+    dump = lambda name, data: write_artifact(out_dir, name, data)
     snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
     records = snapshot["records"]
     current = [row for row in records if row.get("sector_id") == UNSPECIFIED]
@@ -263,5 +278,8 @@ def build(snapshot_path: Path) -> dict:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("snapshot", type=Path)
+    parser.add_argument("--out", type=Path, default=None,
+                        help="Output folder for the dry-run artifacts (default: %LOCALAPPDATA%\\Sharakat\\evidence\\sector-controlled-relaxation). Must be outside the repository.")
     args = parser.parse_args()
-    print(json.dumps(build(args.snapshot), ensure_ascii=False, indent=2, default=str))
+    result = build(args.snapshot, args.out)
+    print(json.dumps({"output": str(resolve_output_dir(args.out)), "result": result}, ensure_ascii=False, indent=2, default=str))

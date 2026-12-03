@@ -170,8 +170,9 @@ class TemporaryExportFileResponse(FileResponse):
             if self._cleaned:
                 return
             self._cleaned = True
+        # The export slot is released by the caller as soon as the file is built (before streaming),
+        # so a client that immediately requests the next export is not refused while this one is sent.
         remove_export_directory(self._export_directory)
-        release_export_slot()
 
     async def __call__(self, scope, receive, send):
         try:

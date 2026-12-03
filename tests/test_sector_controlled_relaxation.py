@@ -304,3 +304,29 @@ def test_csv_and_xlsx_sector_exports_reconcile(monkeypatch):
         finally: book.close()
     finally:
         client.close(); engine.dispose()
+
+
+def test_sector_runner_default_output_is_outside_the_repository(tmp_path, monkeypatch):
+    from scripts import sector_controlled_relaxation as runner
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    target = runner.resolve_output_dir(None)
+    assert target == (tmp_path / "local" / "Sharakat" / "evidence" / "sector-controlled-relaxation").resolve()
+    assert not target.is_relative_to(runner.ROOT)
+
+
+def test_sector_runner_refuses_output_inside_the_repository(tmp_path):
+    from scripts import sector_controlled_relaxation as runner
+
+    for inside in (runner.ROOT, runner.ROOT / "docs" / "validation" / "data" / "sector-controlled-relaxation"):
+        with pytest.raises(SystemExit, match="inside the repository"):
+            runner.resolve_output_dir(inside)
+    assert runner.resolve_output_dir(tmp_path / "evidence") == (tmp_path / "evidence").resolve()
+
+
+def test_sector_runner_writes_artifacts_only_into_the_requested_folder(tmp_path):
+    from scripts import sector_controlled_relaxation as runner
+
+    out = runner.resolve_output_dir(tmp_path / "evidence")
+    runner.write_artifact(out, "medium-confidence-model.json", {"ok": True})
+    assert sorted(path.name for path in out.iterdir()) == ["medium-confidence-model.json"]

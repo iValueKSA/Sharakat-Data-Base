@@ -375,7 +375,7 @@ async function loadKpiTiles(dashboard) {
   renderStaleSourceNote(sources);
   $("tileSources").textContent = `${dashNum(healthy.length)} من ${dashNum(enabled.length)}`;
   $("tileSourcesNote").textContent = `${dashNum(enabled.length - healthy.length)} تحتاج متابعة · ${dashNum(stale)} متأخرة عن حدّ التحديث`;
-  if ($("tileReview")) show("tileReview", dashboard.pending_review_total ?? 0);
+  if ($("tileReview") && "pending_review_total" in dashboard) show("tileReview", dashboard.pending_review_total);
 }
 // ---- Overview panels (same numbers as the PDF: every count comes from /api/executive, the summary engine).
 const OV_BASE = "?view=opportunities&tab=list";
@@ -515,8 +515,7 @@ async function loadDashboard() {
   try {
     const dashboard = await api("/api/dashboard");
     $("navCount").textContent = Number(dashboard.total || 0).toLocaleString("en-US-u-nu-latn");
-    const reviewTotal = Number(dashboard.pending_review_total ?? 0);
-    $("reviewCount").textContent = reviewTotal.toLocaleString("en-US-u-nu-latn");
+    if ("pending_review_total" in dashboard) $("reviewCount").textContent = Number(dashboard.pending_review_total).toLocaleString("en-US-u-nu-latn");
     // The detailed summary is a protected endpoint: visitors who are not signed in never request it.
     const exec = state.user ? await api("/api/executive").catch(() => null) : null;
     if (exec) {
