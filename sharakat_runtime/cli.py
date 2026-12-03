@@ -837,6 +837,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--plan", help="plan.json from the dry run (apply)")
     p.add_argument("--backup-id", help="backup taken before the apply")
     p.set_defaults(func=cmd_correct_listing_status)
+    p = sub.add_parser("reconcile-deadlines", help="Governed deadline reconcile: dry run writes files; apply expires the dry-run plan after a backup")
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run", action="store_true", help="writes plan.json and revert.json to --out; changes nothing")
+    mode.add_argument("--apply", action="store_true", help="expires the masters of --plan, after --backup-id")
+    p.add_argument("--out", required=True, help="output directory outside the repository")
+    p.add_argument("--plan", help="plan.json from the dry run (apply)")
+    p.add_argument("--backup-id", help="backup taken before the apply (apply)")
+    p.set_defaults(func=cmd_reconcile_deadlines)
     p = sub.add_parser("recover-stale-jobs", help="Abandon sync jobs whose heartbeat stopped (database only; no worker needed)")
     p.set_defaults(func=cmd_recover_stale_jobs)
     p = sub.add_parser("supervise")   # internal: used by start and service managers
@@ -864,6 +872,21 @@ def cmd_correct_listing_status(args) -> int:
         if not (args.plan and args.backup_id):
             raise RuntimeError("--apply needs --plan and --backup-id")
         command = [sys.executable, "-m", "app.status_correction", "--apply", "--plan", args.plan, "--backup-id", args.backup_id]
+    completed = subprocess.run(command, env=app_environment(settings), cwd=PROJECT_ROOT)
+    return completed.returncode
+
+
+def cmd_reconcile_deadlines(args) -> int:
+    """Dry run or apply of the governed deadline reconcile, with the platform's environment."""
+    import subprocess
+    settings = load(resolve_layout())
+    if args.dry_run:
+        command = [sys.executable, "-m", "app.deadline_reconcile", "--dry-run", "--out", args.out]
+    else:
+        if not (args.plan and args.backup_id):
+            raise RuntimeError("--apply needs --plan and --backup-id")
+        command = [sys.executable, "-m", "app.deadline_reconcile", "--apply", "--out", args.out,
+                   "--plan", args.plan, "--backup-id", args.backup_id]
     completed = subprocess.run(command, env=app_environment(settings), cwd=PROJECT_ROOT)
     return completed.returncode
 
