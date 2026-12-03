@@ -92,26 +92,26 @@ def _load_human_review_pilot_cohort():
     try:
         payload=json.loads(PILOT_COHORT_PATH.read_text(encoding="utf-8"))
     except (OSError,ValueError) as exc:
-        raise HTTPException(503,"تعذر تحميل عينة الطيار المجمدة.") from exc
+        raise HTTPException(503,"تعذر تحميل عينة التجربة المجمدة.") from exc
     if not isinstance(payload,dict) or not isinstance(payload.get("cases"),list):
-        raise HTTPException(503,"ملف عينة الطيار غير صالح.")
+        raise HTTPException(503,"ملف عينة التجربة غير صالح.")
     return payload
 
 def _validate_human_review_pilot_cohort(cohort:dict):
     """Validate the frozen cohort contract before the read endpoint builds navigation."""
     if not isinstance(cohort.get("pilot_id"),str) or not cohort["pilot_id"].strip() \
         or not isinstance(cohort.get("metrics_purpose"),str) or not cohort["metrics_purpose"].strip():
-        raise HTTPException(503,"هوية عينة الطيار أو غرضها غير صالح.")
+        raise HTTPException(503,"هوية عينة التجربة أو غرضها غير صالحة.")
     phase_counts=cohort.get("phase_counts")
     if not isinstance(phase_counts,dict) or any(
         not isinstance(phase_counts.get(phase),int) or isinstance(phase_counts.get(phase),bool) or phase_counts[phase]<0
         for phase in ("A","B")
     ):
-        raise HTTPException(503,"عدادات مراحل عينة الطيار غير صالحة.")
+        raise HTTPException(503,"عدادات مراحل عينة التجربة غير صالحة.")
     seen_keys=set();actual_counts={"A":0,"B":0}
     for index,item in enumerate(cohort["cases"]):
         if not isinstance(item,dict):
-            raise HTTPException(503,f"عنصر الطيار رقم {index+1} غير صالح.")
+            raise HTTPException(503,f"عنصر التجربة رقم {index+1} غير صالح.")
         review_id=item.get("review_id");review_key=item.get("review_id_key")
         phase=item.get("phase");domain=item.get("type");sequence=item.get("pilot_sequence")
         if (not isinstance(review_id,int) or isinstance(review_id,bool) or review_id<1
@@ -121,12 +121,12 @@ def _validate_human_review_pilot_cohort(cohort:dict):
             or phase not in actual_counts
             or not isinstance(sequence,int) or isinstance(sequence,bool) or sequence<1
             or not isinstance(item.get("subtype"),str)):
-            raise HTTPException(503,f"عقد عنصر الطيار رقم {index+1} غير مكتمل أو غير متسق.")
+            raise HTTPException(503,f"عقد عنصر التجربة رقم {index+1} غير مكتمل أو غير متسق.")
         if review_key in seen_keys:
-            raise HTTPException(503,"تحتوي عينة الطيار على مرجع حالة مكرر.")
+            raise HTTPException(503,"تحتوي عينة التجربة على مرجع حالة مكرر.")
         seen_keys.add(review_key);actual_counts[phase]+=1
     if phase_counts!={"A":actual_counts["A"],"B":actual_counts["B"]}:
-        raise HTTPException(503,"عدادات مراحل الطيار لا تطابق الحالات المجمدة.")
+        raise HTTPException(503,"عدادات مراحل التجربة لا تطابق الحالات المجمدة.")
     return actual_counts
 
 def _raw_dimension_values(db, column, dimension: str):
@@ -3358,7 +3358,7 @@ def review_workbench_pilot(x_admin_token:str|None=Header(default=None)):
     try:
         cohort_hash=hashlib.sha256(PILOT_COHORT_PATH.read_bytes()).hexdigest()
     except OSError as exc:
-        raise HTTPException(503,"تعذر بصم عينة الطيار المجمدة.") from exc
+        raise HTTPException(503,"تعذر بصم عينة التجربة المجمدة.") from exc
     current=review_queue(x_admin_token,"all","ALL",1000,disposition="ALL")
     by_key={f"{item.get('domain')}:{item.get('id')}":item for item in current}
     with SessionLocal() as db:
@@ -3417,7 +3417,7 @@ def review_workbench_pilot(x_admin_token:str|None=Header(default=None)):
 def review_workbench_pilot_event(payload:HumanReviewPilotEventPayload,x_admin_token:str|None=Header(default=None)):
     identity=review_write_auth(x_admin_token)
     cohort=_load_human_review_pilot_cohort()
-    if payload.pilot_id!=cohort["pilot_id"]:raise HTTPException(404,"الطيار غير موجود.")
+    if payload.pilot_id!=cohort["pilot_id"]:raise HTTPException(404,"التجربة غير موجودة.")
     with SessionLocal() as db:
         prior=[event.payload for event in db.scalars(select(SystemEvent).where(
             SystemEvent.event_type=="HUMAN_REVIEW_PILOT_EVENT").order_by(SystemEvent.created_at.asc(),SystemEvent.id.asc())).all()
@@ -3459,7 +3459,7 @@ def review_workbench_pilot_event(payload:HumanReviewPilotEventPayload,x_admin_to
                 db.commit()
             return {"ok":True,"active_phase":"B" if any(event.get("event_kind")=="PHASE_A_REVIEWED" for event in prior) else "A"}
         if not any(event.get("event_kind")=="PILOT_STARTED" for event in prior):
-            raise HTTPException(409,"ابدأ الطيار قبل تسجيل نتائجه.")
+            raise HTTPException(409,"ابدأ التجربة قبل تسجيل نتائجها.")
         phase_a_reviewed=any(event.get("event_kind")=="PHASE_A_REVIEWED" for event in prior)
         if payload.event_kind=="PHASE_A_REVIEWED":
             completed={event.get("review_id_key") for event in prior if event.get("event_kind")=="CASE_OUTCOME" and event.get("phase")=="A"}
@@ -3473,7 +3473,7 @@ def review_workbench_pilot_event(payload:HumanReviewPilotEventPayload,x_admin_to
                 db.commit()
             return {"ok":True,"active_phase":"B"}
         if not payload.review_id_key or not payload.phase or not payload.outcome:
-            raise HTTPException(422,"بيانات حالة الطيار غير مكتملة.")
+            raise HTTPException(422,"بيانات حالة التجربة غير مكتملة.")
         frozen=next((case for case in cohort["cases"] if case["review_id_key"]==payload.review_id_key),None)
         if not frozen or frozen.get("phase")!=payload.phase:raise HTTPException(409,"الحالة ليست جزءًا من هذه المرحلة المجمدة.")
         if payload.phase=="B" and not phase_a_reviewed:raise HTTPException(409,"تبدأ المرحلة ب بعد مراجعة نتائج المرحلة أ.")
@@ -3500,7 +3500,7 @@ def review_workbench_pilot_event(payload:HumanReviewPilotEventPayload,x_admin_to
             human_decision=next((event for event in decisions if (event.after_json or {}).get("decision")
                 and (event.request_metadata or {}).get("decision_kind")=="HUMAN"),None)
             if review.status not in _review_closed_statuses(domain) or not human_decision or (started_at and dt(human_decision.created_at)<started_at):
-                raise HTTPException(409,"يجب أن يسبق تسجيل الحسم قرار بشري مدقق داخل الطيار.")
+                raise HTTPException(409,"يجب أن يسبق تسجيل الحسم قرار بشري مدقق داخل التجربة.")
         elif payload.outcome in {"KEPT_OPEN","SOURCE_RECHECK_REQUIRED"}:
             if review.status!=_review_open_status(domain):raise HTTPException(409,"هذه الحالة لم تعد مفتوحة.")
             if payload.outcome=="SOURCE_RECHECK_REQUIRED":
@@ -3514,12 +3514,12 @@ def review_workbench_pilot_event(payload:HumanReviewPilotEventPayload,x_admin_to
                     request_metadata={"actor":identity.get("display_name") or identity.get("role") or "configured_admin_token",
                         "actor_role":identity.get("role") or "admin_token","decision_kind":"HUMAN","metrics_purpose":"WORKFLOW_CALIBRATION_ONLY"},
                     created_at=utcnow()))
-        else:raise HTTPException(422,"نتيجة الطيار غير مدعومة.")
+        else:raise HTTPException(422,"نتيجة التجربة غير مدعومة.")
         feedback=payload.feedback or {}
         allowed_feedback={"evidence_sufficiency":{"YES","PARTIAL","NO"},"decision_clarity":{"YES","NO"},
             "recommendation_helpfulness":{"YES","PARTIAL","NO","NONE"},"actions_appropriate":{"YES","NO"}}
         if payload.event_kind=="CASE_OUTCOME":
-            if set(feedback)!=(set(allowed_feedback)|{"missing_evidence_note"}):raise HTTPException(422,"أكمل أسئلة ملاحظات الطيار الأربعة.")
+            if set(feedback)!=(set(allowed_feedback)|{"missing_evidence_note"}):raise HTTPException(422,"أكمل أسئلة ملاحظات التجربة الأربعة.")
             if any(feedback.get(key) not in options for key,options in allowed_feedback.items()):raise HTTPException(422,"إجابات التغذية الراجعة غير صالحة.")
         metrics=payload.metrics or {}; allowed_metrics={"review_opened_at","first_evidence_interaction_at","decision_preview_opened_at",
             "decision_submitted_at","handling_time_seconds","time_to_first_evidence_seconds","time_from_preview_to_submit_seconds",
