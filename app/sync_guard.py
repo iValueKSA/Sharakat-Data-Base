@@ -21,7 +21,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from .models import Source, SyncJob, SystemEvent
 from .sync_lifecycle import transition_sync_job
@@ -70,16 +70,35 @@ def _short_lock_wait(db) -> None:
         db.execute(text(f"SET LOCAL lock_timeout = '{LOCK_WAIT}'"))
 
 
+def _heartbeat_select(source_id: int):
+    """The running jobs of a source, locked without waiting: a row the sync body holds is skipped, not waited for.
+
+    The next beat (one interval later) tries again. On PostgreSQL this is FOR UPDATE SKIP LOCKED.
+    """
+    return select(SyncJob).where(SyncJob.source_id == source_id, SyncJob.job_state == "RUNNING").with_for_update(
+        skip_locked=True)
+
+
 def touch_heartbeat(source_key: str, *, now: datetime | None = None) -> int:
-    """Write the heartbeat of this source's running job. Returns the number of jobs touched."""
+    """Write the heartbeat of this source's running job. Returns the number of jobs touched.
+
+    The heartbeat never contends with the sync body for the job row: a busy row is skipped and logged, and
+    the beat is retried at the next interval.
+    """
     from .database import SessionLocal
     now = now or datetime.now(timezone.utc)
     with SessionLocal() as db:
-        _short_lock_wait(db)
         source_id = db.scalar(select(Source.id).where(Source.source_key == source_key))
         if source_id is None:
             return 0
-        jobs = db.scalars(select(SyncJob).where(SyncJob.source_id == source_id, SyncJob.job_state == "RUNNING")).all()
+        jobs = db.scalars(_heartbeat_select(source_id)).all()
+        if not jobs:
+            busy = db.scalar(select(func.count(SyncJob.id)).where(
+                SyncJob.source_id == source_id, SyncJob.job_state == "RUNNING"))
+            if busy:
+                logger.warning("heartbeat skipped source=%s: the job row is busy; the next beat retries", source_key)
+            db.rollback()
+            return 0
         for job in jobs:
             job.heartbeat_at = now
         db.commit()

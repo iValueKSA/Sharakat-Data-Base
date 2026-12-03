@@ -12,6 +12,16 @@ import httpx
 from .adapters import ADAPTERS, FurasAdapter, InvestSaudiAdapter, PARSER_VERSION, LOCATION_ACCEPTANCE_THRESHOLD, normalized_record, SourceBlocked, normalize_sector
 from .database import SessionLocal
 logger = logging.getLogger("sharakat.service")
+
+
+def failure_reason(exc: BaseException) -> str:
+    """A failure reason that is never empty: the class name, then the message when there is one.
+
+    A timeout often has an empty message, which left ncp's failed job with no reason.
+    """
+    text = str(exc).strip()
+    name = type(exc).__name__
+    return f"{name}: {text}" if text else name
 from .models import Source, Opportunity, SourceOpportunity, SourceOpportunityDatasetMembership, SourceObservation, SourceOpportunityTaxonomy, OpportunityLocation, QualificationReview, SyncJob, SourceError, ChangeHistory, SystemEvent, AuditEvent, FieldProvenance, DuplicateCandidate, OpportunityConflict, SourceContentItem, LocationReview, TaxonomyMapping, OrganizationAlias, SourceLimitation, ModonLocation, NcpProjectEvent, AlertEvent, OpportunityAssetFacilityType, GeographicReferenceDataset, GeographicReferenceUnit
 from .filter_canonicalization import canonical_value, comparison_key
 from .standardization import STANDARDIZATION_VERSION, canonical_identity, standardize_opportunity
@@ -1940,7 +1950,7 @@ async def _sync_source_unlocked(source_key:str,queued_job_id:int|None=None,*,def
             if source:source.sync_status="BLOCKED";source.technical_health="BLOCKED"
             finished_at=NOW()
             finalized=bool(job and transition_sync_job(db,job,target_state="COMPLETED_WITH_WARNINGS",target_status="BLOCKED",
-                finished_at=finished_at,allowed_from={"RUNNING"},values={"heartbeat_at":finished_at,"error_message":str(exc)}))
+                finished_at=finished_at,allowed_from={"RUNNING"},values={"heartbeat_at":finished_at,"error_message":failure_reason(exc)}))
             if not finalized:
                 db.rollback();db.close()
                 return {"status":"STALE_FINALIZER_IGNORED","source_key":source_key,"job_id":queued_job_id}
@@ -1954,7 +1964,7 @@ async def _sync_source_unlocked(source_key:str,queued_job_id:int|None=None,*,def
                 from .furas_checkpoint import append_failure_diagnostic
                 job.metrics_json=append_failure_diagnostic(job.metrics_json or {},exc,
                     failure_stage="WORKER_SHUTDOWN",retryable=True)
-                job.error_message=str(exc);job.heartbeat_at=NOW();db.commit()
+                job.error_message=failure_reason(exc);job.heartbeat_at=NOW();db.commit()
             raise
         except Exception as exc:
             db.rollback()
@@ -1982,9 +1992,9 @@ async def _sync_source_unlocked(source_key:str,queued_job_id:int|None=None,*,def
                     if job.job_state not in {"RUNNING","RETRYING"}:
                         db.rollback();db.close()
                         return {"status":"STALE_FINALIZER_IGNORED","source_key":source_key,"job_id":job.id}
-                    job.error_message=str(exc);job.heartbeat_at=NOW()
+                    job.error_message=failure_reason(exc);job.heartbeat_at=NOW()
                 elif not transition_sync_job(db,job,target_state="FAILED",target_status="FAILED",finished_at=NOW(),
-                        allowed_from={"RUNNING","RETRYING"},values={"heartbeat_at":NOW(),"error_message":str(exc)}):
+                        allowed_from={"RUNNING","RETRYING"},values={"heartbeat_at":NOW(),"error_message":failure_reason(exc)}):
                     db.rollback();db.close()
                     return {"status":"STALE_FINALIZER_IGNORED","source_key":source_key,"job_id":job.id}
             if source: db.add(SourceError(source_id=source.id,occurred_at=NOW(),category="HTTP_5XX" if http_status and http_status>=500 else type(exc).__name__,message=str(exc)))
