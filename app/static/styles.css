@@ -210,28 +210,15 @@ td small{font-size:var(--font-size-caption)}.detail-head h2{font-size:var(--fs-t
 
 
 
-/* Opportunity list filter toolbar: preserve RTL order without flex intrinsic overflow. */
-#view-opportunities .table-panel>.filter-bar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:center;gap:8px;min-width:0}
+/* Opportunity list filter toolbar: layout lives in ui-theme.css (#view-opportunities .filter-bar). */
 #tableNationalGeoFilters{margin-bottom:10px;padding:0;overflow:hidden}
 #tableNationalGeoFilters .geographic-filter-bar{display:flex;align-items:center;justify-content:flex-start;gap:14px;padding:12px 16px}
 #tableNationalGeoFilters label{display:grid;grid-template-columns:auto minmax(220px,360px);align-items:center;gap:10px;color:var(--ahda-depth);font-size:var(--font-size-table);font-weight:700}
 #tableNationalGeoFilters select{width:100%;min-width:0}
 .geographic-filter-note{margin:0;color:var(--color-muted);font-size:var(--font-size-caption)}
-#view-opportunities .filter-bar>*{min-width:0;max-width:100%}
-#view-opportunities .filter-bar .search-box{grid-column:span 2;width:100%;min-width:0;flex:none}
-#view-opportunities .filter-bar .search-box input{width:100%;min-width:0}
-#view-opportunities .filter-bar select{width:100%;min-width:0;max-width:100%;flex:none}
-#view-opportunities .filter-bar .filter-reset{width:100%;min-width:0;max-width:100%;min-height:38px;justify-self:stretch;flex:none;padding-inline:12px;white-space:nowrap}
-@media(min-width:1700px){
-  #view-opportunities .table-panel>.filter-bar{grid-template-columns:minmax(175px,1.35fr) repeat(9,minmax(100px,1fr)) minmax(112px,max-content);gap:8px}
-  #view-opportunities .filter-bar .search-box{grid-column:auto}
-  #view-opportunities .filter-bar .filter-reset{width:auto;min-width:112px}
-}
 @media(max-width:920px){
-  #view-opportunities .table-panel>.filter-bar{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:10px}
   #tableNationalGeoFilters .geographic-filter-bar{align-items:stretch;flex-direction:column;gap:7px;padding:10px}
   #tableNationalGeoFilters label{grid-template-columns:minmax(0,1fr);gap:5px}
-  #view-opportunities .filter-bar .search-box,#view-opportunities .filter-bar .filter-reset{grid-column:1/-1}
 }
 #view-opportunities .table-wrap{direction:ltr}#view-opportunities .table-wrap table{direction:rtl}
 #view-opportunities table [data-column="action"]{width:48px;min-width:48px;text-align:center}

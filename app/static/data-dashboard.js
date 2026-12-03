@@ -145,32 +145,20 @@
       return [...top, ...pinned];
   }
 
-  function renderColumns(containerId, input, dimension, caption) {
+  // Horizontal bars (HTML): long Arabic labels stay readable at every width. Same click-to-filter attributes as before.
+  function renderBars(containerId, input, dimension, caption) {
     const host = $(containerId), rows = topWithRemainder(input, caption);
     if (!rows.length) { showEmpty(host, "لا تتوفر بيانات ضمن المرشحات الحالية."); return; }
-    const width = Math.max(360, Math.round(host.clientWidth || 640));
-    const height = 286;
-    const pad = { left: 44, right: 12, top: 14, bottom: 76 };
-    const plotW = width - pad.left - pad.right, plotH = height - pad.top - pad.bottom;
-    const maximum = niceMax(Math.max(...rows.map((row) => Number(row.count || 0))));
-    const band = plotW / rows.length, barW = Math.min(58, band * .68);
+    const maximum = niceMax(Math.max(...rows.map((row) => Number(row.count || 0)))) || 1;
     const denominator = Number(window.lastDashboardData?.kpis?.total || 0);
-    const grid = Array.from({ length: 5 }, (_, index) => {
-      const value = maximum * index / 4, y = pad.top + plotH - plotH * index / 4;
-      return `<line class="rd-gridline" x1="${pad.left}" x2="${width - pad.right}" y1="${y}" y2="${y}"/><text class="rd-axis-label" x="${pad.left - 8}" y="${y + 4}" text-anchor="end">${n(Math.round(value))}</text>`;
-    }).join("");
     const bars = rows.map((row, index) => {
-      const value = Number(row.count || 0), x = pad.left + band * index + (band - barW) / 2;
-      const barH = Math.max(value ? 2 : 0, plotH * value / maximum), y = pad.top + plotH - barH;
-      const display = label(dimension, row.name), lines = escapeLabelLines(display, Math.max(8, Math.min(14, Math.floor(band / 6.5))));
-      const text = lines.map((part, line) => `<tspan x="${x + barW / 2}" dy="${line ? 14 : 0}">${esc(part)}</tspan>`).join("");
-        const fill = row.aggregate ? "#d1cbbd" : dimension === "sector" ? sectorColors[row.canonical_id] || colors[index % colors.length] : row.canonical_id?.endsWith(":missing") ? "#989899" : dimension === "opportunity_type" ? "#378aa4" : colors[index % colors.length];
+      const value = Number(row.count || 0), display = label(dimension, row.name);
+      const fill = row.aggregate ? "#d1cbbd" : dimension === "sector" ? sectorColors[row.canonical_id] || colors[index % colors.length] : row.canonical_id?.endsWith(":missing") ? "#989899" : dimension === "opportunity_type" ? "#378aa4" : colors[index % colors.length];
       const sectorGroup = dimension === "sector" && row.aggregate && row.member_values?.length;
       const attrs = sectorGroup
         ? `role="button" tabindex="0" data-dash-filter="sector_values" data-dash-values="${esc(JSON.stringify(row.member_values))}" aria-label="تصفية حسب ${esc(display)}: ${n(value)} فرصة" data-tip-label="${esc(display)}" data-tip-value="${esc(`${n(value)} فرصة`)}" data-tip-share="يشمل أخرى والقطاعات الأقل عددًا"`
-        : row.aggregate ? `role="img" aria-label="${esc(display)}: ${n(value)} فرصة"` : attr(row, dimension, denominator);
-      const tipAttrs = row.aggregate && !sectorGroup ? `data-tip-label="${esc(display)}" data-tip-value="${esc(`${n(value)} فرصة`)}" data-tip-share="مجموع بقية الفئات"` : "";
-      return `<g class="rd-column" ${attrs} ${tipAttrs}><title>${esc(display)} · ${n(value)} فرصة</title><rect class="rd-column-hit" x="${pad.left + band * index}" y="${pad.top}" width="${band}" height="${plotH + 70}"/><rect class="rd-column-bar" x="${x}" y="${y}" width="${barW}" height="${barH}" rx="3" style="--rd-column-color:${fill}"/><text class="rd-column-value" x="${x + barW / 2}" y="${Math.max(pad.top + 11, y - 6)}" text-anchor="middle">${n(value)}</text><text class="rd-column-label" x="${x + barW / 2}" y="${height - 52}" text-anchor="middle" direction="rtl">${text}</text>${row.gap ? `<text class="rd-gap-marker" x="${x + barW / 2}" y="${pad.top + plotH - 8}" text-anchor="middle">فجوة</text>` : ""}</g>`;
+        : row.aggregate ? `data-tip-label="${esc(display)}" data-tip-value="${esc(`${n(value)} فرصة`)}" data-tip-share="مجموع بقية الفئات"` : attr(row, dimension, denominator);
+      return `<div class="rd-hbar${row.gap ? " is-gap" : ""}${row.aggregate ? " is-aggregate" : ""}" ${attrs}><span class="rd-hbar-label">${esc(display)}</span><span class="rd-hbar-track"><b style="width:${(value / maximum * 100).toFixed(2)}%;background:${fill}"></b></span><strong class="rd-hbar-value">${n(value)}</strong>${row.gap ? '<small class="rd-hbar-gap">فجوة</small>' : ""}</div>`;
     }).join("");
     const aggregate = rows.find((row) => row.aggregate && (dimension === "sector" || dimension === "asset_type"));
     const isAdmin = document.body.dataset.userRole === "admin";
@@ -178,10 +166,9 @@
       ? `<p class="rd-chart-note">«قطاعات أخرى» تضم ${n(aggregate.count)} فرصة من القطاعات غير المصنفة أو غير المحددة أو «أخرى» في المصدر؛ ويشمل النقر كل القطاعات المجمعة.</p>`
       : rows.some((row) => row.aggregate) && dimension === "asset_type" ? `<p class="rd-chart-note">أُجمعت ${n(aggregate?.tail_count || 0)} فرصة من الأنواع الأقل عددًا والمصدر «أخرى» في «أنواع أخرى»؛ أعدادها ضمن المجموع.</p>`
       : rows.some((row) => row.aggregate) ? `<p class="rd-chart-note">أُجمعت ${n(input.length - 7)} فئات أقل عددًا في «فئات أقل عددًا»؛ أعدادها ضمن المجموع.</p>` : "";
-    host.innerHTML = `<svg class="rd-chart-svg rd-columns-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(caption)}: ${n(sum(input))} فرصة">${grid}${bars}</svg>${chartNote}${chartTooltipMarkup()}`;
+    host.innerHTML = `<div class="rd-hbars" aria-label="${esc(caption)}: ${n(sum(input))} فرصة">${bars}</div>${chartNote}${chartTooltipMarkup()}`;
     setBusy(containerId, false);
   }
-
 
   function renderSparkMetrics(data) {
     const k = data.kpis || {}, active = Number(k.active || 0);
@@ -241,13 +228,14 @@
     if (message) host.dataset.state = state;
     else delete host.dataset.state;
   }
-  function renderMapStats(counts, scope) {
-    const items = [["ضمن النتائج", counts.total],
-      ["فرص مؤهلة للظهور على الخريطة", counts.exact_mapped],
-      ["فرص غير مؤهلة للظهور على الخريطة", counts.unmapped],
-      ["فرص بدون إحداثيات", counts.truly_missing_coordinates],
-      ["فرص لديها إحداثيات غير معتمدة جغرافيًا", counts.coordinates_present_but_not_map_eligible]];
-    $("rdGeoStats").innerHTML = items.map(([title, value], index) => `<span class="${index === 1 ? "is-primary" : ""}"><small>${title}</small><b>${n(value)}</b></span>`).join("");
+  function renderMapStats(counts) {
+    const isAdmin = document.body.dataset.userRole === "admin";
+    const items = [["إجمالي النتائج", counts.total, ""],
+      ["على الخريطة", counts.exact_mapped, "فرص مؤهلة للظهور على الخريطة"],
+      ["خارج الحدود", counts.unmapped, "فرص غير مؤهلة للظهور على الخريطة"],
+      ["بدون إحداثيات", counts.truly_missing_coordinates, "فرص بدون إحداثيات"],
+      ["إحداثيات غير معتمدة", counts.coordinates_present_but_not_map_eligible, "فرص لديها إحداثيات غير معتمدة جغرافيًا"]];
+    $("rdGeoStats").innerHTML = items.map(([title, value, help], index) => `<span class="${index === 1 ? "is-primary" : ""}"${isAdmin && help ? ` title="${esc(help)}"` : ""}><small>${title}</small><b>${n(value)}</b></span>`).join("");
   }
   function renderMapHeading(data) {
     const national = data.map_scope === "NATIONAL";
@@ -264,10 +252,10 @@
     if (mapLoading) return mapLoading;
     mapLoading = (async () => {
       if (!window.L) throw new Error("تعذر تحميل مكتبة الخريطة المحلية.");
-      map = window.L.map("rdOpportunityMap", { zoomControl: false, scrollWheelZoom: false, preferCanvas: true }).setView(scope === "NATIONAL" ? [24, 45] : mapCenter, scope === "NATIONAL" ? 5 : 9);
+      map = window.L.map("rdOpportunityMap", { zoomControl: false, scrollWheelZoom: false, preferCanvas: true, maxZoom: 18, minZoom: 4 }).setView(scope === "NATIONAL" ? [24, 45] : mapCenter, scope === "NATIONAL" ? 5 : 9);
       window.L.control.zoom({ position: "topright" }).addTo(map);
-      const tiles = window.L.tileLayer("https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}{r}.png", { maxZoom: 20, attribution: '&copy; <a href="https://stadiamaps.com/attribution/" target="_blank" rel="noreferrer">Stadia Maps</a> &copy; <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">OpenMapTiles</a> &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>' });
-      tiles.on("tileerror", () => mapNotice("تعذر تحميل خريطة الأساس؛ ستبقى الحدود والنقاط المحلية متاحة.")); tiles.addTo(map);
+      // No basemap tiles: the local boundary and the points are the only layers, so the page makes no external requests.
+      map.attributionControl.setPrefix(false);
       clusterLayer = window.L.markerClusterGroup({ showCoverageOnHover: false, spiderfyOnMaxZoom: true, maxClusterRadius: 46,
         chunkedLoading: true, chunkInterval: 180, chunkDelay: 35, iconCreateFunction: (cluster) => {
         const count = cluster.getAllChildMarkers().reduce((value, marker) => value + Number(marker.options.opportunityCount || 1), 0);
@@ -339,8 +327,8 @@
   function render(data, filters) {
     window.lastDashboardData = data;
     renderSparkMetrics(data);
-    renderColumns("rdSectorChart", data.by_sector || [], "sector", "القطاعات");
-    renderColumns("rdAssetTypeChart", data.by_asset_type || [], "asset_type", "أنواع الأصول");
+    renderBars("rdSectorChart", data.by_sector || [], "sector", "القطاعات");
+    renderBars("rdAssetTypeChart", data.by_asset_type || [], "asset_type", "أنواع الأصول");
     renderRank("rdOwnerRank", data.by_owner || [], "owner", "لا توجد جهات ضمن النتائج الحالية.");
     root.classList.remove("is-refreshing"); root.setAttribute("aria-busy", "false");
     loadMap(filters || {});
@@ -402,8 +390,8 @@
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       if (window.lastDashboardData) {
-        renderColumns("rdSectorChart", window.lastDashboardData.by_sector || [], "sector", "القطاعات");
-        renderColumns("rdAssetTypeChart", window.lastDashboardData.by_asset_type || [], "asset_type", "أنواع الأصول");
+        renderBars("rdSectorChart", window.lastDashboardData.by_sector || [], "sector", "القطاعات");
+        renderBars("rdAssetTypeChart", window.lastDashboardData.by_asset_type || [], "asset_type", "أنواع الأصول");
       }
       if (mapReady) map?.invalidateSize({ pan: false });
     }, 140);

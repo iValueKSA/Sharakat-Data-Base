@@ -721,8 +721,11 @@ a.ov-click:hover, button.ov-click:hover { background: rgba(195,152,83,.08); }
 #view-opportunities button.filter-chip:focus-visible { outline: 2px solid var(--ui-indigo); outline-offset: 2px; }
 #view-opportunities .filter-chip-x { font-size: var(--fs-label); line-height: 1; color: var(--ui-muted); }
 #view-opportunities .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-@media (min-width: 1280px) and (max-width: 1919px) { #view-opportunities .filter-primary { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
-@media (min-width: 1920px) { #view-opportunities .filter-primary { grid-template-columns: repeat(6, minmax(0, 1fr)); } #view-opportunities .filter-more-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+/* Each primary select keeps at least 176px so a selected value such as an owner name is readable. */
+#view-opportunities .filter-primary { grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); }
+#view-opportunities .filter-select { min-width: 176px; }
+#view-opportunities .filter-more[open] { background: var(--ui-raised); border: 1px solid var(--ui-line); border-radius: 12px; padding: 10px 14px 14px; }
+#view-opportunities .filter-more-grid { grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); }
 
 /* Analysis page: map with an attribution popover, owners beside the map, proportional deadline bar. */
 #view-data-dashboard .rd-map-wrap { position: relative; }
@@ -751,3 +754,72 @@ a.ov-click:hover, button.ov-click:hover { background: rgba(195,152,83,.08); }
 #view-data-dashboard .rd-deadline-legend-item.is-urgent b { color: #ffffff; font-weight: 700; }
 #view-data-dashboard .rd-deadline-legend-item.is-muted { opacity: .65; border-style: dashed; }
 #view-data-dashboard .rd-gap-marker { fill: #fbbf24; font-size: var(--fs-caption); font-weight: 700; }
+
+/* ---- Analysis layout (ui-fix): one authoritative grid. Column 1: sector, then map. Column 2: asset types, then owners.
+   Each row stretches to equal height. One column below 1280px. ---- */
+#view-data-dashboard .rd-deadline-section { display: block; margin-bottom: 12px; }
+#view-data-dashboard #rdDeadlineCard { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px 18px; width: 100%; min-width: 0; }
+#view-data-dashboard #rdDeadlineCard > .rd-metric-icon { display: none; }
+#view-data-dashboard #rdDeadlineCard > div { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; }
+#view-data-dashboard #rdDeadlineCard > div b { font-size: var(--fs-lead); }
+#view-data-dashboard #rdDeadlineBuckets { display: block; grid-column: auto; grid-row: auto; min-height: 0; min-width: 0; padding: 0; gap: 0; grid-template-columns: none; }
+
+#view-data-dashboard .rd-analysis-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "sector asset" "map owners"; gap: 14px; align-items: stretch; }
+#view-data-dashboard .rd-analysis-grid > .rd-area-sector { grid-area: sector; }
+#view-data-dashboard .rd-analysis-grid > .rd-area-asset { grid-area: asset; }
+#view-data-dashboard .rd-analysis-grid > .rd-area-map { grid-area: map; }
+#view-data-dashboard .rd-analysis-grid > .rd-area-owners { grid-area: owners; }
+#view-data-dashboard .rd-analysis-grid > article { display: flex; flex-direction: column; min-width: 0; margin: 0; }
+#view-data-dashboard .rd-analysis-grid > article > .rd-chart-area,
+#view-data-dashboard .rd-analysis-grid > article > .rd-rank-list { flex: 1 1 auto; min-height: 0; }
+@media (max-width: 1279px) {
+  #view-data-dashboard .rd-analysis-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "sector" "asset" "map" "owners"; }
+}
+
+/* Horizontal bars: full labels, proportional track, the value on the left edge (RTL). */
+#view-data-dashboard .rd-hbars { display: grid; gap: 6px; padding: 4px 2px; }
+#view-data-dashboard .rd-hbar { display: grid; grid-template-columns: minmax(118px, 38%) minmax(0, 1fr) 46px; align-items: center; gap: 10px; min-height: 32px; padding: 4px 8px; border-radius: 8px; cursor: default; }
+#view-data-dashboard .rd-hbar[role="button"] { cursor: pointer; }
+#view-data-dashboard .rd-hbar[role="button"]:hover, #view-data-dashboard .rd-hbar[role="button"]:focus-visible { background: rgba(129, 140, 248, .1); outline: none; }
+#view-data-dashboard .rd-hbar-label { color: #e2e8f0; font-size: var(--fs-caption); line-height: 1.3; overflow-wrap: anywhere; }
+#view-data-dashboard .rd-hbar-track { height: 12px; border-radius: 999px; background: rgba(148, 163, 184, .14); overflow: hidden; min-width: 0; }
+#view-data-dashboard .rd-hbar-track b { display: block; height: 100%; border-radius: 999px; min-width: 2px; }
+#view-data-dashboard .rd-hbar-value { color: #fff; font-size: var(--fs-caption); text-align: end; font-variant-numeric: tabular-nums; }
+#view-data-dashboard .rd-hbar-gap { grid-column: 1 / -1; color: #fbbf24; font-size: var(--fs-caption); }
+#view-data-dashboard .rd-hbar.is-gap .rd-hbar-track { background: repeating-linear-gradient(45deg, rgba(251, 191, 36, .25) 0 6px, transparent 6px 12px); }
+
+/* Map: fixed height, KPI tiles in a 3-per-row grid with short labels. */
+#view-data-dashboard .rd-map-wrap { position: relative; min-height: 0; }
+#view-data-dashboard .rd-map-canvas { width: 100%; height: 340px; }
+#view-data-dashboard .rd-map-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 8px; margin: 0 0 10px; }
+#view-data-dashboard .rd-map-stats > span { display: grid; gap: 3px; min-width: 0; padding: 8px 10px; border-radius: 10px; }
+#view-data-dashboard .rd-map-stats small { font-size: var(--fs-caption); line-height: 1.3; overflow-wrap: anywhere; }
+#view-data-dashboard .rd-map-stats b { font-size: var(--fs-label); }
+#view-data-dashboard .rd-map-stats > span.is-primary b { font-size: var(--fs-body); }
+
+/* Deadline card: full-width bar and legend. Legacy single-bar rules (34px, overflow hidden) are overridden here. */
+#view-data-dashboard #rdDeadlineCard { display: block !important; height: auto !important; min-height: 0 !important; overflow: visible !important; padding: 16px 18px; }
+#view-data-dashboard #rdDeadlineCard > div { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+#view-data-dashboard #rdDeadlineBuckets { display: block !important; width: 100%; margin-top: 12px; }
+#view-data-dashboard #rdDeadlineCard .rd-deadline-bar { display: grid !important; width: 100% !important; max-width: none !important; height: auto !important; gap: 10px; align-self: stretch; }
+#view-data-dashboard #rdDeadlineCard .rd-deadline-track { display: flex !important; width: 100% !important; height: 22px !important; }
+#view-data-dashboard #rdDeadlineCard .rd-deadline-legend { width: 100%; height: auto !important; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px 12px; }
+#view-data-dashboard #rdDeadlineCard .rd-deadline-legend-item { min-height: 40px; }
+#view-data-dashboard #rdDeadlineBuckets { height: auto !important; max-height: none !important; overflow: visible !important; }
+#view-data-dashboard #rdDeadlineCard .rd-deadline-bar { height: auto !important; }
+#view-data-dashboard #rdDeadlineCard .rd-deadline-bar { max-height: none !important; }
+/* Owners list: rows keep their own height; the card stretches to the map row height instead of spacing rows apart. */
+#view-data-dashboard .rd-analysis-grid > .rd-area-owners > .rd-rank-list { display: grid; align-content: start; gap: 8px; }
+#view-data-dashboard .rd-analysis-grid > .rd-area-owners .rd-rank-row { min-height: 0; }
+
+/* Review page: grouped queue, two-line decision buttons, collapsible technical details. */
+#view-review .review-group-head { padding: 12px 6px 6px; border-bottom: 1px solid var(--ui-line); }
+#view-review .review-group-head h3 { margin: 0; font-size: var(--fs-label); color: var(--ui-text); display: flex; align-items: center; gap: 8px; }
+#view-review .review-group-head h3 span { font-size: var(--fs-caption); padding: 1px 8px; border-radius: 999px; background: rgba(129,140,248,.14); color: #c7d2fe; font-variant-numeric: tabular-nums; }
+#view-review .review-group-head p { margin: 4px 0 0; color: var(--ui-muted); font-size: var(--fs-caption); line-height: 1.5; }
+#view-review .review-action-button { display: grid; gap: 4px; text-align: start; min-height: 58px; }
+#view-review .review-action-button b { font-size: var(--fs-label); }
+#view-review .review-action-button small { color: var(--ui-muted); font-size: var(--fs-caption); line-height: 1.45; font-weight: 400; }
+#view-review details.review-tech { margin-top: 8px; border-top: 1px dashed var(--ui-line); padding-top: 8px; }
+#view-review details.review-tech > summary { cursor: pointer; color: var(--ui-muted); font-size: var(--fs-caption); }
+#view-review details.review-tech small { display: block; color: var(--ui-muted); font-size: var(--fs-caption); margin: 6px 0; }

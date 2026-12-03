@@ -110,7 +110,7 @@ def test_ui_has_dedicated_difference_panel_and_blocker_copy():
     assert "الاختلافات بين الفرصتين" in js
     assert "لماذا تتطلب هذه الحالة مراجعة بشرية؟" in js
     assert "عرض الحقول المتطابقة" in js
-    assert "غير محسوم / إبقاء للمراجعة" in js
+    assert "لا أعرف بعد — أبقِها مفتوحة" in js
     assert "data-review-keep-open" in js
 
 
