@@ -51,6 +51,14 @@ def _field_rank(db: Session, master_id: int, field: str) -> int:
     return max(provenance_rank, record_rank)
 
 
+def _furas_objectid(record: SourceOpportunity) -> str | None:
+    """The Furas OBJECTID of a Furas source record, or None (other sources and records without one)."""
+    if not record.source or record.source.source_key != "furas":
+        return None
+    value = ((record.raw_data_json or {}).get("attributes") or {}).get("OBJECTID")
+    return None if value in (None, "") else str(value)
+
+
 def merge_candidate(db: Session, candidate: DuplicateCandidate, *, performed_by: str = "admin",
                     identity_proof: dict | None = None) -> MergeAudit:
     if candidate.status != "PENDING":
@@ -76,8 +84,12 @@ def merge_candidate(db: Session, candidate: DuplicateCandidate, *, performed_by:
         a.source_id == b.source_id and a.official_source_id_normalized
         and a.official_source_id_normalized.casefold() == b.official_source_id_normalized.casefold()
         for a in target_records for b in source_records)
-    if not source_records or not (cross_source_match or same_article_alias or same_official_identity):
-        raise ValueError("merge must connect distinct sources or exact same-source article aliases")
+    # Furas identity rule: the same Furas OBJECTID is the same opportunity (a different OBJECTID is not).
+    target_objectids = {_furas_objectid(r) for r in target_records} - {None}
+    same_furas_objectid = any(_furas_objectid(r) in target_objectids for r in source_records)
+    if not source_records or not (cross_source_match or same_article_alias or same_official_identity
+                                  or same_furas_objectid):
+        raise ValueError("merge must connect distinct sources, exact same-source article aliases, or one Furas OBJECTID")
 
     before = snapshot(target)
     record_ids = [r.id for r in source_records]
