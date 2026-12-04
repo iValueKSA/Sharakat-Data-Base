@@ -208,7 +208,7 @@
 
 
 
-  let map = null, boundary = null, clusterLayer = null, heatLayer = null, currentMapData = null, mapMode = "clusters", mapReady = false, mapLoading = null, resizeTimer = null;
+  let map = null, boundary = null, clusterLayer = null, heatLayer = null, currentMapData = null, mapMode = "clusters", mapReady = false, mapLoading = null, resizeTimer = null, geoMap = null;
   const mapCenter = [25.4, 49.6];
   function focusMappedExtent(points) {
     if (!map) return;
@@ -314,9 +314,21 @@
       const data = await response.json();
       if (sequence !== mapLoadSequence) return;
       currentMapData = data; renderMapStats(data.counts, data.map_scope); renderMapHeading(data);
-      await ensureMap(data.map_scope);
-      if (sequence !== mapLoadSequence) return;
-      drawMap(data); mapNotice("");
+      if (data.map_scope === "NATIONAL") {
+        root.querySelectorAll("[data-rd-map-mode]").forEach((button) => { button.hidden = false; });
+        await ensureMap(data.map_scope);
+        if (sequence !== mapLoadSequence) return;
+        drawMap(data);
+      } else {
+        // Al-Ahsa: the shared map module (same visual language as the overview); the Leaflet modes do not apply.
+        root.querySelectorAll("[data-rd-map-mode]").forEach((button) => { button.hidden = true; });
+        if (!window.GeoMap) throw new Error("تعذر تحميل مكوّن الخريطة المحلي.");
+        if (!geoMap) geoMap = window.GeoMap.mount($("rdOpportunityMap"), { variant: "analysis" });
+        await geoMap.ready;
+        if (sequence !== mapLoadSequence) return;
+        geoMap.setData(data);
+      }
+      mapNotice("");
     } catch (error) {
       if (sequence === mapLoadSequence) mapNotice(error.message || "تعذر تحميل بيانات الخريطة؛ أعد تحميل اللوحة.");
     } finally {

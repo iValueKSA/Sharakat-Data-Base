@@ -498,18 +498,30 @@ function renderStaleSourceNote(sources) {
   note.hidden = false;
   note.innerHTML = `<a href="?view=sources">بعض المصادر غير محدّثة منذ ${ovNum(Math.floor(oldest))} يوماً</a>`;
 }
+let heroMap = null;
 async function renderOverviewMap() {
   const mount = $("mapHeroRuntime");
-  if (!mount || !window.renderEntityMap) return;
+  if (!mount || !window.GeoMap) return;
   try {
     const payload = await api("/api/data-dashboard/geography");
-    await window.renderEntityMap(mount, "alahsa", payload);
+    if (!heroMap) heroMap = window.GeoMap.mount(mount, { variant: "hero", arcAnchor: document.querySelector(".mh-head h1"), onReview: renderMapReview });
+    await heroMap.ready;
+    heroMap.setData(payload);
     const counts = payload.counts || {};
     $("mhUnmapped").textContent = `${ovNum(counts.unmapped || 0)} فرصة بدون موقع على الخريطة`;
-    $("mhAttr").textContent = window.ENTITY_MAPS.alahsa.attribution;
+    $("mhAttr").textContent = window.GeoMap.entity.alahsa.attribution;
   } catch (error) {
     mount.innerHTML = `<p class="ov-empty">تعذّر تحميل الخريطة الآن.</p>`;
   }
+}
+// Admin-only: stored points outside the governorate boundary. Their data is never changed here.
+function renderMapReview(items) {
+  const box = $("mhReview");
+  if (!box) return;
+  if (!Array.isArray(items)) { box.hidden = true; box.innerHTML = ""; return; }
+  box.hidden = false;
+  const rows = items.map(item => `<li><a href="?view=opportunities&id=${Number(item.id)}">${safe(item.reference || item.id)}</a> · ${safe((item.source || []).join("، ") || "المصدر غير محدد")} · <span dir="ltr">${Number(item.latitude).toFixed(5)}, ${Number(item.longitude).toFixed(5)}</span></li>`).join("");
+  box.innerHTML = `<h3>مواقع تحتاج مراجعة</h3><p>${ovNum(items.length)} سجل بإحداثيات خارج حدود المحافظة. لم تُعدَّل بياناتها ولا إحداثياتها.</p>${items.length ? `<ul>${rows}</ul>` : ""}`;
 }
 async function loadDashboard() {
   try {
@@ -1332,6 +1344,9 @@ async function initialize() {
   if (initialView === "executive") history.replaceState(null, "", `${location.pathname}?view=overview`);
   if (initialView && resolveRoute(initialView)) view(initialView, new URLSearchParams(location.search).get("tab") || undefined);
   else if (!initialView) await loadDashboard();
+  // Cold load of a shared link (?view=opportunities&id=<master id>): open that opportunity's detail.
+  const openId = new URLSearchParams(location.search).get("id");
+  if (initialView === "opportunities" && openId && /^\d+$/.test(openId)) showDetail(openId);
 }
 initialize();
 

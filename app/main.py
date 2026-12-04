@@ -35,7 +35,7 @@ from .geography_flags import geographic_feature_state
 from .asset_display import display_asset_label
 from .asset_facility_types import ASSET_FACILITY_TYPE_MISSING_ID, ASSET_FACILITY_TYPE_MISSING_LABEL
 from .status_lifecycle import local_today
-from .opportunity_kind import KIND_LABELS, KINDS, OPEN_NO_DEADLINE_TEXT, UNDATED_TEXT, UNVERIFIED_DEADLINE_TEXT, kind_condition, kind_for
+from .opportunity_kind import KIND_LABELS, KINDS, OPEN, OPEN_NO_DEADLINE_TEXT, TENDER, UNDATED_TEXT, UNVERIFIED_DEADLINE_TEXT, kind_condition, kind_for
 from .archive_rule import ARCHIVE_VIEW_LABELS, archive_condition, resolve_archive_view
 from .rcu_review_safety import rcu_conflict_source_value_is_promotable
 from .availability import available_condition, is_available, review_condition
@@ -2014,16 +2014,23 @@ def data_dashboard_geography(q:str="",period:str="all",status:str="",sector:str=
         boundary_excluded=0
         unverified=coordinate_count-len(source_geometry)
         grouped={}
+        review_points=[]
         for master_id,(longitude,latitude) in source_geometry.items():
             if not (-180<=longitude<=180 and -90<=latitude<=90):
                 unverified+=1;continue
             if not _geojson_contains(geometry,longitude,latitude):
-                boundary_excluded+=1;continue
+                boundary_excluded+=1
+                outlier=by_id[master_id]
+                review_points.append({"id":master_id,"reference":outlier.reference_number or outlier.canonical_id,
+                    "source":sorted({link.source.source_key for link in outlier.source_records if link.source}),
+                    "latitude":latitude,"longitude":longitude,"reason":"خارج حدود المحافظة"})
+                continue
             key=(round(latitude,7),round(longitude,7))
             bucket=grouped.setdefault(key,[])
             bucket.append(by_id[master_id])
         points=[]
         for (latitude,longitude),items in grouped.items():
+            item_kinds=[kind_for(item.submission_deadline,item.status,[link.source.source_key for link in item.source_records if link.source]) for item in items]
             points.append({
                 "latitude":latitude,"longitude":longitude,"count":len(items),
                 "active_count":sum(1 for item in items if is_available(item.status,expired=False)),
@@ -2031,14 +2038,16 @@ def data_dashboard_geography(q:str="",period:str="all",status:str="",sector:str=
                 "title":items[0].title_ar if len(items)==1 else f"{len(items)} فرص في الموقع نفسه",
                 "location":canonical_value("location",items[0].district or items[0].city),
                 "sector":authority_label_for(items[0]),
-                "kinds":sorted({kind_for(item.submission_deadline,item.status,[link.source.source_key for link in item.source_records if link.source]) for item in items}),
+                "kinds":sorted(set(item_kinds)),
+                "tender_count":sum(1 for kind in item_kinds if kind==TENDER),
+                "promotional_count":sum(1 for kind in item_kinds if kind==OPEN),
             })
         mapped_count=sum(len(point["ids"]) for point in points)
         eligible_ids={master_id for point in points for master_id in point["ids"]}
         coordinate_metrics=_geographic_coordinate_metrics(masters,eligible_ids)
         return {"map_scope":"AL_AHSA","boundary":{"name":"محافظة الأحساء","source":"geoBoundaries / OpenStreetMap","license":"CC BY-SA 2.0"},
             "counts":{"total":total,"coordinate_records":coordinate_count,"exact_mapped":mapped_count,"locality_mapped":0,"missing_coordinates":missing_count,"outside_boundary":boundary_excluded,"unverified_coordinates":unverified,"unmapped":total-mapped_count,**coordinate_metrics},
-            "points":points,"coordinate_precision":"مصدرية مباشرة WGS84؛ تطابق هندسة سجل Furas الخام، 7 منازل عشرية في العرض"}
+            "points":points,"review_points":review_points if requester_is_admin() else None,"coordinate_precision":"مصدرية مباشرة WGS84؛ تطابق هندسة سجل Furas الخام، 7 منازل عشرية في العرض"}
 
 @app.get("/api/geography/catalog")
 def geographic_reference_catalog():
@@ -4092,6 +4101,10 @@ INVESTOR_SOURCE_FIELDS = ("name","publication_platform","publishing_entity","sou
 INVESTOR_DOCUMENT_HIDDEN = {"source_id","source_key","source_opportunity_id","provider_opportunity_reference","master_opportunity_id"}
 INVESTOR_PAGE_HIDDEN = {"source_id","source_key","source_opportunity_id","provider_opportunity_reference"}
 INTERNAL_ROLES = ("admin","analyst")
+
+def requester_is_admin() -> bool:
+    """True only for an authenticated admin (outlier review is admin-only)."""
+    return ((request_context.get().get("user") or {}).get("role")) == "admin"
 
 def requester_sees_internal_detail() -> bool:
     """True only for an authenticated admin or analyst (the request context is set by the middleware)."""

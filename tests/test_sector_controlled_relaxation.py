@@ -330,3 +330,16 @@ def test_sector_runner_writes_artifacts_only_into_the_requested_folder(tmp_path)
     out = runner.resolve_output_dir(tmp_path / "evidence")
     runner.write_artifact(out, "medium-confidence-model.json", {"ok": True})
     assert sorted(path.name for path in out.iterdir()) == ["medium-confidence-model.json"]
+
+
+def test_sector_apply_uses_the_same_output_rule_and_never_writes_into_docs():
+    from pathlib import Path
+    from scripts import apply_sector_controlled_relaxation as apply_module
+    from scripts import sector_controlled_relaxation as runner
+
+    assert apply_module.resolve_output_dir is runner.resolve_output_dir
+    with pytest.raises(SystemExit, match="inside the repository"):
+        apply_module.resolve_output_dir(runner.ROOT / "docs" / "validation" / "data" / "sector-controlled-relaxation")
+    assert not apply_module.resolve_output_dir(None).is_relative_to(runner.ROOT)
+    source = Path(apply_module.__file__).read_text(encoding="utf-8")
+    assert "docs/validation" not in source

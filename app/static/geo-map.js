@@ -1,0 +1,712 @@
+/* Shared Al-Ahsa map (display only): overview hero and analysis page.
+ * Canvas 2D with a small hand-written perspective projection: no WebGL library, no tiles, no CDN.
+ * Only local files are requested: the governorate boundary (/static/geo/...) and the terrain still (/static/map/...).
+ * Coordinates are read from the API payload and never changed; the map only places them.
+ */
+(function (global) {
+  "use strict";
+
+  const KM_PER_DEG_LAT = 110.574;
+  const KM_PER_DEG_LON = 111.320;
+  const PITCH = 58 * Math.PI / 180;      // camera tilt (radians): 0 = top-down
+  const CAMERA_D = 1000;                 // eye distance in km units; only ratios matter
+  const MIN_PX = 44;                     // collision rule: two cluster centres are at least MIN_PX apart on screen
+  const LEVEL_FACTOR = 2.4;              // zoom per drill-down step
+  const MAX_ZOOM_FACTOR = 60;            // deepest zoom relative to the default fit
+  const FLIGHT_MS = 720;
+  const PILLAR_BASE_PX = 16, PILLAR_PER_SQRT_PX = 9, PILLAR_MAX_PX = 96;
+  const PLATE_PX = 24;                  // visible thickness of the extruded oasis
+  const PALETTE = {
+    gold: "#D4B07A", goldSoft: "#E3C98A", teal: "#2FF0E2", tealDeep: "#28E0D6",
+    plateTop: "#0E1C29", plateWall: "#15404A", plateDeep: "#09121B", survey: "#5FA9B4", ink: "#0B1420", text: "#EAFDFC",
+  };
+  const ENTITY = {
+    alahsa: {
+      title: "محافظة الأحساء",
+      boundaryUrl: "/static/geo/alahsa-governorate.geojson",
+      terrainUrl: "/static/map/terrain-2560.webp",
+      attribution: "حدود إدارية مرجعية: geoBoundaries / OpenStreetMap، CC BY-SA 2.0 (2021)، وليست حدودًا رسمية.",
+    },
+  };
+
+  const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+  const reducedMotion = () => !!(global.matchMedia && global.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+  // ---------- pure core: framing, projection, clustering (checked by the in-browser self-test) ----------
+
+  // Robust bounds: the outer `trim` share on each side is ignored, so a few outliers cannot zoom the view out.
+  function robustBounds(items, trim = 0.01) {
+    if (!items.length) return null;
+    const xs = items.map(item => item.x).sort((a, b) => a - b);
+    const ys = items.map(item => item.y).sort((a, b) => a - b);
+    const pick = (values, q) => values[clamp(Math.floor(q * (values.length - 1)), 0, values.length - 1)];
+    let minX = pick(xs, trim), maxX = pick(xs, 1 - trim), minY = pick(ys, trim), maxY = pick(ys, 1 - trim);
+    if (maxX - minX < 1) { const c = (minX + maxX) / 2; minX = c - 0.5; maxX = c + 0.5; }
+    if (maxY - minY < 1) { const c = (minY + maxY) / 2; minY = c - 0.5; maxY = c + 0.5; }
+    return { minX, maxX, minY, maxY };
+  }
+
+  // Scale (px per km at the target) that fits the bounds in the canvas with margins.
+  function fitScale(bounds, width, height) {
+    const spanX = bounds.maxX - bounds.minX;
+    const spanY = (bounds.maxY - bounds.minY) * Math.cos(PITCH);
+    return Math.min(width * 0.72 / spanX, height * 0.6 / Math.max(spanY, 0.5));
+  }
+
+  // Perspective projection of plane km (x east, y north) and height z (km) to screen px.
+  function projector(camera, width, height) {
+    const sinA = Math.sin(PITCH), cosA = Math.cos(PITCH), focal = camera.scale * CAMERA_D;
+    return (x, y, z = 0) => {
+      const dx = x - camera.tx, dy = y - camera.ty;
+      const yv = dy * cosA + z * sinA;
+      const zv = -dy * sinA + z * cosA;
+      const depth = CAMERA_D - zv;
+      const k = focal / depth;
+      return { x: width / 2 + dx * k, y: height / 2 - yv * k, depth };
+    };
+  }
+
+  // Height in km that renders as `px` on screen at the given scale (vertical screen offset of z is scale*sin(pitch)*z).
+  const kmForPx = (px, scale) => px / (scale * Math.sin(PITCH));
+
+  function addToCluster(cluster, item) {
+    const total = cluster.count + item.count;
+    cluster.x = (cluster.x * cluster.count + item.x * item.count) / total;
+    cluster.y = (cluster.y * cluster.count + item.y * item.count) / total;
+    cluster.count = total;
+    cluster.tender += item.tender; cluster.promo += item.promo;
+    cluster.ids.push(...item.ids);
+    cluster.members.push(item);
+    item.locations.forEach((count, name) => cluster.locations.set(name, (cluster.locations.get(name) || 0) + count));
+  }
+
+  function newCluster(item) {
+    const cluster = { x: item.x, y: item.y, count: 0, tender: 0, promo: 0, ids: [], members: [], locations: new Map() };
+    addToCluster(cluster, item);
+    return cluster;
+  }
+
+  // Collision-aware clustering: every pair of cluster centres ends up at least `minPx` apart on screen.
+  function clusterItems(items, scale, minPx = MIN_PX) {
+    const minDist = minPx / scale;
+    const order = items.map((_, i) => i).sort((a, b) => items[b].count - items[a].count || items[a].x - items[b].x || items[a].y - items[b].y || a - b);
+    const clusters = [];
+    for (const index of order) {
+      const item = items[index];
+      let best = null, bestDist = Infinity;
+      for (const cluster of clusters) {
+        const dist = Math.hypot(cluster.x - item.x, cluster.y - item.y);
+        if (dist < minDist && dist < bestDist) { best = cluster; bestDist = dist; }
+      }
+      if (best) addToCluster(best, item); else clusters.push(newCluster(item));
+    }
+    let changed = true, guard = 0;
+    while (changed && guard++ < 50) {
+      changed = false;
+      search: for (let a = 0; a < clusters.length; a++) {
+        for (let b = a + 1; b < clusters.length; b++) {
+          if (Math.hypot(clusters[a].x - clusters[b].x, clusters[a].y - clusters[b].y) < minDist) {
+            const other = clusters.splice(b, 1)[0];
+            other.members.forEach(member => addToCluster(clusters[a], member));
+            changed = true;
+            break search;
+          }
+        }
+      }
+    }
+    return clusters;
+  }
+
+  function topLocation(cluster) {
+    let best = "", bestCount = -1;
+    cluster.locations.forEach((count, name) => { if (count > bestCount || (count === bestCount && name < best)) { best = name; bestCount = count; } });
+    return best;
+  }
+
+  function maxScale(baseScale) { return baseScale * MAX_ZOOM_FACTOR; }
+
+  // ---------- geometry helpers ----------
+  function ringsOf(geometry) {
+    if (!geometry) return [];
+    const polygons = geometry.type === "Polygon" ? [geometry.coordinates] : (geometry.coordinates || []);
+    return polygons.map(poly => poly[0] || []);     // outer rings only, for the walls and the glow
+  }
+
+  function planeOfBoundary(geometry) {
+    const rings = ringsOf(geometry);
+    const coords = rings.flat();
+    if (!coords.length) return null;
+    const lons = coords.map(c => c[0]), lats = coords.map(c => c[1]);
+    const lon0 = (Math.min(...lons) + Math.max(...lons)) / 2, lat0 = (Math.min(...lats) + Math.max(...lats)) / 2;
+    const kmx = KM_PER_DEG_LON * Math.cos(lat0 * Math.PI / 180);
+    const toPlane = (lon, lat) => ({ x: (lon - lon0) * kmx, y: (lat - lat0) * KM_PER_DEG_LAT });
+    const decimate = ring => {
+      const out = [];
+      ring.forEach((c, index) => {
+        const p = toPlane(c[0], c[1]);
+        const last = out[out.length - 1];
+        if (!last || Math.hypot(p.x - last.x, p.y - last.y) >= 0.12 || index === ring.length - 1) out.push(p);
+      });
+      return out;
+    };
+    return { rings: rings.map(decimate), toPlane, bounds: robustBounds(coords.map(c => toPlane(c[0], c[1])), 0) };
+  }
+
+  // ---------- mount ----------
+  function mount(container, options = {}) {
+    const config = { ...ENTITY.alahsa, ...options };
+    const reduce = reducedMotion();
+    const state = {
+      running: false, visible: true, raf: 0, boundary: null, items: [], clusters: [], clusterScale: 0,
+      camera: { tx: 0, ty: 0, scale: 1 }, base: null, stack: [], anim: null, width: 0, height: 0, dpr: 1,
+      card: null, frames: 0, fps: 0, fpsWindow: { t: 0, n: 0 }, anchorRect: null, review: [], unmapped: 0,
+    };
+
+    container.classList.add("gm-root");
+    container.innerHTML = `
+      <img class="gm-terrain" alt="" decoding="async" src="${config.terrainUrl}">
+      <div class="gm-vignette" aria-hidden="true"></div>
+      <canvas class="gm-canvas" aria-hidden="true"></canvas>
+      <div class="gm-labels" aria-hidden="true"></div>
+      <div class="gm-nodes" role="group" aria-label="مواقع الفرص على الخريطة"></div>
+      <div class="gm-toolbar" role="toolbar" aria-label="أدوات الخريطة">
+        <nav class="gm-trail" aria-label="مسار التكبير"></nav>
+        <div class="gm-buttons">
+          <button type="button" class="gm-btn" data-act="back">رجوع</button>
+          <button type="button" class="gm-btn" data-act="reset">الواحة كاملة</button>
+          <button type="button" class="gm-btn gm-btn-icon" data-act="in" aria-label="تكبير">+</button>
+          <button type="button" class="gm-btn gm-btn-icon" data-act="out" aria-label="تصغير">−</button>
+        </div>
+      </div>
+      <button type="button" class="gm-inset" aria-label="الواحة كاملة: انقر لإعادة التمركز"><canvas class="gm-inset-canvas" aria-hidden="true"></canvas></button>
+      <div class="gm-tip" role="status" hidden></div>
+      <div class="gm-card" role="dialog" aria-modal="false" aria-label="تفاصيل الموقع" hidden></div>
+      <p class="gm-empty" hidden>لا توجد مواقع معتمدة للعرض ضمن حدود المحافظة.</p>`;
+
+    const $ = selector => container.querySelector(selector);
+    const canvas = $(".gm-canvas"), ctx = canvas.getContext("2d");
+    const insetCanvas = $(".gm-inset-canvas"), insetCtx = insetCanvas.getContext("2d");
+    const nodesLayer = $(".gm-nodes"), labelsLayer = $(".gm-labels"), tip = $(".gm-tip"), card = $(".gm-card"), empty = $(".gm-empty");
+    const trail = $(".gm-trail"), insetButton = $(".gm-inset");
+    const terrain = $(".gm-terrain");
+    terrain.addEventListener("error", () => terrain.remove());
+
+    // ----- sizing -----
+    function resize() {
+      const rect = container.getBoundingClientRect();
+      state.width = Math.max(320, Math.round(rect.width)); state.height = Math.max(300, Math.round(rect.height));
+      state.dpr = Math.min(2, global.devicePixelRatio || 1);
+      canvas.width = Math.round(state.width * state.dpr); canvas.height = Math.round(state.height * state.dpr);
+      canvas.style.width = `${state.width}px`; canvas.style.height = `${state.height}px`;
+      ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+      insetCanvas.width = 176 * state.dpr; insetCanvas.height = 120 * state.dpr;
+      insetCanvas.style.width = "176px"; insetCanvas.style.height = "120px";
+      insetCtx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+      state.anchorRect = null;
+      if (state.base) state.clusterScale = 0;
+    }
+
+    // ----- camera -----
+    function defaultCamera() {
+      const b = state.base;
+      const scale = fitScale(b, state.width, state.height);
+      // Shift the look-at point toward the top edge of the oasis so the lower clusters clear the bottom of the stage.
+      return { tx: (b.minX + b.maxX) / 2, ty: (b.minY + b.maxY) / 2 - (b.maxY - b.minY) * 0.06, scale };
+    }
+
+    function setCamera(cam) { state.camera = { ...cam }; }
+
+    function flyTo(target, duration = FLIGHT_MS) {
+      const from = { ...state.camera };
+      const to = { tx: target.tx, ty: target.ty, scale: clamp(target.scale, defaultCamera().scale * 0.5, maxScale(defaultCamera().scale)) };
+      if (duration <= 0 || reduce) { setCamera(to); state.anim = null; return; }
+      state.anim = { from, to, t0: performance.now(), duration };
+    }
+
+    function advance(now) {
+      const a = state.anim; if (!a) return;
+      const u = clamp((now - a.t0) / a.duration, 0, 1);
+      const e = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+      setCamera({
+        tx: a.from.tx + (a.to.tx - a.from.tx) * e,
+        ty: a.from.ty + (a.to.ty - a.from.ty) * e,
+        scale: Math.exp(Math.log(a.from.scale) + (Math.log(a.to.scale) - Math.log(a.from.scale)) * e),
+      });
+      if (u >= 1) state.anim = null;
+    }
+
+    function ensureClusters() {
+      const scale = state.camera.scale;
+      if (state.clusterScale && Math.abs(Math.log(scale / state.clusterScale)) < 0.02) return;
+      state.clusters = clusterItems(state.items, scale);
+      state.clusterScale = scale;
+      renderTrail();
+    }
+
+    // ----- drawing -----
+    function drawFrame(now) {
+      const w = state.width, h = state.height, cam = state.camera;
+      const project = projector(cam, w, h);
+      ctx.clearRect(0, 0, w, h);
+      const t = reduce ? 0 : now / 1000;
+      const sc = cam.scale;
+      const plateZ = kmForPx(PLATE_PX, sc);
+
+      // Terrain: contour lines and dotted texture in the plane below the oasis.
+      const viewHalfX = (w / 2) / sc, viewHalfY = (h / 2) / (sc * Math.cos(PITCH));
+      const region = { x0: cam.tx - viewHalfX * 1.4, x1: cam.tx + viewHalfX * 1.4, y0: cam.ty - viewHalfY * 1.6, y1: cam.ty + viewHalfY * 1.6 };
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = "rgba(95,169,180,0.16)";
+      const step = 1.6, waveZ = kmForPx(10, sc);
+      for (let y = Math.floor(region.y0 / step) * step; y <= region.y1; y += step) {
+        ctx.beginPath();
+        for (let i = 0; i <= 60; i++) {
+          const x = region.x0 + (region.x1 - region.x0) * i / 60;
+          const z = waveZ * (Math.sin(x * 0.22 + y * 0.07) + Math.cos(y * 0.31) * 0.6);
+          const p = project(x, y, z);
+          i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y);
+        }
+        ctx.stroke();
+      }
+      ctx.fillStyle = "rgba(95,169,180,0.34)";
+      for (let i = 0; i < 520; i++) {
+        const gx = region.x0 + ((i * 0.6180339) % 1) * (region.x1 - region.x0);
+        const gy = region.y0 + ((i * 0.3819660) % 1) * (region.y1 - region.y0);
+        const p = project(gx, gy, 0);
+        ctx.fillRect(p.x, p.y, 1.4, 1.4);
+      }
+
+      const plane = state.boundary;
+      if (plane) {
+        // Walls: each boundary edge as a quad from the ground to the plate top, far edges first.
+        const walls = [];
+        plane.rings.forEach(ring => {
+          for (let i = 0; i < ring.length; i++) {
+            const a = ring[i], b = ring[(i + 1) % ring.length];
+            const pa = project(a.x, a.y, 0), pb = project(b.x, b.y, 0), ta = project(a.x, a.y, plateZ), tb = project(b.x, b.y, plateZ);
+            walls.push({ pa, pb, ta, tb, depth: (pa.depth + pb.depth) / 2 });
+          }
+        });
+        walls.sort((p, q) => q.depth - p.depth);
+        for (const wall of walls) {
+          const grad = ctx.createLinearGradient(0, Math.min(wall.ta.y, wall.tb.y), 0, Math.max(wall.pa.y, wall.pb.y));
+          grad.addColorStop(0, PALETTE.plateWall); grad.addColorStop(1, PALETTE.plateDeep);
+          ctx.fillStyle = grad;
+          ctx.beginPath(); ctx.moveTo(wall.pa.x, wall.pa.y); ctx.lineTo(wall.pb.x, wall.pb.y); ctx.lineTo(wall.tb.x, wall.tb.y); ctx.lineTo(wall.ta.x, wall.ta.y); ctx.closePath(); ctx.fill();
+        }
+        // Top face.
+        ctx.beginPath();
+        plane.rings.forEach(ring => ring.forEach((p, i) => { const q = project(p.x, p.y, plateZ); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }));
+        ctx.closePath();
+        ctx.fillStyle = "rgba(14,28,41,0.92)"; ctx.fill("evenodd");
+        // Glowing brand-gold edge.
+        ctx.save(); ctx.shadowColor = "rgba(212,176,122,0.75)"; ctx.shadowBlur = 14;
+        ctx.strokeStyle = PALETTE.goldSoft; ctx.lineWidth = 1.6;
+        plane.rings.forEach(ring => { ctx.beginPath(); ring.forEach((p, i) => { const q = project(p.x, p.y, plateZ); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); ctx.stroke(); });
+        ctx.restore();
+      }
+
+      // Light arcs from the title to every cluster (hero only; they never leave the oasis).
+      const anchor = config.arcAnchor ? anchorPoint() : null;
+      const tops = state.clusters.map((c, index) => ({ c, index, p: project(c.x, c.y, kmForPx(pillarPx(c, t, index), sc)) }));
+      if (anchor && !reduce) {
+        ctx.save(); ctx.setLineDash([3, 9]); ctx.lineDashOffset = -t * 14;
+        ctx.strokeStyle = "rgba(47,240,226,0.22)"; ctx.lineWidth = 1;
+        tops.forEach(({ p }) => {
+          const cx = (anchor.x + p.x) / 2, cy = Math.min(anchor.y, p.y) - 70;
+          ctx.beginPath(); ctx.moveTo(anchor.x, anchor.y); ctx.quadraticCurveTo(cx, cy, p.x, p.y); ctx.stroke();
+        });
+        ctx.setLineDash([]);
+        tops.forEach(({ p }, i) => {
+          const u = ((t * 0.12) + i * 0.137) % 1, cx = (anchor.x + p.x) / 2, cy = Math.min(anchor.y, p.y) - 70;
+          const x = (1 - u) * (1 - u) * anchor.x + 2 * u * (1 - u) * cx + u * u * p.x, y = (1 - u) * (1 - u) * anchor.y + 2 * u * (1 - u) * cy + u * u * p.y;
+          ctx.fillStyle = "rgba(47,240,226,0.85)"; ctx.beginPath(); ctx.arc(x, y, 1.8, 0, Math.PI * 2); ctx.fill();
+        });
+        ctx.restore();
+      }
+
+      // Pillars: far first. Two tones: tenders (teal, base) and promotional (gold, top).
+      const pillars = tops.slice().sort((a, b) => b.p.depth - a.p.depth);
+      for (const { c, index } of pillars) {
+        const base = project(c.x, c.y, 0);
+        const hpx = pillarPx(c, t, index);
+        const top = project(c.x, c.y, kmForPx(hpx, sc));
+        const share = c.count ? c.tender / c.count : 0.5;
+        const split = { x: base.x + (top.x - base.x) * share, y: base.y + (top.y - base.y) * share };
+        const width = clamp(2.2 + 1.6 * Math.sqrt(c.count), 2.5, 7);
+        ctx.save(); ctx.lineCap = "round";
+        const glow = (from, to, color) => {
+          ctx.strokeStyle = color; ctx.globalAlpha = 0.22; ctx.lineWidth = width * 3.2;
+          ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo(to.x, to.y); ctx.stroke();
+          ctx.globalAlpha = 0.95; ctx.lineWidth = width;
+          ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo(to.x, to.y); ctx.stroke();
+        };
+        if (c.tender > 0) glow(base, c.promo > 0 ? split : top, PALETTE.teal);
+        if (c.promo > 0) glow(c.tender > 0 ? split : base, top, PALETTE.goldSoft);
+        ctx.globalAlpha = 1; ctx.fillStyle = "#F6FFFD";
+        ctx.beginPath(); ctx.arc(top.x, top.y, 2.6, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    function pillarPx(cluster, t, index) {
+      const base = Math.min(PILLAR_MAX_PX, PILLAR_BASE_PX + PILLAR_PER_SQRT_PX * Math.sqrt(cluster.count));
+      return reduce ? base : base * (1 + 0.035 * Math.sin(t * TAU_HALF + index * 1.7));
+    }
+    const TAU_HALF = Math.PI * 2 / 2.8;
+
+    function anchorPoint() {
+      if (!state.anchorRect) {
+        const el = config.arcAnchor;
+        const r = el && el.getBoundingClientRect(), own = container.getBoundingClientRect();
+        if (!r || !r.width) return null;
+        state.anchorRect = { x: r.left - own.left + r.width / 2, y: r.bottom - own.top + 6 };
+      }
+      return state.anchorRect;
+    }
+
+    function drawInset() {
+      const plane = state.boundary;
+      if (!plane) return;
+      const w = 176, h = 120, b = plane.bounds;
+      const s = Math.min((w - 14) / (b.maxX - b.minX), (h - 14) / (b.maxY - b.minY));
+      const map = (x, y) => ({ x: 7 + (x - b.minX) * s, y: h - 7 - (y - b.minY) * s });
+      insetCtx.clearRect(0, 0, w, h);
+      insetCtx.fillStyle = "rgba(11,20,32,0.7)"; insetCtx.fillRect(0, 0, w, h);
+      insetCtx.beginPath();
+      plane.rings.forEach(ring => ring.forEach((p, i) => { const q = map(p.x, p.y); i ? insetCtx.lineTo(q.x, q.y) : insetCtx.moveTo(q.x, q.y); }));
+      insetCtx.closePath(); insetCtx.fillStyle = "rgba(212,176,122,0.12)"; insetCtx.fill("evenodd");
+      insetCtx.strokeStyle = PALETTE.goldSoft; insetCtx.lineWidth = 1; insetCtx.stroke();
+      const cam = state.camera, hx = (state.width / 2) / cam.scale, hy = (state.height / 2) / (cam.scale * Math.cos(PITCH));
+      const tl = map(cam.tx - hx, cam.ty + hy), br = map(cam.tx + hx, cam.ty - hy);
+      insetCtx.strokeStyle = PALETTE.teal; insetCtx.lineWidth = 1.5;
+      insetCtx.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+    }
+
+    // ----- DOM overlays -----
+    // Node and label elements are reused (keyed by the cluster's ids), so keyboard focus survives frames.
+    const nodeEls = new Map(), labelEls = new Map();
+    function updateOverlays(now) {
+      const project = projector(state.camera, state.width, state.height);
+      const t = reduce ? 0 : now / 1000;
+      const sc = state.camera.scale;
+      const shown = [];
+      state.clusters.forEach((c, index) => {
+        const top = project(c.x, c.y, kmForPx(pillarPx(c, t, index), sc));
+        if (top.x > -40 && top.x < state.width + 40 && top.y > -40 && top.y < state.height + 40) shown.push({ c, top, key: c.ids.join(",") });
+      });
+      const liveNodes = new Set(), liveLabels = new Set();
+      shown.forEach(({ c, top, key }) => {
+        let btn = nodeEls.get(key);
+        if (!btn) {
+          btn = document.createElement("button");
+          btn.type = "button"; btn.className = "gm-node";
+          btn.innerHTML = `<span class="gm-count"></span>`;
+          btn.addEventListener("mouseenter", () => { const live = nodeEls.get(btn.dataset.key); if (live) showTip(live.cluster, live.top); });
+          btn.addEventListener("focus", () => { const live = nodeEls.get(btn.dataset.key); if (live) showTip(live.cluster, live.top); });
+          btn.addEventListener("mouseleave", hideTip);
+          btn.addEventListener("blur", hideTip);
+          btn.addEventListener("click", () => { const live = nodeEls.get(btn.dataset.key); if (live) handleCluster(live.cluster); });
+          btn.dataset.key = key;
+          nodesLayer.appendChild(btn);
+          nodeEls.set(key, btn);
+        }
+        btn.querySelector(".gm-count").textContent = String(c.count);
+        btn.setAttribute("aria-label", `${c.count} ${c.count === 1 ? "فرصة" : "فرص"}${topLocation(c) ? "، " + topLocation(c) : ""}`);
+        btn.style.transform = `translate3d(${top.x - 18}px, ${top.y - 18}px, 0)`;
+        btn.dataset.live = "1";
+        nodeEls.get(key).cluster = c; nodeEls.get(key).top = top;
+        liveNodes.add(key);
+      });
+      // Locality labels: only where they fit (greedy by count, no overlap).
+      const boxes = [];
+      shown.slice().sort((a, b) => b.c.count - a.c.count).forEach(({ c, top, key }) => {
+        const text = topLocation(c);
+        if (!text || boxes.length >= 12) return;
+        const w = text.length * 8 + 14, x0 = top.x - w / 2, y0 = top.y - 34;
+        if (boxes.some(o => x0 < o.x1 && x0 + w > o.x0 && y0 < o.y1 && y0 + 20 > o.y0)) return;
+        boxes.push({ x0, x1: x0 + w, y0, y1: y0 + 20 });
+        let el = labelEls.get(key);
+        if (!el) { el = document.createElement("span"); el.className = "gm-label"; labelsLayer.appendChild(el); labelEls.set(key, el); }
+        el.textContent = text;
+        el.style.transform = `translate3d(${x0}px, ${y0}px, 0)`;
+        liveLabels.add(key);
+      });
+      // Remove what is no longer shown.
+      for (const [key, el] of nodeEls) if (!liveNodes.has(key)) { el.remove(); nodeEls.delete(key); }
+      for (const [key, el] of labelEls) if (!liveLabels.has(key)) { el.remove(); labelEls.delete(key); }
+      // Keep the card next to its cluster while the camera moves.
+      if (state.card) {
+        const c = state.card.c;
+        const index = state.clusters.indexOf(c);
+        if (index >= 0) placeCard(projector(state.camera, state.width, state.height)(c.x, c.y, kmForPx(pillarPx(c, t, index), sc)));
+        else closeCard();
+      }
+      empty.hidden = state.items.length > 0;
+    }
+
+    function placeCard(top) {
+      const w = card.offsetWidth || 320, h = card.offsetHeight || 200;
+      let x = top.x + 22, y = top.y - h / 2;
+      if (x + w > state.width - 12) x = top.x - w - 22;
+      y = clamp(y, 10, Math.max(10, state.height - h - 10));
+      card.style.transform = `translate3d(${clamp(x, 10, Math.max(10, state.width - w - 10))}px, ${y}px, 0)`;
+    }
+
+    function showTip(c, top) {
+      const loc = topLocation(c);
+      const parts = [`<b>${c.count}</b> ${c.count === 1 ? "فرصة" : "فرص"}`, `منافسات ${c.tender}`, `ترويجية ${c.promo}`];
+      if (loc) parts.push(loc);
+      tip.innerHTML = parts.join(" · ");
+      tip.hidden = false;
+      tip.style.transform = `translate3d(${clamp(top.x - 80, 8, state.width - 180)}px, ${clamp(top.y - 64, 8, state.height - 40)}px, 0)`;
+    }
+    function hideTip() { tip.hidden = true; }
+
+    // ----- interaction -----
+    function closeCard() { card.hidden = true; card.innerHTML = ""; state.card = null; }
+
+    function handleCluster(c) {
+      closeCard();
+      const atDepth = state.camera.scale >= maxScale(defaultCamera().scale) * 0.999;
+      if (c.members.length === 1 && c.count === 1) return showSingle(c, c.members[0]);
+      if (c.members.length === 1 || atDepth) return showList(c);
+      state.stack.push({ cam: { ...state.camera }, label: topLocation(c) || `${c.count} فرص` });
+      flyTo({ tx: c.x, ty: c.y, scale: Math.min(maxScale(defaultCamera().scale), state.camera.scale * LEVEL_FACTOR) });
+      renderTrail();
+    }
+
+    function openCard(node, html) {
+      card.innerHTML = html;
+      card.hidden = false;
+      state.card = { c: node.c };
+      placeCard(node.top);
+      const focusable = card.querySelector("a, button");
+      if (focusable) focusable.focus({ preventScroll: true });
+    }
+
+    function singleNode(c) {
+      const project = projector(state.camera, state.width, state.height);
+      return { c, top: project(c.x, c.y, kmForPx(pillarPx(c, 0, 0), state.camera.scale)) };
+    }
+
+    async function showSingle(c, item) {
+      const id = item.ids[0];
+      const node = singleNode(c);
+      const fallback = `<header><span class="gm-kind">${item.tender ? "منافسة" : "فرصة ترويجية"}</span></header><h3>${escapeHtml(item.title || "فرصة")}</h3><p class="gm-meta">${escapeHtml(item.sector || "")}</p><a class="gm-cta" href="?view=opportunities&id=${id}">عرض الفرصة</a>`;
+      openCard(node, `<p class="gm-loading">جارٍ تحميل التفاصيل…</p>`);
+      try {
+        const response = await fetch(`/api/opportunities/${id}`, { credentials: "same-origin" });
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        if (!state.card || state.card.c !== c) return;
+        const kind = data.kind_label || (item.tender ? "منافسة" : "فرصة ترويجية");
+        const deadline = data.deadline_label || "الموعد غير محدد";
+        const booklet = data.booklet && data.booklet.url ? `<a class="gm-link" href="${escapeAttr(data.booklet.url)}" target="_blank" rel="noopener noreferrer">كراسة الشروط</a>` : "";
+        openCard(node, `<header><span class="gm-kind">${escapeHtml(kind)}</span></header>
+          <h3>${escapeHtml(data.title || item.title || "فرصة")}</h3>
+          <dl class="gm-facts">
+            <div><dt>الجهة المالكة</dt><dd>${escapeHtml(data.owner || "—")}</dd></div>
+            <div><dt>القطاع</dt><dd>${escapeHtml(data.sector || item.sector || "—")}</dd></div>
+            <div><dt>نوع الأصل</dt><dd>${escapeHtml(data.asset_facility_type || "—")}</dd></div>
+            <div><dt>الموعد</dt><dd>${escapeHtml(deadline)}</dd></div>
+          </dl>
+          <div class="gm-actions"><a class="gm-cta" href="?view=opportunities&id=${id}">عرض الفرصة</a>${booklet}</div>`);
+      } catch (error) {
+        if (state.card && state.card.c === c) openCard(node, fallback);
+      }
+    }
+
+    async function showList(c) {
+      const node = singleNode(c);
+      const ids = c.ids;
+      openCard(node, `<p class="gm-loading">${ids.length} فرص في هذا الموقع · جارٍ التحميل…</p>`);
+      try {
+        const response = await fetch(`/api/opportunities?map_ids=${ids.join(",")}&limit=50`, { credentials: "same-origin" });
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        if (!state.card || state.card.c !== c) return;
+        const rows = (data.items || []).map(item => `<li><a href="?view=opportunities&id=${item.id}">${escapeHtml(item.title || "فرصة")}</a><small>${escapeHtml(item.kind_label || "")}</small></li>`).join("");
+        openCard(node, `<h3>${ids.length} فرص في هذا الموقع</h3><ul class="gm-list">${rows}</ul><div class="gm-actions"><a class="gm-link" href="?view=opportunities&tab=list&map_ids=${ids.join(",")}">عرض الكل في القائمة</a></div>`);
+      } catch (error) {
+        if (state.card && state.card.c === c) openCard(node, `<p class="gm-loading">تعذر تحميل قائمة الفرص؛ أعد المحاولة.</p>`);
+      }
+    }
+
+    function renderTrail() {
+      const parts = [`<button type="button" class="gm-crumb" data-level="0">الواحة</button>`];
+      state.stack.forEach((entry, index) => parts.push(`<span class="gm-sep" aria-hidden="true">›</span><button type="button" class="gm-crumb" data-level="${index + 1}">${escapeHtml(entry.label)}</button>`));
+      trail.innerHTML = parts.join("");
+      trail.querySelectorAll(".gm-crumb").forEach(button => button.addEventListener("click", () => {
+        const level = Number(button.dataset.level);
+        if (level === 0) return resetView();
+        const entry = state.stack[level - 1];
+        state.stack = state.stack.slice(0, level - 1);
+        closeCard(); flyTo({ tx: entry.cam.tx, ty: entry.cam.ty, scale: entry.cam.scale }); renderTrail();
+      }));
+    }
+
+    function resetView() {
+      state.stack = []; closeCard(); hideTip();
+      flyTo({ ...defaultCamera() });
+      renderTrail();
+    }
+
+    function back() {
+      closeCard(); hideTip();
+      const entry = state.stack.pop();
+      if (!entry) return resetView();
+      flyTo({ tx: entry.cam.tx, ty: entry.cam.ty, scale: entry.cam.scale });
+      renderTrail();
+    }
+
+    function zoomBy(factor) {
+      closeCard(); hideTip();
+      const cam = state.camera, scale = clamp(cam.scale * factor, defaultCamera().scale * 0.5, maxScale(defaultCamera().scale));
+      flyTo({ tx: cam.tx, ty: cam.ty, scale });
+    }
+
+    container.querySelector(".gm-buttons").addEventListener("click", event => {
+      const act = event.target.closest("[data-act]")?.dataset.act;
+      if (act === "back") back(); else if (act === "reset") resetView(); else if (act === "in") zoomBy(LEVEL_FACTOR); else if (act === "out") zoomBy(1 / LEVEL_FACTOR);
+    });
+    insetButton.addEventListener("click", resetView);
+    container.addEventListener("keydown", event => {
+      if (event.key === "Escape" && !card.hidden) { closeCard(); event.stopPropagation(); }
+    });
+
+    // ----- loop -----
+    function frame(now) {
+      if (!state.running) return;
+      state.raf = requestAnimationFrame(frame);
+      state.frames++;
+      const w = state.fpsWindow;
+      if (!w.t) w.t = now;
+      w.n++;
+      if (now - w.t >= 1000) { state.fps = Math.round(w.n * 1000 / (now - w.t)); w.t = now; w.n = 0; }
+      if (state.anim) advance(now);
+      ensureClusters();
+      if (!state.base) return;
+      drawFrame(now);
+      drawInset();
+      updateOverlays(now);
+    }
+
+    function start() {
+      if (state.running || !state.visible) return;
+      state.running = true;
+      state.raf = requestAnimationFrame(frame);
+    }
+    function stop() { state.running = false; cancelAnimationFrame(state.raf); }
+
+    const io = "IntersectionObserver" in global ? new IntersectionObserver(entries => {
+      state.visible = entries.some(e => e.isIntersecting);
+      if (state.visible) start(); else stop();
+    }) : null;
+    const ro = "ResizeObserver" in global ? new ResizeObserver(() => { resize(); if (state.base) { state.camera = defaultCamera(); state.stack = []; closeCard(); } }) : null;
+
+    // ----- data -----
+    async function load() {
+      const response = await fetch(config.boundaryUrl, { credentials: "same-origin" });
+      if (!response.ok) throw new Error("boundary");
+      const collection = await response.json();
+      state.boundary = planeOfBoundary(collection.features[0].geometry);
+    }
+
+    function setData(payload) {
+      const points = payload.points || [];
+      const plane = state.boundary;
+      state.items = points.filter(p => Number.isFinite(p.latitude) && Number.isFinite(p.longitude) && plane).map(p => {
+        const xy = plane.toPlane(p.longitude, p.latitude);
+        return {
+          x: xy.x, y: xy.y, count: p.count, ids: p.ids.slice(), title: p.title, sector: p.sector || "",
+          tender: p.tender_count || 0, promo: p.promotional_count || 0,
+          locations: new Map(p.location ? [[p.location, p.count]] : []),
+        };
+      });
+      // null for visitors who are not admins: the review note stays hidden for them.
+      state.review = Array.isArray(payload.review_points) ? payload.review_points : null;
+      state.base = robustBounds(state.items);
+      state.clusterScale = 0;
+      resize();
+      if (state.base) state.camera = defaultCamera();
+      state.stack = [];
+      renderTrail();
+      if (config.onReview) config.onReview(state.review);
+      start();
+    }
+
+    resize();
+    if (ro) ro.observe(container);
+    if (io) io.observe(container);
+    if (!io) start();
+    renderTrail();
+    const ready = load().catch(() => { empty.hidden = false; empty.textContent = "تعذّر تحميل حدود المحافظة المحلية."; });
+
+    return {
+      ready,
+      setData,
+      reset: resetView,
+      stats: () => ({ fps: state.fps, frames: state.frames, clusters: state.clusters.length, level: state.stack.length, scale: state.camera.scale }),
+      destroy() { stop(); io && io.disconnect(); ro && ro.disconnect(); container.replaceChildren(); container.classList.remove("gm-root"); },
+    };
+  }
+
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[ch]));
+  }
+  function escapeAttr(value) { return escapeHtml(value); }
+
+  // In-browser self-test of the pure rules (no JS test runner is installed in this project).
+  // Returns [{ name, pass, detail }]; run from the console with GeoMap.selfTest().
+  function selfTest() {
+    const results = [];
+    const check = (name, pass, detail = "") => results.push({ name, pass: !!pass, detail: String(detail) });
+    const rnd = (seed => () => (seed = (seed * 16807) % 2147483647) / 2147483647)(7);
+
+    // Framing: 1% outliers at both ends must not change the bounds.
+    const core = { robustBounds, fitScale, clusterItems, MIN_PX, LEVEL_FACTOR, MAX_ZOOM_FACTOR };
+    const cluster = Array.from({ length: 300 }, () => ({ x: rnd() * 20, y: rnd() * 14, count: 1 + Math.floor(rnd() * 3), ids: [1], tender: 0, promo: 0, locations: new Map([["A", 1]]) }));
+    const outliers = [{ x: 400, y: -300, count: 1, ids: [2], tender: 0, promo: 0, locations: new Map() }, { x: -380, y: 390, count: 1, ids: [3], tender: 0, promo: 0, locations: new Map() }, { x: 500, y: 500, count: 1, ids: [4], tender: 0, promo: 0, locations: new Map() }];
+    const trimmed = robustBounds(cluster.concat(outliers));
+    check("framing: outliers outside the outer 1% do not widen the view", trimmed.maxX < 25 && trimmed.minX > -5 && trimmed.maxY < 20, JSON.stringify(trimmed));
+    check("framing: fit scale is finite and positive", Number.isFinite(fitScale(trimmed, 1440, 900)) && fitScale(trimmed, 1440, 900) > 0);
+
+    // Collision rule: at any zoom, no two cluster centres closer than MIN_PX on screen.
+    [1, 6, 30, 120].forEach(scale => {
+      const clusters = clusterItems(cluster, scale);
+      let worst = Infinity;
+      for (let a = 0; a < clusters.length; a++) for (let b = a + 1; b < clusters.length; b++) worst = Math.min(worst, Math.hypot(clusters[a].x - clusters[b].x, clusters[a].y - clusters[b].y) * scale);
+      check(`collision: centres >= ${MIN_PX}px apart at scale ${scale}`, worst >= MIN_PX - 1e-6 || clusters.length < 2, `min=${worst.toFixed(2)}px clusters=${clusters.length}`);
+      const total = clusters.reduce((sum, c) => sum + c.count, 0), expected = cluster.reduce((s, p) => s + p.count, 0);
+      check(`clusters keep every opportunity at scale ${scale}`, total === expected, `total=${total} expected=${expected}`);
+    });
+
+    // Drill-down levels: each zoom step splits clusters until only singles (or same-location groups) remain.
+    let scale = fitScale(trimmed, 1440, 900), counts = [];
+    for (let level = 0; level < 12; level++) {
+      const clusters = clusterItems(cluster, scale);
+      counts.push(clusters.length);
+      if (clusters.every(c => c.members.length === 1)) break;
+      scale = Math.min(scale * LEVEL_FACTOR, fitScale(trimmed, 1440, 900) * MAX_ZOOM_FACTOR);
+    }
+    check("drill-down: zooming in never merges clusters (count is non-decreasing)", counts.every((n, i) => i === 0 || n >= counts[i - 1]), counts.join(" -> "));
+    check("drill-down: the last level is singles or same-location groups", clusterItems(cluster, scale).every(c => c.members.length === 1 || c.members.every(m => m.x === c.members[0].x && m.y === c.members[0].y)), counts.join(" -> "));
+
+    // Projection: the target lands at the centre of the canvas.
+    const project = projector({ tx: 3, ty: 4, scale: 40 }, 1000, 800);
+    const centre = project(3, 4, 0);
+    check("projection: target is at the canvas centre", Math.abs(centre.x - 500) < 1e-6 && Math.abs(centre.y - 400) < 1e-6, JSON.stringify(centre));
+    check("projection: north recedes (smaller depth away from camera)", project(3, 9, 0).depth > project(3, 4, 0).depth);
+
+    return results;
+  }
+
+  global.GeoMap = {
+    mount,
+    entity: ENTITY,
+    palette: PALETTE,
+    selfTest,
+    core: { robustBounds, fitScale, projector, clusterItems, topLocation, kmForPx, MIN_PX, LEVEL_FACTOR, MAX_ZOOM_FACTOR, PITCH },
+  };
+})(window);

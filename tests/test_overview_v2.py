@@ -15,7 +15,8 @@ INDEX = (STATIC / "index.html").read_text(encoding="utf-8")
 UI = (STATIC / "ui-theme.css").read_text(encoding="utf-8")
 TOKENS = (STATIC / "brand-tokens.css").read_text(encoding="utf-8")
 PDF_CSS = (STATIC / "pdf-print.css").read_text(encoding="utf-8")
-MAP_JS = (STATIC / "entity-map.js").read_text(encoding="utf-8")
+MAP_JS = (STATIC / "geo-map.js").read_text(encoding="utf-8")
+MAP_CSS = (STATIC / "geo-map.css").read_text(encoding="utf-8")
 PDF_PY = (ROOT / "app" / "executive_pdf.py").read_text(encoding="utf-8")
 
 
@@ -109,26 +110,28 @@ def test_list_filter_matches_spelling_variants_of_an_arabic_label():
 
 # ---------------------------------------------------------------- Al-Ahsa entity map
 def test_entity_map_is_configured_in_one_place_with_the_local_boundary_only():
-    assert "const ENTITY_MAPS = {" in MAP_JS and "alahsa:" in MAP_JS
-    assert '"/static/geo/alahsa-governorate.geojson"' in MAP_JS
-    assert "tile.openstreetmap" not in MAP_JS and "https://" not in MAP_JS
-    assert MAP_JS.count("fetch(") == 1 and "config.boundaryUrl" in MAP_JS   # the only request is the local boundary
-    assert 'context: "graticule"' in MAP_JS
+    assert "const ENTITY = {" in MAP_JS and "alahsa: {" in MAP_JS
+    assert '"/static/geo/alahsa-governorate.geojson"' in MAP_JS and '"/static/map/terrain-2560.webp"' in MAP_JS
+    assert "tile.openstreetmap" not in MAP_JS and "https://" not in MAP_JS and "http://" not in MAP_JS
+    # Every request is local: the boundary, the terrain still and the same-origin API reads.
+    fetched = re.findall(r"fetch\(([^,)]*)", MAP_JS)
+    assert fetched and all(("config.boundaryUrl" in f) or ("`/api/" in f) for f in fetched), fetched
     assert "CC BY-SA 2.0" in MAP_JS
 
 
 def test_map_points_carry_kinds_from_the_same_rule_as_the_list():
     main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
-    assert '"kinds":sorted({kind_for(item.submission_deadline,item.status,' in main
+    assert 'item_kinds=[kind_for(item.submission_deadline,item.status,' in main and '"kinds":sorted(set(item_kinds)),' in main
 
 
 def test_map_clusters_link_to_the_list_by_map_ids_and_single_points_open_the_detail():
-    assert "map_ids=${ids.join(\",\")}" in MAP_JS and "showDetail(ids[0])" in MAP_JS
+    assert "map_ids=${ids.join" in MAP_JS and "tab=list" in MAP_JS
+    assert "?view=opportunities&id=${id}" in MAP_JS and "عرض الفرصة" in MAP_JS
 
 
 def test_overview_map_and_hero_have_no_runtime_script_and_show_the_unmapped_note():
     assert "hero-map/runtime.js" not in INDEX and "hero-map/hero.css" not in INDEX
-    assert "entity-map.js" in INDEX and "بدون موقع على الخريطة" in APP_JS
+    assert "geo-map.js" in INDEX and "geo-map.css" in INDEX and "بدون موقع على الخريطة" in APP_JS
     assert "counts.unmapped" in APP_JS
 
 

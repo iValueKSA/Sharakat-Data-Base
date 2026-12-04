@@ -21,7 +21,8 @@ from app.standardization import canonical_id
 from scripts.apply_sector_classification_phase2 import assert_manifest, current_manifest
 from app.main import ReviewDecisionPayload, _accept_inference_review
 
-OUT = ROOT / "docs/validation/data/sector-controlled-relaxation"
+from scripts.sector_controlled_relaxation import resolve_output_dir  # noqa: E402  (same rule as the dry run: outside the repo)
+
 SECTOR_UNSPECIFIED = "sector:unspecified"
 
 
@@ -58,7 +59,8 @@ def _require_approved_artifacts(plan: dict, benchmark: dict, audit: dict) -> Non
         raise RuntimeError("DRY_RUN_SAFETY_ASSERTION_FAILED")
 
 
-def apply() -> dict:
+def apply(out: Path | None = None) -> dict:
+    OUT = resolve_output_dir(out)
     plan = json.loads((OUT / "medium-confidence-dry-run.json").read_text(encoding="utf-8"))
     benchmark = json.loads((OUT / "medium-confidence-benchmark.json").read_text(encoding="utf-8"))
     audit = json.loads((OUT / "medium-confidence-sample-audit.json").read_text(encoding="utf-8"))
@@ -190,4 +192,9 @@ def apply() -> dict:
 
 
 if __name__ == "__main__":
-    apply()
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out", type=Path, default=None,
+                        help="Folder with the approved dry-run artifacts and where the apply record is written (default: %LOCALAPPDATA%\\Sharakat\\evidence\\sector-controlled-relaxation). Must be outside the repository.")
+    args = parser.parse_args()
+    apply(args.out)
