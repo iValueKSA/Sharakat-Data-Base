@@ -47,18 +47,12 @@
 @media (prefers-reduced-motion: reduce) { .gm-node, .gm-btn { transition: none; } }
 
 /* National view: the Al-Ahsa pin (the only interactive pin) and the booklet line on the card. */
-.gm-pin { position: absolute; left: 0; top: 0; width: 32px; height: 32px; padding: 0; border: 0; background: transparent; cursor: pointer; pointer-events: auto; display: flex; align-items: center; justify-content: center; }
+/* The active pin is the whole beacon: a transparent hit box that the canvas sizes (updateOverlays); the label sits at its top. */
+.gm-pin { position: absolute; left: 0; top: 0; width: 168px; height: 200px; padding: 0; border: 0; background: transparent; cursor: pointer; pointer-events: auto; border-radius: 12px; }
 .gm-pin[hidden] { display: none; }
-.gm-pin-dot { width: 16px; height: 16px; border-radius: 50%; background: #D4B07A; border: 2px solid #F6FFFD; animation: gm-pulse 2.4s ease-out infinite; }
-@keyframes gm-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(212,176,122,.55), 0 0 16px rgba(212,176,122,.8); }
-  70% { box-shadow: 0 0 0 14px rgba(212,176,122,0), 0 0 16px rgba(212,176,122,.8); }
-  100% { box-shadow: 0 0 0 0 rgba(212,176,122,0), 0 0 16px rgba(212,176,122,.8); }
-}
-.gm-pin-label { position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-weight: 800; font-size: 14px; color: #0B1420; background: #D4B07A; border-radius: 999px; padding: 5px 12px; box-shadow: 0 6px 18px rgba(0,0,0,.4); }
+.gm-pin-label { position: absolute; top: 4px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-weight: 700; font-size: 14px; color: #0B1420; background: #D4B07A; border-radius: 999px; padding: 5px 12px 5px 10px; box-shadow: 0 6px 18px rgba(0,0,0,.4); }
 .gm-pin-label b { margin-inline-start: 6px; font-variant-numeric: tabular-nums; }
 .gm-pin:hover .gm-pin-label, .gm-pin:focus-visible .gm-pin-label { background: #E3C98A; }
-.gm-pin:focus-visible { outline: 2px solid #2FF0E2; outline-offset: 3px; border-radius: 50%; }
+.gm-pin:focus-visible { outline: 2px solid #2FF0E2; outline-offset: 2px; }
 .gm-booklet { margin: 0 0 10px; font-size: 14px; color: #dbe7ea; }
 .gm-booklet span { color: #b7c4d2; }
-@media (prefers-reduced-motion: reduce) { .gm-pin-dot { animation: none; } }

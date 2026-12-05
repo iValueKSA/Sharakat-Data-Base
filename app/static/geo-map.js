@@ -20,6 +20,18 @@
   const FLIGHT_SWITCH = 0.5;             // flights switch the visible scope (national <-> Al-Ahsa) at the midpoint
   const PILLAR_BASE_PX = 16, PILLAR_PER_SQRT_PX = 9, PILLAR_MAX_PX = 96;
   const PLATE_PX = 24;                  // visible thickness of the extruded oasis
+  const BEACON_PLATE_PX = 16;           // national view: the raised gold plateau of Al-Ahsa
+  const BEACON_CYL_PX = 46;             // the small beacon cylinder on the plateau
+  const BEACON_BEAM_PX = 190;           // the vertical light beam above the beacon
+  const BEACON_HALF_PX = 84;            // half width of the beacon hit area (plateau and label)
+  const GOLD = "#D4B07A";
+  // Locality names (display only). A tower is named from the source's own locality text when it matches this fixed
+  // list; otherwise from the nearest town centre in GAZETTEER (within GAZETTEER_MAX_KM); otherwise OTHER_LOCALITY.
+  // GAZETTEER is empty until the owner verifies town centres, so no record is placed by distance for now.
+  const LOCALITY_NAMES = ["الهفوف", "المبرز", "المنيزلة", "العيون", "الروضة", "العمران", "الجفر", "العقير"];
+  const OTHER_LOCALITY = "مواقع أخرى";
+  const GAZETTEER = [];                 // [{ name, lat, lon }]
+  const GAZETTEER_MAX_KM = 8;
   const PALETTE = {
     gold: "#D4B07A", goldSoft: "#E3C98A", teal: "#2FF0E2", tealDeep: "#28E0D6",
     plateTop: "#0E1C29", plateWall: "#15404A", plateDeep: "#09121B", survey: "#5FA9B4", ink: "#0B1420", text: "#EAFDFC",
@@ -133,6 +145,38 @@
 
   function maxScale(baseScale) { return baseScale * MAX_ZOOM_FACTOR; }
 
+  // Area centroid of a closed ring in plane km (shoelace formula). Falls back to the first vertex for degenerate rings.
+  function polygonCentroid(ring) {
+    let area = 0, cx = 0, cy = 0;
+    for (let i = 0; i < ring.length; i++) {
+      const p = ring[i], q = ring[(i + 1) % ring.length], f = p.x * q.y - q.x * p.y;
+      area += f; cx += (p.x + q.x) * f; cy += (p.y + q.y) * f;
+    }
+    if (Math.abs(area) < 1e-9) return ring.length ? { x: ring[0].x, y: ring[0].y } : { x: 0, y: 0 };
+    return { x: cx / (3 * area), y: cy / (3 * area) };
+  }
+
+  // Name a source record's locality (see LOCALITY_NAMES). Arabic letters are compared after light normalisation.
+  function normalizeLocality(text) {
+    return String(text || "").trim().replace(/\s+/g, " ").replace(/^ال/, "").replace(/ة$/, "ه")
+      .replace(/[أإآ]/g, "ا").replace(/ى/g, "ي");
+  }
+  function localityOf(point) {
+    const key = normalizeLocality(point.location);
+    const named = LOCALITY_NAMES.find(name => normalizeLocality(name) === key);
+    if (named) return { name: named, method: "source" };
+    if (GAZETTEER.length && Number.isFinite(point.latitude) && Number.isFinite(point.longitude)) {
+      let best = null, bestKm = Infinity;
+      for (const town of GAZETTEER) {
+        const km = Math.hypot((point.longitude - town.lon) * KM_PER_DEG_LON * Math.cos(point.latitude * Math.PI / 180),
+          (point.latitude - town.lat) * KM_PER_DEG_LAT);
+        if (km < bestKm) { best = town; bestKm = km; }
+      }
+      if (best && bestKm <= GAZETTEER_MAX_KM) return { name: best.name, method: "gazetteer" };
+    }
+    return { name: OTHER_LOCALITY, method: "other" };
+  }
+
   // ---------- geometry helpers ----------
   function ringsOf(geometry) {
     if (!geometry) return [];
@@ -170,7 +214,7 @@
       camera: { tx: 0, ty: 0, scale: 1 }, base: null, stack: [], anim: null, width: 0, height: 0, dpr: 1,
       card: null, frames: 0, fps: 0, fpsWindow: { t: 0, n: 0 }, anchorRect: null, review: [], unmapped: 0,
       nationalPlane: null, nationalBase: null, pins: [], mode: national ? "national" : "alahsa", pendingMode: null,
-      available: 0, hoverPin: null,
+      available: 0, hoverPin: null, beaconCentre: null, localityStats: null,
     };
 
     container.classList.add("gm-root");
@@ -180,7 +224,7 @@
       <canvas class="gm-canvas" aria-hidden="true"></canvas>
       <div class="gm-labels" aria-hidden="true"></div>
       <div class="gm-nodes" role="group" aria-label="${national ? "خريطة المملكة ومواقع الفرص" : "مواقع الفرص على الخريطة"}">
-        ${national ? `<button type="button" class="gm-pin" hidden><span class="gm-pin-dot" aria-hidden="true"></span><span class="gm-pin-label"></span></button>` : ""}
+        ${national ? `<button type="button" class="gm-pin" hidden><span class="gm-pin-label"></span></button>` : ""}
       </div>
       <div class="gm-toolbar" role="toolbar" aria-label="أدوات الخريطة">
         <nav class="gm-trail" aria-label="مسار التكبير"></nav>
@@ -354,7 +398,7 @@
         ctx.restore();
       }
 
-      if (state.mode !== "alahsa" && national) drawPins(project);
+      if (state.mode !== "alahsa" && national) { drawBeacon(project); drawPins(project); }
     }
 
     function drawFrame(now) {
@@ -363,7 +407,7 @@
       const t = reduce ? 0 : now / 1000;
       const sc = cam.scale;
       const light = !!state.anim;
-      const key = [state.mode, cam.tx, cam.ty, cam.scale, cam.d, w, h, state.dpr, !!state.nationalPlane, !!state.boundary, light].join("|");
+      const key = [state.mode, cam.tx, cam.ty, cam.scale, cam.d, w, h, state.dpr, !!state.nationalPlane, !!state.boundary, light, state.hoverPin].join("|");
       if (key !== staticKey) {
         staticKey = key;
         ctx = staticCtx; ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0); ctx.clearRect(0, 0, w, h);
@@ -418,6 +462,37 @@
         ctx.beginPath(); ctx.arc(top.x, top.y, 2.6, 0, Math.PI * 2); ctx.fill();
         ctx.restore();
       }
+      drawTowerLabels(pillars.map(({ c, index }) => ({ c, top: project(c.x, c.y, kmForPx(pillarPx(c, t, index), sc)) })));
+    }
+
+    // Floating pill labels "<locality> · <count>" above each tower, most records first. A label that would overlap a
+    // higher one is left out (its tower stays). The governorate name is never a tower label.
+    function towerLabel(cluster) {
+      if (!cluster.label) {
+        const byName = new Map();
+        cluster.members.forEach(member => byName.set(member.locality, (byName.get(member.locality) || 0) + member.count));
+        let best = OTHER_LOCALITY, bestCount = -1;
+        byName.forEach((count, name) => { if (count > bestCount || (count === bestCount && name < best)) { best = name; bestCount = count; } });
+        cluster.label = best;
+      }
+      return cluster.label;
+    }
+    function drawTowerLabels(towers) {
+      const boxes = [];
+      ctx.save(); ctx.font = "600 13px 'Segoe UI', Tahoma, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      towers.slice().sort((a, b) => b.c.count - a.c.count).forEach(({ c, top }) => {
+        const text = `${towerLabel(c)} · ${c.count.toLocaleString("en-US-u-nu-latn")}`;
+        const w = ctx.measureText(text).width + 18, h = 22, x0 = top.x - w / 2, y0 = top.y - 40;
+        if (x0 < 0 || x0 + w > state.width || y0 < 0 || y0 + h > state.height) return;
+        if (boxes.some(o => x0 < o.x1 && x0 + w > o.x0 && y0 < o.y1 && y0 + h > o.y0)) return;
+        boxes.push({ x0, x1: x0 + w, y0, y1: y0 + h });
+        ctx.globalAlpha = 0.9; ctx.fillStyle = "rgba(7,14,24,0.82)";
+        ctx.beginPath(); ctx.moveTo(x0 + h / 2, y0); ctx.lineTo(x0 + w - h / 2, y0); ctx.arc(x0 + w - h / 2, y0 + h / 2, h / 2, -Math.PI / 2, Math.PI / 2);
+        ctx.lineTo(x0 + h / 2, y0 + h); ctx.arc(x0 + h / 2, y0 + h / 2, h / 2, Math.PI / 2, -Math.PI / 2); ctx.closePath(); ctx.fill();
+        ctx.globalAlpha = 1; ctx.strokeStyle = "rgba(212,176,122,0.5)"; ctx.lineWidth = 1; ctx.stroke();
+        ctx.fillStyle = PALETTE.text; ctx.fillText(text, top.x, y0 + h / 2);
+      });
+      ctx.restore();
     }
 
     // National view: the Al-Ahsa outline (teal, on the ground) and the city pins. The active pin is a DOM button
@@ -426,26 +501,66 @@
     function drawPins(project) {
       pinScreen.length = 0;
       const boxes = [];
-      const outline = state.boundary;
-      if (outline) {
-        ctx.save(); ctx.strokeStyle = "rgba(47,240,226,0.55)"; ctx.lineWidth = 1.2; ctx.shadowColor = "rgba(47,240,226,0.5)"; ctx.shadowBlur = 8;
-        outline.rings.forEach(ring => { ctx.beginPath(); ring.forEach((p, i) => { const q = project(p.x, p.y, 0); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); ctx.stroke(); });
-        ctx.restore();
-      }
-      ctx.save(); ctx.font = "700 13px 'Segoe UI', Tahoma, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.save(); ctx.font = "600 13px 'Segoe UI', Tahoma, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
       state.pins.forEach(pin => {
         const p = project(pin.x, pin.y, 0);
         pinScreen.push({ pin, p });
         if (pin.active) { boxes.push({ x0: p.x - 130, x1: p.x + 130, y0: p.y - 78, y1: p.y - 14 }); return; }
-        ctx.globalAlpha = 0.55; ctx.fillStyle = PALETTE.survey;
-        ctx.beginPath(); ctx.arc(p.x, p.y, 3.2, 0, Math.PI * 2); ctx.fill();
+        // Muted pin: a small dot and its name; hover only highlights it.
+        const hot = state.hoverPin === pin.id;
+        ctx.globalAlpha = hot ? 1 : 0.55; ctx.fillStyle = hot ? PALETTE.teal : PALETTE.survey;
+        ctx.beginPath(); ctx.arc(p.x, p.y, hot ? 4.6 : 3.2, 0, Math.PI * 2); ctx.fill();
         const w = pin.name_ar.length * 8 + 16, x0 = p.x - w / 2, y0 = p.y - 28;
         if (boxes.some(o => x0 < o.x1 && x0 + w > o.x0 && y0 < o.y1 && y0 + 18 > o.y0)) return;   // lower priority label hidden
         boxes.push({ x0, x1: x0 + w, y0, y1: y0 + 18 });
-        ctx.globalAlpha = 0.85; ctx.fillStyle = "rgba(7,14,24,0.72)"; ctx.fillRect(x0, y0, w, 18);
-        ctx.fillStyle = "rgba(234,253,252,0.8)"; ctx.fillText(pin.name_ar, p.x, y0 + 9);
+        ctx.globalAlpha = hot ? 0.95 : 0.6; ctx.fillStyle = "rgba(7,14,24,0.72)"; ctx.fillRect(x0, y0, w, 18);
+        ctx.fillStyle = hot ? "#FFFFFF" : "rgba(234,253,252,0.8)"; ctx.fillText(pin.name_ar, p.x, y0 + 9);
       });
       ctx.restore();
+    }
+
+    // National view: Al-Ahsa as a raised gold plateau with a small cylinder, two soft ground rings and a light beam.
+    // It is drawn on the same plane and projection as the kingdom outline (see planeOfBoundary), so it sits on the coast.
+    function beaconPoints(project) {
+      const plane = state.boundary;
+      if (!plane || !plane.rings.length) return null;
+      if (!state.beaconCentre) state.beaconCentre = polygonCentroid(plane.rings[0]);
+      const sc = state.camera.scale, plateZ = kmForPx(BEACON_PLATE_PX, sc), cylZ = kmForPx(BEACON_CYL_PX, sc);
+      const c = state.beaconCentre;
+      return { plateZ, ground: project(c.x, c.y, 0), base: project(c.x, c.y, plateZ), top: project(c.x, c.y, plateZ + cylZ) };
+    }
+
+    function drawBeacon(project) {
+      const plane = state.boundary, pts = beaconPoints(project);
+      if (!plane || !pts) return;
+      const sc = state.camera.scale;
+      const ringPath = (ring, z) => { ctx.beginPath(); ring.forEach((p, i) => { const q = project(p.x, p.y, z); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); };
+      ctx.save();
+      // Thickness: the ground outline in a darker gold, then the raised top face with a thin warm edge.
+      plane.rings.forEach(ring => { ringPath(ring, 0); ctx.fillStyle = "rgba(96,70,32,0.7)"; ctx.fill(); });
+      plane.rings.forEach(ring => { ringPath(ring, pts.plateZ); ctx.fillStyle = "rgba(212,176,122,0.30)"; ctx.fill(); ctx.strokeStyle = GOLD; ctx.lineWidth = 1.3; ctx.stroke(); });
+      // Two soft ground rings around the beacon.
+      ctx.lineWidth = 1; ctx.strokeStyle = "rgba(212,176,122,0.35)";
+      [30, 54].forEach(r => { ctx.beginPath(); ctx.ellipse(pts.base.x, pts.base.y, r, r * 0.42, 0, 0, Math.PI * 2); ctx.stroke(); });
+      // The cylinder and its top.
+      const half = clamp(3 + 0.05 * sc, 3, 4.5);
+      const cyl = ctx.createLinearGradient(pts.base.x - half, 0, pts.base.x + half, 0);
+      cyl.addColorStop(0, "#8A6A3A"); cyl.addColorStop(0.5, "#F1DDB0"); cyl.addColorStop(1, "#8A6A3A");
+      ctx.fillStyle = cyl; ctx.fillRect(pts.base.x - half, pts.top.y, half * 2, pts.base.y - pts.top.y);
+      ctx.fillStyle = "#F6E7C4"; ctx.beginPath(); ctx.ellipse(pts.top.x, pts.top.y, half, half * 0.5, 0, 0, Math.PI * 2); ctx.fill();
+      // The light beam: a thin gradient that fades upward.
+      const beamTop = pts.top.y - BEACON_BEAM_PX;
+      const beam = ctx.createLinearGradient(0, pts.top.y, 0, beamTop);
+      beam.addColorStop(0, "rgba(246,231,196,0.85)"); beam.addColorStop(1, "rgba(212,176,122,0)");
+      ctx.fillStyle = beam; ctx.fillRect(pts.top.x - 1, beamTop, 2, pts.top.y - beamTop);
+      ctx.restore();
+    }
+
+    // Hit area of the active pin: the whole beacon (beam, cylinder, plateau and the label above the beam).
+    function beaconBox(project) {
+      const pts = beaconPoints(project);
+      if (!pts) return null;
+      return { x0: pts.base.x - BEACON_HALF_PX, x1: pts.base.x + BEACON_HALF_PX, y0: pts.top.y - BEACON_BEAM_PX - 44, y1: pts.base.y + 26 };
     }
 
     function pillarPx(cluster, t, index) {
@@ -500,8 +615,12 @@
         const ahsa = state.pins.find(pin => pin.active);
         pinButton.hidden = state.mode !== "national" || !ahsa;
         if (ahsa && !pinButton.hidden) {
-          const p = project(ahsa.x, ahsa.y, 0);
-          pinButton.style.transform = `translate3d(${p.x - 16}px, ${p.y - 16}px, 0)`;
+          // The hit area is the whole beacon (see beaconBox): plateau, cylinder, beam and label.
+          const box = beaconBox(project);
+          if (box) {
+            pinButton.style.transform = `translate3d(${box.x0}px, ${box.y0}px, 0)`;
+            pinButton.style.width = `${box.x1 - box.x0}px`; pinButton.style.height = `${box.y1 - box.y0}px`;
+          }
           const label = `${ahsa.name_ar} — اضغط لاستكشاف الفرص`, html = `${escapeHtml(label)} <b>${state.available.toLocaleString("en-US-u-nu-latn")}</b>`;
           if (pinButton.dataset.html !== html) {   // write only on change (no per-frame DOM work)
             pinButton.dataset.html = html;
@@ -707,6 +826,16 @@
     // The Al-Ahsa pin is the only interactive pin in the national view.
     const ahsaPinButton = $(".gm-pin");
     if (ahsaPinButton) ahsaPinButton.addEventListener("click", () => gotoAhsa());
+    // Muted city pins: hover highlights the nearest pin only (no click, no focus).
+    const setHoverPin = id => { if (id !== state.hoverPin) { state.hoverPin = id; staticKey = ""; } };
+    container.addEventListener("pointermove", event => {
+      if (state.mode !== "national") return setHoverPin(null);
+      const r = container.getBoundingClientRect(), x = event.clientX - r.left, y = event.clientY - r.top;
+      let best = null, bestDist = 14;
+      pinScreen.forEach(({ pin, p }) => { if (pin.active) return; const d = Math.hypot(p.x - x, p.y - y); if (d < bestDist) { bestDist = d; best = pin.id; } });
+      setHoverPin(best);
+    });
+    container.addEventListener("pointerleave", () => setHoverPin(null));
     // Muted city pins: hover shows only the city name; they are not clickable or focusable.
     container.addEventListener("pointermove", event => {
       if (state.mode !== "national") return;
@@ -782,12 +911,21 @@
       const plane = state.boundary;
       state.items = points.filter(p => Number.isFinite(p.latitude) && Number.isFinite(p.longitude) && plane).map(p => {
         const xy = plane.toPlane(p.longitude, p.latitude);
+        const locality = localityOf(p);
         return {
           x: xy.x, y: xy.y, count: p.count, ids: p.ids.slice(), title: p.title, sector: p.sector || "",
           tender: p.tender_count || 0, promo: p.promotional_count || 0,
           locations: new Map(p.location ? [[p.location, p.count]] : []),
+          locality: locality.name, localityMethod: locality.method,
         };
       });
+      // Records per naming method, and records per locality name (the right-hand card reads these).
+      const methods = { source: 0, gazetteer: 0, other: 0 }, byName = new Map();
+      state.items.forEach(item => {
+        methods[item.localityMethod] += item.count;
+        byName.set(item.locality, (byName.get(item.locality) || 0) + item.count);
+      });
+      state.localityStats = { methods, byName: [...byName.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)) };
       // null for visitors who are not admins: the review note stays hidden for them.
       state.review = Array.isArray(payload.review_points) ? payload.review_points : null;
       state.base = robustBounds(state.items);
@@ -816,6 +954,10 @@
       ready,
       setData,
       reset: resetView,
+      // Records per naming method and per locality name (display only; used by the right-hand card).
+      localities: () => state.localityStats,
+      // Screen box of the active pin (the whole beacon), for the browser checks.
+      beaconBox: () => beaconBox(projector(state.camera, state.width, state.height)),
       stats: () => ({ fps: state.fps, frames: state.frames, clusters: state.clusters.length, level: state.stack.length, scale: state.camera.scale, mode: state.mode, available: state.available }),
       // Screen-space bounds of the drawn national outline and of the stage (for the browser checks).
       screenBounds: () => {

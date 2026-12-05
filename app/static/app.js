@@ -370,6 +370,11 @@ async function loadKpiTiles(dashboard) {
   const [tender, open, uncertain] = await Promise.all(["tender", "open", "uncertain"].map(kind => listTotal(`kind=${kind}`)));
   $("tileAvailableKinds").textContent = `${dashNum(tender)} منافسة · ${dashNum(open)} فرص ترويجية · ${dashNum(uncertain)} قيد التحقق`;
   show("tileAvailable", available); show("tileNewWeek", recent); show("tileClosing", closingCount); show("tileBooklet", withBooklet);
+  // Right-hand card: the same live totals and the same list links as the tiles.
+  show("railAvailable", available); show("railClosing", closingCount); show("railBooklet", withBooklet);
+  $("railAvailableLink").href = linkBase; $("railClosingLink").href = `${linkBase}&${closing}`; $("railBookletLink").href = `${linkBase}&${booklet}`;
+  $("railKinds").textContent = $("tileAvailableKinds").textContent;
+  renderRailSectors(dashboard?.sectors || []);
   const enabled = sources.filter(source => source.enabled), healthy = enabled.filter(source => source.technical_health === "HEALTHY");
   const stale = enabled.filter(source => source.freshness_status === "STALE").length;
   renderStaleSourceNote(sources);
@@ -436,6 +441,39 @@ function renderOverviewNearest(exec) {
   const all = ovClickable(`${OV_BASE}&deadline_after=${today}&deadline_before=${thirty}`, `عرض كل الفرص التي تنتهي خلال 30 يومًا (${ovNum(exec.closing_30)})`, "ov-more");
   $("ovNearest").innerHTML = (rows.join("") || '<p class="ov-empty">لا توجد مواعيد خلال 30 يومًا.</p>') + all;
   bindDetailButtons();
+}
+// Right-hand card: sector donut. The four priority sectors (OV_PRIORITY) and one "قطاعات أخرى" segment; shares of the
+// live total of the sector counts from /api/dashboard. Nothing here is a constant: every number comes from the API.
+const RAIL_COLORS = ["#D4B07A", "#2FF0E2", "#8FA8B0", "#6F8F98", "#4C6B73"];
+const RAIL_OTHER = "مواقع أخرى";
+const ovPct = share => `${(share * 100).toFixed(share * 100 < 10 && share > 0 ? 1 : 0)}%`;
+function renderRailSectors(sectors) {
+  const byId = new Map(sectors.map(row => [row.canonical_id, Number(row.count || 0)]));
+  const priorityIds = new Set(OV_PRIORITY.map(([id]) => id));
+  const priority = OV_PRIORITY.map(([id, label]) => ({ label, count: byId.get(id) || 0 }));
+  const other = sectors.filter(row => !priorityIds.has(row.canonical_id)).reduce((sum, row) => sum + Number(row.count || 0), 0);
+  const segments = [...priority, { label: "قطاعات أخرى", count: other }].filter(segment => segment.count > 0);
+  const total = segments.reduce((sum, segment) => sum + segment.count, 0);
+  const radius = 46, circumference = 2 * Math.PI * radius;
+  let offset = 0;
+  const arcs = segments.map((segment, index) => {
+    const length = total ? circumference * segment.count / total : 0;
+    const arc = `<circle class="rail-donut-seg" cx="60" cy="60" r="${radius}" stroke="${RAIL_COLORS[index % RAIL_COLORS.length]}" stroke-dasharray="${length.toFixed(2)} ${(circumference - length).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 60 60)"><title>${safe(segment.label)}: ${ovNum(segment.count)}</title></circle>`;
+    offset += length;
+    return arc;
+  }).join("");
+  $("railDonut").innerHTML = `<circle class="rail-donut-track" cx="60" cy="60" r="${radius}"></circle>${arcs}`;
+  $("railSectors").innerHTML = segments.length
+    ? segments.map((segment, index) => `<li><i style="background:${RAIL_COLORS[index % RAIL_COLORS.length]}" aria-hidden="true"></i><span>${safe(segment.label)}</span><b>${ovNum(segment.count)} · ${ovPct(segment.count / total)}</b></li>`).join("")
+    : "<li>لا توجد بيانات قطاعات.</li>";
+}
+// Right-hand card: the largest localities by records (names from the map module; see geo-map.js LOCALITY_NAMES).
+function renderRailLocalities(stats) {
+  if (!stats) return;
+  const rows = stats.byName.slice(0, 6), max = rows.length ? rows[0][1] : 0;
+  $("railLocalities").innerHTML = rows.length ? rows.map(([name, count]) => `<li><span class="rail-name">${safe(name)}</span><b class="rail-count">${ovNum(count)}</b><span class="rail-track"><span class="rail-fill${name === RAIL_OTHER ? " rail-fill-other" : ""}" style="width:${max ? (100 * count / max).toFixed(1) : 0}%"></span></span></li>`).join("") : '<li>لا توجد مواقع معتمدة للعرض.</li>';
+  const m = stats.methods;
+  $("railLocalityNote").textContent = `أسماء المواقع من بيانات المصدر (${ovNum(m.source)} سجل) أو من دليل المواقع (${ovNum(m.gazetteer)} سجل). ${ovNum(m.other)} سجل بلا اسم موقع محلي، ويظهر تحت «${RAIL_OTHER}».`;
 }
 function overviewSectorRows(sectors) {
   // Top five sectors, plus the four priority sectors (even with zero), plus one grouped row that is always last.
@@ -509,6 +547,7 @@ async function renderOverviewMap() {
     if (!heroMap) heroMap = window.GeoMap.mount(mount, { variant: "hero", initialMode, arcAnchor: document.querySelector(".mh-head h1"), onReview: renderMapReview });
     await heroMap.ready;
     heroMap.setData(payload);
+    renderRailLocalities(heroMap.localities());
     const counts = payload.counts || {};
     $("mhUnmapped").textContent = `${ovNum(counts.unmapped || 0)} فرصة بدون موقع على الخريطة`;
     $("mhAttr").textContent = window.GeoMap.entity.alahsa.attribution;

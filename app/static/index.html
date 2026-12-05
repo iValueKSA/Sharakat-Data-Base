@@ -10,7 +10,8 @@
     <link rel="stylesheet" href="/static/styles.css?v=filters-layout-2">
     <link rel="stylesheet" href="/static/data-dashboard.css?v=14-dashboard-layout-cleanup">
     <link rel="stylesheet" href="/static/ui-theme.css?v=ui-fix-10">
-    <link rel="stylesheet" href="/static/geo-map.css?v=geo-map-11">
+    <link rel="stylesheet" href="/static/geo-map.css?v=geo-map-12">
+    <link rel="stylesheet" href="/static/overview-rail.css?v=rail-1">
     <link rel="stylesheet" href="/static/document-review.css?v=doc-review-v1">
     <link rel="stylesheet" href="/static/vendor/leaflet-1.9.4/leaflet.css">
     <link rel="stylesheet" href="/static/vendor/leaflet-markercluster-1.5.3/MarkerCluster.css">
@@ -85,7 +86,26 @@
   <div class="mh-head"><h1 id="map-hero-title">منصة فرص الاستثمار</h1><p>محافظة الأحساء · الفرص المتاحة على الخريطة</p></div>
   <div class="mh-body">
     <div id="mapHeroRuntime" class="mh-canvas" role="region" aria-label="خريطة محافظة الأحساء"></div>
-    <aside class="mh-side" aria-label="مفتاح الخريطة">
+    <aside class="mh-side" aria-label="الأحساء في الأرقام">
+      <section class="rail-card" aria-labelledby="railFiguresTitle">
+        <h2 class="rail-title" id="railFiguresTitle">الأحساء في أرقام</h2>
+        <a class="rail-figure" id="railAvailableLink" href="?view=opportunities&tab=list"><span>الفرص المتاحة</span><b id="railAvailable">—</b></a>
+        <a class="rail-figure" id="railClosingLink" href="?view=opportunities&tab=list"><span>تنتهي خلال 30 يومًا</span><b id="railClosing">—</b></a>
+        <a class="rail-figure" id="railBookletLink" href="?view=opportunities&tab=list&booklet=any"><span>لها كراسة</span><b id="railBooklet">—</b></a>
+        <p class="rail-split" id="railKinds"></p>
+      </section>
+      <section class="rail-card" aria-labelledby="railSectorsTitle">
+        <h2 class="rail-title" id="railSectorsTitle">التوزيع حسب القطاعات</h2>
+        <div class="rail-donut">
+          <svg id="railDonut" viewBox="0 0 120 120" role="img" aria-labelledby="railSectorsTitle"></svg>
+          <ul id="railSectors" class="rail-legend"></ul>
+        </div>
+      </section>
+      <section class="rail-card" aria-labelledby="railLocalitiesTitle">
+        <h2 class="rail-title" id="railLocalitiesTitle">أبرز المواقع في الأحساء</h2>
+        <ul id="railLocalities" class="rail-bars"></ul>
+        <p class="rail-note" id="railLocalityNote"></p>
+      </section>
       <ul class="mh-legend">
         <li><i class="em-dot em-dot-tender" aria-hidden="true"></i>منافسات</li>
         <li><i class="em-dot em-dot-open" aria-hidden="true"></i>فرص ترويجية</li>
@@ -225,8 +245,8 @@
 <script src="/static/national-geography.js?v=ui-clarity-1" defer></script>
 <script src="/static/labels.js?v=status-groups-1" defer></script>
 <script src="/static/sector-rows.js?v=ui-cleanup-1" defer></script>
-<script src="/static/geo-map.js?v=geo-map-11" defer></script>
-<script src="/static/app.js?v=ui-fix-9" defer></script>
+<script src="/static/geo-map.js?v=geo-map-12" defer></script>
+<script src="/static/app.js?v=ui-fix-10" defer></script>
 <script src="/static/data-dashboard.js?v=ui-fix-7" defer></script>
 <script src="/static/ui-interactions.js?v=platform-dark-bento-v2" defer></script>
 <script src="/static/document-review.js?v=doc-review-v1" defer></script>
