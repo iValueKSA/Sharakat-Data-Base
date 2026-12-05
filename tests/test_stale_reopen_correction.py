@@ -66,3 +66,10 @@ def test_refuses_to_apply_without_a_backup(db):
     plan = sc.build_plan(db, today=TODAY)
     with pytest.raises(sc.StaleReopenRefused):
         sc.apply(db, plan, backup_id="  ")
+
+
+def test_align_refuses_unless_exactly_the_ten_missing_portal_records_are_present(db):
+    plan = sc.build_plan(db, today=TODAY)
+    sc.apply(db, plan, backup_id="bk-test", now=datetime(2026, 12, 5, 9, tzinfo=timezone.utc))
+    with pytest.raises(sc.StaleReopenRefused):
+        sc.align_missing_records(db, plan, backup_id="bk-test")

@@ -141,6 +141,49 @@ def apply(db, plan: dict, *, backup_id: str, now: datetime | None = None) -> dic
             "backup_id": backup_id}
 
 
+MISSING_TARGET = "أزيلت من المصدر"
+
+
+def align_missing_records(db, plan: dict, *, backup_id: str, now: datetime | None = None) -> dict:
+    """Second governed step: the portal records that the reconcile marks missing (threshold reached) must hold the
+    reconcile's own state, أزيلت من المصدر. The first apply set them to منتهية, which the reconcile would overwrite every
+    hour. Only records of the plan are touched, and only when they are exactly منتهية now."""
+    if not backup_id or not backup_id.strip():
+        raise StaleReopenRefused("a backup id is required")
+    from .models import Source
+    now = now or datetime.now(timezone.utc)
+    targets = []
+    for entry in plan["entries"]:
+        for record in entry["records"]:
+            row = db.get(SourceOpportunity, record["source_record_id"])
+            source = db.get(Source, row.source_id) if row else None
+            threshold = max(1, int((source.missing_confirmation_threshold if source else 3) or 3))
+            if row is not None and (row.missing_successful_checks or 0) >= threshold:
+                if row.canonical_status != EXPIRED:
+                    db.rollback()
+                    raise StaleReopenRefused(f"record {row.id} is {row.canonical_status!r}, expected {EXPIRED!r}")
+                targets.append(row)
+    if len(targets) != 10:
+        db.rollback()
+        raise StaleReopenRefused(f"{len(targets)} missing records; expected exactly 10 (the portal records)")
+    for row in targets:
+        db.add(ChangeHistory(opportunity_id=row.master_opportunity_id, changed_field="source_status", previous_value=EXPIRED,
+                             new_value=MISSING_TARGET, source_id=row.source_id, detected_at=now))
+        row.canonical_status = MISSING_TARGET
+        audit(db, "STALE_REOPEN_ALIGN_MISSING", None, "source_opportunity", str(row.id), before={"canonical_status": EXPIRED},
+              after={"canonical_status": MISSING_TARGET}, metadata={"actor": ACTOR, "reason": REASON, "backup_id": backup_id})
+    db.flush()
+    for entry in plan["entries"]:
+        states = db.scalars(select(SourceOpportunity.canonical_status).where(
+            SourceOpportunity.master_opportunity_id == entry["master_id"])).all()
+        projected, _flags = aggregate_master_status(states)
+        if projected != EXPIRED:
+            db.rollback()
+            raise StaleReopenRefused(f"projection for master {entry['master_id']} is {projected!r}; rolled back")
+    db.commit()
+    return {"aligned_records": len(targets), "backup_id": backup_id}
+
+
 def main(argv=None) -> int:
     from .database import SessionLocal
     parser = argparse.ArgumentParser(prog="python -m app.stale_reopen_correction")
