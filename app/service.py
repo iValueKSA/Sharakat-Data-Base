@@ -1503,8 +1503,11 @@ def reconcile_status_lifecycle(db:Session,checked_at=None):
             db.add(ChangeHistory(opportunity_id=master.id,changed_field="status",previous_value=previous,new_value=projected,
                 source_id=None,detected_at=checked_at))
         if flags:
-            record=db.scalar(select(SourceOpportunity).where(SourceOpportunity.master_opportunity_id==master_id).order_by(SourceOpportunity.id).limit(1))
-            if record:
+            links=db.scalars(select(SourceOpportunity).where(SourceOpportunity.master_opportunity_id==master_id).order_by(SourceOpportunity.id)).all()
+            record=links[0] if links else None
+            # A disagreement between stale records is not a review (app/source_currency.py, 2026-12-05): only a
+            # CURRENT linked record can raise one. The projected status is unchanged.
+            if record and any(record_is_current(r,r.source,checked_at) for r in links):
                 evidence=" | ".join(sorted(set(states)))
                 created=queue_conflict_idempotently(db,opportunity_id=master_id,field_name="status",
                     conflict_type="FIELD_VALUE_CONFLICT",selected_value=projected,conflicting_value=evidence,

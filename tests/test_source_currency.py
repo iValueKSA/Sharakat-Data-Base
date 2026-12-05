@@ -136,3 +136,40 @@ def test_a_successful_sync_marks_the_records_it_saw_and_nothing_else(db, monkeyp
         assert record_is_current(r, db.furas, RULE_NOON)
     other = db.scalars(select(SO).where(SO.source_id == db.portal.id)).all()
     assert all(r.source_opportunity_id not in {x.source_opportunity_id for x in rows} for r in other)
+
+
+def test_stale_records_that_disagree_raise_no_review_but_a_current_one_does(db):
+    """2026-12-05: ten masters were queued for review by a stale Furas record against a missing portal record.
+    The projection is unchanged; only a CURRENT linked record may raise the review."""
+    from app import service
+    from app.models import Opportunity as Op, OpportunityConflict
+
+    def add_master(key):
+        row = Op(canonical_id=f"SC-{key}", title_ar=key, normalized_title=key, status="منتهية",
+                 submission_deadline="2026-11-20", **COMMON)
+        db.add(row); db.flush()
+        return row
+
+    def add_record(row, source, status, seen, missing):
+        db.add(SourceOpportunity(source_id=source.id, master_opportunity_id=row.id,
+                                 source_opportunity_id=f"{row.canonical_id}-{source.source_key}", source_title=row.title_ar,
+                                 normalized_source_title=row.canonical_id, source_url=f"https://x.test/{row.canonical_id}-{source.source_key}",
+                                 raw_dates={}, raw_data_json={}, standardized_data_json={}, raw_status=status, canonical_status=status,
+                                 first_seen_at=OLD_SEEN, last_seen_at=seen, missing_successful_checks=missing,
+                                 content_hash="0" * 64, parser_version="fixture"))
+        db.flush()
+
+    stale = add_master("STALE-PAIR")
+    add_record(stale, db.furas, "منتهية", OLD_SEEN, 0)
+    add_record(stale, db.portal, "أزيلت من المصدر", OLD_SEEN, 4)
+    live = add_master("LIVE-PAIR")
+    add_record(live, db.furas, "منتهية", OLD_SEEN, 0)
+    add_record(live, db.portal, "أزيلت من المصدر", RULE_NOON - timedelta(minutes=20), 0)
+    db.commit()
+    stale_status, live_status = stale.status, live.status
+    service.reconcile_status_lifecycle(db, checked_at=RULE_NOON)
+    db.commit()
+    reviewed = set(db.scalars(select(OpportunityConflict.opportunity_id)).all())
+    assert stale.id not in reviewed
+    assert live.id in reviewed
+    assert (stale.status, live.status) == (stale_status, live_status)   # the projection did not change
