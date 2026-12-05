@@ -306,7 +306,8 @@
     function nationalCamera() {
       const b = state.nationalBase;
       if (!b) return defaultCamera();
-      return { tx: (b.minX + b.maxX) / 2, ty: (b.minY + b.maxY) / 2, scale: fitScale(b, state.width, state.height), d: NATION_CAMERA_D };
+      // Framed a little lower: the beacon's beam and label stay below the map toolbar (top edge).
+      return { tx: (b.minX + b.maxX) / 2, ty: (b.minY + b.maxY) / 2 + (b.maxY - b.minY) * 0.10, scale: fitScale(b, state.width, state.height), d: NATION_CAMERA_D };
     }
 
     // The national view and the Al-Ahsa view are two flights on the same plane.
@@ -462,38 +463,8 @@
         ctx.beginPath(); ctx.arc(top.x, top.y, 2.6, 0, Math.PI * 2); ctx.fill();
         ctx.restore();
       }
-      drawTowerLabels(pillars.map(({ c, index }) => ({ c, top: project(c.x, c.y, kmForPx(pillarPx(c, t, index), sc)) })));
     }
 
-    // Floating pill labels "<locality> · <count>" above each tower, most records first. A label that would overlap a
-    // higher one is left out (its tower stays). The governorate name is never a tower label.
-    function towerLabel(cluster) {
-      if (!cluster.label) {
-        const byName = new Map();
-        cluster.members.forEach(member => byName.set(member.locality, (byName.get(member.locality) || 0) + member.count));
-        let best = OTHER_LOCALITY, bestCount = -1;
-        byName.forEach((count, name) => { if (count > bestCount || (count === bestCount && name < best)) { best = name; bestCount = count; } });
-        cluster.label = best;
-      }
-      return cluster.label;
-    }
-    function drawTowerLabels(towers) {
-      const boxes = [];
-      ctx.save(); ctx.font = "600 13px 'Segoe UI', Tahoma, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      towers.slice().sort((a, b) => b.c.count - a.c.count).forEach(({ c, top }) => {
-        const text = `${towerLabel(c)} · ${c.count.toLocaleString("en-US-u-nu-latn")}`;
-        const w = ctx.measureText(text).width + 18, h = 22, x0 = top.x - w / 2, y0 = top.y - 40;
-        if (x0 < 0 || x0 + w > state.width || y0 < 0 || y0 + h > state.height) return;
-        if (boxes.some(o => x0 < o.x1 && x0 + w > o.x0 && y0 < o.y1 && y0 + h > o.y0)) return;
-        boxes.push({ x0, x1: x0 + w, y0, y1: y0 + h });
-        ctx.globalAlpha = 0.9; ctx.fillStyle = "rgba(7,14,24,0.82)";
-        ctx.beginPath(); ctx.moveTo(x0 + h / 2, y0); ctx.lineTo(x0 + w - h / 2, y0); ctx.arc(x0 + w - h / 2, y0 + h / 2, h / 2, -Math.PI / 2, Math.PI / 2);
-        ctx.lineTo(x0 + h / 2, y0 + h); ctx.arc(x0 + h / 2, y0 + h / 2, h / 2, Math.PI / 2, -Math.PI / 2); ctx.closePath(); ctx.fill();
-        ctx.globalAlpha = 1; ctx.strokeStyle = "rgba(212,176,122,0.5)"; ctx.lineWidth = 1; ctx.stroke();
-        ctx.fillStyle = PALETTE.text; ctx.fillText(text, top.x, y0 + h / 2);
-      });
-      ctx.restore();
-    }
 
     // National view: the Al-Ahsa outline (teal, on the ground) and the city pins. The active pin is a DOM button
     // (keyboard focusable, see updateOverlays); muted pins are canvas dots with their names, never clickable.
@@ -645,7 +616,7 @@
           nodesLayer.appendChild(btn);
           nodeEls.set(key, btn);
         }
-        const aria = `${c.count} ${c.count === 1 ? "فرصة" : "فرص"}${topLocation(c) ? "، " + topLocation(c) : ""}`;
+        const aria = `${c.count} ${c.count === 1 ? "فرصة" : "فرص"}، ${towerLabel(c)}`;
         if (btn.dataset.aria !== aria) { btn.dataset.aria = aria; btn.querySelector(".gm-count").textContent = String(c.count); btn.setAttribute("aria-label", aria); }
         btn.style.transform = `translate3d(${top.x - 18}px, ${top.y - 18}px, 0)`;
         btn.dataset.live = "1";
@@ -657,8 +628,9 @@
       const nodeBoxes = shown.map(({ top, key }) => ({ key, x0: top.x - 16, x1: top.x + 16, y0: top.y - 16, y1: top.y + 16 }));
       const boxes = [];
       shown.slice().sort((a, b) => b.c.count - a.c.count).forEach(({ c, top, key }) => {
-        const text = topLocation(c);
-        if (!text || boxes.length >= 12) return;
+        // Tower label: "<locality> · <count>" (never the governorate name; see towerLabel).
+        const text = `${towerLabel(c)} · ${c.count.toLocaleString("en-US-u-nu-latn")}`;
+        if (boxes.length >= 12) return;
         const w = text.length * 8 + 14, x0 = top.x - w / 2, y0 = top.y - 36;
         const hit = o => x0 < o.x1 && x0 + w > o.x0 && y0 < o.y1 && y0 + 20 > o.y0;
         if (boxes.some(hit) || nodeBoxes.some(o => o.key !== key && hit(o))) return;
@@ -690,8 +662,20 @@
       card.style.transform = `translate3d(${clamp(x, 10, Math.max(10, state.width - w - 10))}px, ${y}px, 0)`;
     }
 
+    // Tower name: the dominant locality of its records (see LOCALITY_NAMES). The governorate name is never a tower name.
+    function towerLabel(cluster) {
+      if (!cluster.label) {
+        const byName = new Map();
+        cluster.members.forEach(member => byName.set(member.locality, (byName.get(member.locality) || 0) + member.count));
+        let best = OTHER_LOCALITY, bestCount = -1;
+        byName.forEach((count, name) => { if (count > bestCount || (count === bestCount && name < best)) { best = name; bestCount = count; } });
+        cluster.label = best;
+      }
+      return cluster.label;
+    }
+
     function showTip(c, top) {
-      const loc = topLocation(c);
+      const loc = towerLabel(c);
       const parts = [`<b>${c.count}</b> ${c.count === 1 ? "فرصة" : "فرص"}`, `منافسات ${c.tender}`, `ترويجية ${c.promo}`];
       if (loc) parts.push(loc);
       tip.innerHTML = parts.join(" · ");
@@ -708,7 +692,7 @@
       const atDepth = state.camera.scale >= maxScale(defaultCamera().scale) * 0.999;
       if (c.members.length === 1 && c.count === 1) return showSingle(c, c.members[0]);
       if (c.members.length === 1 || atDepth) return showList(c);
-      state.stack.push({ cam: { ...state.camera }, label: topLocation(c) || `${c.count} فرص` });
+      state.stack.push({ cam: { ...state.camera }, label: towerLabel(c) || `${c.count} فرص` });
       const scale = Math.min(maxScale(defaultCamera().scale), state.camera.scale * LEVEL_FACTOR);
       // Safe padding: aim slightly north of the cluster so its pillars and labels stay inside the top edge.
       const shiftY = (state.height * 0.2) / (scale * Math.cos(PITCH));

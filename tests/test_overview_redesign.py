@@ -107,14 +107,21 @@ def test_locality_names_are_a_fixed_list_and_the_governorate_name_never_labels_a
     assert '"الأحساء"' not in names
     assert 'const OTHER_LOCALITY = "مواقع أخرى";' in MAP_JS
     assert "const GAZETTEER = [];" in MAP_JS                    # no town centres until the owner verifies them
-    tower = MAP_JS[MAP_JS.index("function towerLabel(cluster)"):MAP_JS.index("function drawTowerLabels")]
+    tower = MAP_JS[MAP_JS.index("function towerLabel(cluster)"):MAP_JS.index("function showTip(c, top)")]
     assert "let best = OTHER_LOCALITY" in tower                 # fallback is the other-localities label
 
 
 def test_label_collisions_are_checked_for_muted_pins_and_for_towers():
-    assert MAP_JS.count("boxes.some(o => x0 < o.x1 && x0 + w > o.x0") >= 2
-    towers = MAP_JS[MAP_JS.index("function drawTowerLabels"):MAP_JS.index("// Floating pill labels") if False else MAP_JS.index("function drawTowerLabels") + 1200]
-    assert "if (boxes.some(o => x0 < o.x1" in towers
+    assert "boxes.some(o => x0 < o.x1 && x0 + w > o.x0" in MAP_JS            # muted city pin labels
+    assert "nodeBoxes.some(o => o.key !== key && hit(o))" in MAP_JS          # tower labels against every other tower
+    assert "const text = `${towerLabel(c)} · ${c.count.toLocaleString" in MAP_JS
+
+
+def test_the_governorate_name_is_never_the_text_of_a_tower_or_its_tip():
+    """Tower text, tips, aria labels and drill breadcrumbs use towerLabel; topLocation (raw source text) is not used."""
+    assert "topLocation(c)" not in MAP_JS
+    assert "towerLabel(c)" in MAP_JS
+
 
 
 def test_the_kpi_row_sits_directly_under_the_map_hero():
@@ -147,3 +154,18 @@ def test_no_bouncy_or_elastic_motion_and_reduced_motion_is_respected():
         assert not re.search(r"bounce|elastic|cubic-bezier\(0?\.6[0-9]", source, re.I)
     assert "@media (prefers-reduced-motion: reduce)" in RAIL_CSS
     assert "reduce" in MAP_JS and "prefers-reduced-motion" in MAP_JS
+
+
+def test_app_js_has_no_duplicate_top_level_declarations():
+    """A repeated top-level const/let/function name is a SyntaxError that stops the whole page (2026-12-05)."""
+    names = re.findall(r"^(?:const|let|function|async function) ([A-Za-z_$][\w$]*)", APP_JS, re.M)
+    duplicates = sorted({name for name in names if names.count(name) > 1})
+    assert not duplicates, f"duplicate top-level declarations in app.js: {duplicates}"
+
+
+def test_desktop_widths_keep_the_figures_column_beside_the_map():
+    assert "@media (min-width: 1100px)" in RAIL_CSS
+    assert "grid-template-columns: minmax(260px, 300px) minmax(0, 1fr);" in RAIL_CSS
+    assert ".mh-side { grid-column: 1; grid-row: 1; }" in RAIL_CSS and ".mh-canvas { grid-column: 2; grid-row: 1;" in RAIL_CSS
+    assert RAIL_CSS.index("@media (min-width: 1100px)") > 0   # loaded after ui-theme.css (index.html order)
+    assert INDEX.index("ui-theme.css") < INDEX.index("overview-rail.css")

@@ -446,7 +446,6 @@ function renderOverviewNearest(exec) {
 // live total of the sector counts from /api/dashboard. Nothing here is a constant: every number comes from the API.
 const RAIL_COLORS = ["#D4B07A", "#2FF0E2", "#8FA8B0", "#6F8F98", "#4C6B73"];
 const RAIL_OTHER = "مواقع أخرى";
-const ovPct = share => `${(share * 100).toFixed(share * 100 < 10 && share > 0 ? 1 : 0)}%`;
 function renderRailSectors(sectors) {
   const byId = new Map(sectors.map(row => [row.canonical_id, Number(row.count || 0)]));
   const priorityIds = new Set(OV_PRIORITY.map(([id]) => id));
@@ -464,7 +463,7 @@ function renderRailSectors(sectors) {
   }).join("");
   $("railDonut").innerHTML = `<circle class="rail-donut-track" cx="60" cy="60" r="${radius}"></circle>${arcs}`;
   $("railSectors").innerHTML = segments.length
-    ? segments.map((segment, index) => `<li><i style="background:${RAIL_COLORS[index % RAIL_COLORS.length]}" aria-hidden="true"></i><span>${safe(segment.label)}</span><b>${ovNum(segment.count)} · ${ovPct(segment.count / total)}</b></li>`).join("")
+    ? segments.map((segment, index) => `<li><i style="background:${RAIL_COLORS[index % RAIL_COLORS.length]}" aria-hidden="true"></i><span>${safe(segment.label)}</span><b>${ovNum(segment.count)} · ${ovPct(segment.count, total)}</b></li>`).join("")
     : "<li>لا توجد بيانات قطاعات.</li>";
 }
 // Right-hand card: the largest localities by records (names from the map module; see geo-map.js LOCALITY_NAMES).
