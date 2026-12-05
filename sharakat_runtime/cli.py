@@ -844,6 +844,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", help="output directory outside the repository (dry run)")
     p.add_argument("--plan", help="plan.json from the dry run (apply)")
     p.add_argument("--backup-id", help="backup taken before the apply")
+    p.add_argument("--align", action="store_true", help="the second step: align the portal records of the ten masters to أزيلت من المصدر")
     p.set_defaults(func=cmd_correct_stale_reopen)
     p = sub.add_parser("reconcile-deadlines", help="Governed deadline reconcile: dry run writes files; apply expires the dry-run plan after a backup")
     mode = p.add_mutually_exclusive_group(required=True)
@@ -922,6 +923,8 @@ def cmd_correct_stale_reopen(args) -> int:
         if not (args.plan and args.backup_id):
             raise RuntimeError("--apply needs --plan and --backup-id")
         command = [sys.executable, "-m", "app.stale_reopen_correction", "--apply", "--plan", args.plan, "--backup-id", args.backup_id]
+    if args.align:
+        command.append("--align")
     completed = subprocess.run(command, env=app_environment(settings), cwd=PROJECT_ROOT)
     return completed.returncode
 

@@ -22,7 +22,7 @@ from pathlib import Path
 from sqlalchemy import select
 
 from .availability import available_condition
-from .models import ChangeHistory, Opportunity, SourceOpportunity
+from .models import ChangeHistory, Opportunity, Source, SourceOpportunity
 from .security import audit
 from .status_lifecycle import aggregate_master_status, local_today
 
@@ -144,44 +144,75 @@ def apply(db, plan: dict, *, backup_id: str, now: datetime | None = None) -> dic
 MISSING_TARGET = "أزيلت من المصدر"
 
 
-def align_missing_records(db, plan: dict, *, backup_id: str, now: datetime | None = None) -> dict:
-    """Second governed step: the portal records that the reconcile marks missing (threshold reached) must hold the
-    reconcile's own state, أزيلت من المصدر. The first apply set them to منتهية, which the reconcile would overwrite every
-    hour. Only records of the plan are touched, and only when they are exactly منتهية now."""
+def build_align_plan(db, today: date | None = None) -> dict:
+    """Read-only. The portal records of the ten masters that the reconcile marks missing (threshold reached) must hold
+    the reconcile's own state, أزيلت من المصدر. The first apply set them to منتهية, which the reconcile would overwrite
+    on every run. Raises StaleReopenRefused unless the plan holds exactly those records."""
+    today = today or local_today()
+    displayed = _displayed_ids(db, today)
+    targets = []
+    for master_id in sorted(EXPECTED_MASTER_IDS):
+        master = db.get(Opportunity, master_id)
+        if master is None or master.status != EXPIRED:
+            raise StaleReopenRefused(f"master {master_id} is not {EXPIRED!r} now")
+        if master_id in displayed:
+            raise StaleReopenRefused(f"master {master_id} is displayed")
+        for row in db.scalars(select(SourceOpportunity).where(SourceOpportunity.master_opportunity_id == master_id)).all():
+            source = db.get(Source, row.source_id)
+            threshold = max(1, int((source.missing_confirmation_threshold if source else 3) or 3))
+            if (row.missing_successful_checks or 0) < threshold:
+                continue
+            if row.canonical_status != EXPIRED:
+                raise StaleReopenRefused(f"record {row.id} is {row.canonical_status!r}, expected {EXPIRED!r}")
+            targets.append({"source_record_id": row.id, "master_id": master_id, "source_id": row.source_id,
+                            "source_key": source.source_key if source else None,
+                            "canonical_now": row.canonical_status, "target": MISSING_TARGET,
+                            "missing_successful_checks": row.missing_successful_checks or 0,
+                            "threshold": threshold})
+    if len(targets) != len(EXPECTED_MASTER_IDS) or {t["master_id"] for t in targets} != set(EXPECTED_MASTER_IDS):
+        raise StaleReopenRefused(f"{len(targets)} records; expected exactly one missing record for each of the 10 masters")
+    return {"generated_at": datetime.now(timezone.utc).isoformat(), "today": today.isoformat(),
+            "displayed_before": len(displayed), "entries": targets, "digest": _digest(targets)}
+
+
+def align_revert_file(plan: dict) -> dict:
+    return {"source_records": [{"source_record_id": t["source_record_id"], "canonical_status": t["canonical_now"]}
+                               for t in plan["entries"]]}
+
+
+def apply_align(db, plan: dict, *, backup_id: str, now: datetime | None = None) -> dict:
+    """Apply only the align plan the dry run produced, after a backup. Refuses and rolls back on any difference."""
     if not backup_id or not backup_id.strip():
         raise StaleReopenRefused("a backup id is required")
-    from .models import Source
-    now = now or datetime.now(timezone.utc)
-    targets = []
-    for entry in plan["entries"]:
-        for record in entry["records"]:
-            row = db.get(SourceOpportunity, record["source_record_id"])
-            source = db.get(Source, row.source_id) if row else None
-            threshold = max(1, int((source.missing_confirmation_threshold if source else 3) or 3))
-            if row is not None and (row.missing_successful_checks or 0) >= threshold:
-                if row.canonical_status != EXPIRED:
-                    db.rollback()
-                    raise StaleReopenRefused(f"record {row.id} is {row.canonical_status!r}, expected {EXPIRED!r}")
-                targets.append(row)
-    if len(targets) != 10:
+    today = date.fromisoformat(plan["today"])
+    fresh = build_align_plan(db, today)
+    if fresh["digest"] != plan.get("digest"):
         db.rollback()
-        raise StaleReopenRefused(f"{len(targets)} missing records; expected exactly 10 (the portal records)")
-    for row in targets:
+        raise StaleReopenRefused("the database changed since the dry run; re-run the dry run")
+    displayed_before = len(_displayed_ids(db, today))
+    now = now or datetime.now(timezone.utc)
+    for t in plan["entries"]:
+        row = db.get(SourceOpportunity, t["source_record_id"])
         db.add(ChangeHistory(opportunity_id=row.master_opportunity_id, changed_field="source_status", previous_value=EXPIRED,
                              new_value=MISSING_TARGET, source_id=row.source_id, detected_at=now))
         row.canonical_status = MISSING_TARGET
         audit(db, "STALE_REOPEN_ALIGN_MISSING", None, "source_opportunity", str(row.id), before={"canonical_status": EXPIRED},
               after={"canonical_status": MISSING_TARGET}, metadata={"actor": ACTOR, "reason": REASON, "backup_id": backup_id})
     db.flush()
-    for entry in plan["entries"]:
+    displayed_after = len(_displayed_ids(db, today))
+    if displayed_after != displayed_before:
+        db.rollback()
+        raise StaleReopenRefused(f"displayed count changed ({displayed_before} -> {displayed_after}); rolled back")
+    for master_id in EXPECTED_MASTER_IDS:
         states = db.scalars(select(SourceOpportunity.canonical_status).where(
-            SourceOpportunity.master_opportunity_id == entry["master_id"])).all()
+            SourceOpportunity.master_opportunity_id == master_id)).all()
         projected, _flags = aggregate_master_status(states)
         if projected != EXPIRED:
             db.rollback()
-            raise StaleReopenRefused(f"projection for master {entry['master_id']} is {projected!r}; rolled back")
+            raise StaleReopenRefused(f"projection for master {master_id} is {projected!r}; rolled back")
     db.commit()
-    return {"aligned_records": len(targets), "backup_id": backup_id}
+    return {"aligned_records": len(plan["entries"]), "displayed_before": displayed_before,
+            "displayed_after": displayed_after, "backup_id": backup_id}
 
 
 def main(argv=None) -> int:
@@ -193,8 +224,25 @@ def main(argv=None) -> int:
     parser.add_argument("--out")
     parser.add_argument("--plan")
     parser.add_argument("--backup-id")
+    parser.add_argument("--align", action="store_true", help="the second step: align the ten portal records (see build_align_plan)")
     args = parser.parse_args(argv)
     with SessionLocal() as db:
+        if args.align:
+            if args.dry_run:
+                if not args.out:
+                    raise SystemExit("--dry-run needs --out")
+                plan = build_align_plan(db)
+                out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
+                (out / "align-plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
+                (out / "align-revert.json").write_text(json.dumps(align_revert_file(plan), ensure_ascii=False, indent=1), encoding="utf-8")
+                print(json.dumps({"records": len(plan["entries"]), "displayed_before": plan["displayed_before"],
+                                  "digest": plan["digest"], "out": str(out)}, ensure_ascii=False))
+                return 0
+            if not (args.plan and args.backup_id):
+                raise SystemExit("--apply needs --plan and --backup-id")
+            plan = json.loads(Path(args.plan).read_text(encoding="utf-8"))
+            print(json.dumps(apply_align(db, plan, backup_id=args.backup_id), ensure_ascii=False))
+            return 0
         if args.dry_run:
             if not args.out:
                 raise SystemExit("--dry-run needs --out")

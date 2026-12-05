@@ -72,4 +72,4 @@ def test_align_refuses_unless_exactly_the_ten_missing_portal_records_are_present
     plan = sc.build_plan(db, today=TODAY)
     sc.apply(db, plan, backup_id="bk-test", now=datetime(2026, 12, 5, 9, tzinfo=timezone.utc))
     with pytest.raises(sc.StaleReopenRefused):
-        sc.align_missing_records(db, plan, backup_id="bk-test")
+        sc.build_align_plan(db, today=TODAY)   # fixture records are not missing: not the ten portal records
