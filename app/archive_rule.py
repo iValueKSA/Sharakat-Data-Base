@@ -18,6 +18,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from sqlalchemy import and_, func, not_, or_, select
 
 from .models import ChangeHistory, Opportunity, Source, SourceOpportunity
+from .source_currency import current_record_clause
 from .status_lifecycle import SAUDI_TZ, local_today
 from .deadline_distribution import ACTIVE_OPPORTUNITY_STATUSES
 
@@ -56,6 +57,13 @@ def _cutoffs(today: date | None):
     return as_of.isoformat(), archive_day.isoformat(), archive_moment
 
 
+def _rule_now(today: date | None) -> datetime:
+    """The moment the source-currency window is measured from: now, or noon UTC of the day a caller asks about."""
+    if today is None:
+        return datetime.now(timezone.utc)
+    return datetime.combine(today, time(12, 0), timezone.utc)
+
+
 def _deadline_day():
     return func.substr(Opportunity.submission_deadline, 1, 10)
 
@@ -68,29 +76,35 @@ def _reliable_deadline():
                 func.substr(Opportunity.submission_deadline, 9, 2).between("01", "31"))
 
 
-def _source_says_open(today_iso: str):
-    """An enabled source record for this master reports an open status AND its own deadline has not passed.
+def _current_records(now: datetime):
+    """Correlated subquery over the CURRENT source records of this master (see app/source_currency.py)."""
+    return (select(SourceOpportunity.id)
+            .join(Source, Source.id == SourceOpportunity.source_id)
+            .where(SourceOpportunity.master_opportunity_id == Opportunity.id, current_record_clause(now)))
 
-    Mirrors app/deadline_reconcile.py: a source record whose own deadline is already past does not keep
-    the master available. A source with no deadline at all is taken at its word.
+
+def _source_says_open(today_iso: str, now: datetime):
+    """A CURRENT source record for this master reports an open status with no deadline or a deadline not passed,
+    AND no CURRENT source record reports a passed deadline.
+
+    A stale record (not seen in its source's latest sync window, or marked missing) never keeps a master open,
+    and never overrides a passed deadline. A current record with no deadline at all is taken at its word.
     """
     raw_deadline = SourceOpportunity.raw_dates["deadline"].as_string()
     source_not_passed = or_(raw_deadline.is_(None), raw_deadline == "",
                             func.substr(raw_deadline, 1, 10) >= today_iso)
-    return (select(SourceOpportunity.id)
-            .join(Source, Source.id == SourceOpportunity.source_id)
-            .where(SourceOpportunity.master_opportunity_id == Opportunity.id,
-                   Source.enabled.is_(True),
-                   SourceOpportunity.canonical_status.in_(OPEN_SOURCE_STATUSES),
-                   source_not_passed)
-            .correlate(Opportunity).exists())
+    deadline_passed = and_(raw_deadline.is_not(None), raw_deadline != "", func.substr(raw_deadline, 1, 10) < today_iso)
+    open_now = _current_records(now).where(SourceOpportunity.canonical_status.in_(OPEN_SOURCE_STATUSES),
+                                           source_not_passed).correlate(Opportunity).exists()
+    passed_now = _current_records(now).where(deadline_passed).correlate(Opportunity).exists()
+    return and_(open_now, not_(passed_now))
 
 
 def archive_parts(today: date | None = None):
     today_iso, archive_iso, archive_moment = _cutoffs(today)
     has_deadline = _reliable_deadline()
     # A passed deadline counts as expired unless an enabled source explicitly says the opportunity is open.
-    source_open = _source_says_open(today_iso)
+    source_open = _source_says_open(today_iso, _rule_now(today))
     deadline_passed = and_(has_deadline, _deadline_day() < today_iso, not_(source_open))
     deadline_archived = and_(has_deadline, _deadline_day() < archive_iso, not_(source_open))
     closed = func.coalesce(Opportunity.status, "").in_(CLOSED_STATUSES)

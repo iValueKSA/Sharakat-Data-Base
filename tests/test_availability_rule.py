@@ -24,6 +24,10 @@ def _iso(days):
     return (main.local_today() + timedelta(days=days)).isoformat()
 
 
+# Source records are CURRENT only when their source synced recently and they were seen in that sync (app/source_currency.py).
+FRESH = datetime.now(timezone.utc) - timedelta(minutes=10)
+
+
 @pytest.fixture
 def world(monkeypatch):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
@@ -32,7 +36,8 @@ def world(monkeypatch):
     monkeypatch.setattr(main, "SessionLocal", factory)
     with factory() as db:
         open_source = Source(source_key="open-src", source_name_ar="مصدر مفتوح", organization_name="x",
-                             base_url="https://open.test", opportunities_url="https://open.test/o", enabled=True, priority=1)
+                             base_url="https://open.test", opportunities_url="https://open.test/o", enabled=True, priority=1,
+                             polling_frequency_minutes=60, last_successful_sync=FRESH)
         off_source = Source(source_key="off-src", source_name_ar="مصدر معطل", organization_name="y",
                             base_url="https://off.test", opportunities_url="https://off.test/o", enabled=False, priority=2)
         db.add_all([open_source, off_source]); db.flush()
@@ -48,7 +53,7 @@ def world(monkeypatch):
                                      source_title=row.title_ar, normalized_source_title=row.canonical_id,
                                      source_url=f"https://{source.source_key}.test/{row.canonical_id}", raw_data_json={}, raw_dates={},
                                      standardized_data_json={}, raw_status=canonical, canonical_status=canonical,
-                                     first_seen_at=NOW, last_seen_at=NOW, content_hash="0" * 64, parser_version="fixture"))
+                                     first_seen_at=NOW, last_seen_at=FRESH, content_hash="0" * 64, parser_version="fixture"))
 
         past_no_source = master("PAST-NO-SOURCE", "متاحة", _iso(-30))
         past_open_source = master("PAST-OPEN-SOURCE", "متاحة", _iso(-30))

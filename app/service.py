@@ -29,6 +29,8 @@ from .normalization import normalize_arabic, comparison_title, normalize_referen
 from .asset_facility_types import standardize_asset_facility_types
 from .entity_resolution import compare_source_records, values_equivalent
 from .status_lifecycle import canonical_source_status, aggregate_master_status
+from .source_currency import record_is_current
+from .deadline_distribution import ACTIVE_OPPORTUNITY_STATUSES
 from .sync_lifecycle import SyncJobFinalizationConflict, terminal_sync_job_state, transition_sync_job
 from .http_timeouts import SOURCE_HTTP_TIMEOUT
 from .furas_checkpoint import StaleFurasCheckpoint
@@ -1448,6 +1450,10 @@ def reconcile_status_lifecycle(db:Session,checked_at=None):
         else:
             dates=row.raw_dates if isinstance(row.raw_dates,dict) else {}
             projected_source,flags=resolve_source_state(source.source_key,row.canonical_status,row.raw_status,dates.get("deadline"),now=checked_at)
+            if projected_source in ACTIVE_OPPORTUNITY_STATUSES and row.canonical_status not in ACTIVE_OPPORTUNITY_STATUSES                     and not record_is_current(row,source,checked_at):
+                # A stale record never re-opens a closed state from its raw status alone (2026-12-04 incident,
+                # app/source_currency.py). Closing a record by date still goes through.
+                projected_source=row.canonical_status;flags=[]
         if row.canonical_status!=projected_source:
             previous=row.canonical_status;row.canonical_status=projected_source;updated_sources+=1
             if row.master_opportunity_id is not None:

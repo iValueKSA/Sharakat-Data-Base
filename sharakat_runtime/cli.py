@@ -837,6 +837,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--plan", help="plan.json from the dry run (apply)")
     p.add_argument("--backup-id", help="backup taken before the apply")
     p.set_defaults(func=cmd_correct_listing_status)
+    p = sub.add_parser("correct-stale-reopen", help="Governed correction of the 10 expired masters the 2026-12-04 11:00 UTC reconcile made available")
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run", action="store_true", help="writes plan.json and revert.json to --out; changes nothing")
+    mode.add_argument("--apply", action="store_true", help="applies --plan only, after a backup (--backup-id)")
+    p.add_argument("--out", help="output directory outside the repository (dry run)")
+    p.add_argument("--plan", help="plan.json from the dry run (apply)")
+    p.add_argument("--backup-id", help="backup taken before the apply")
+    p.set_defaults(func=cmd_correct_stale_reopen)
     p = sub.add_parser("reconcile-deadlines", help="Governed deadline reconcile: dry run writes files; apply expires the dry-run plan after a backup")
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true", help="writes plan.json and revert.json to --out; changes nothing")
@@ -898,6 +906,22 @@ def cmd_correct_listing_status(args) -> int:
         if not (args.plan and args.backup_id):
             raise RuntimeError("--apply needs --plan and --backup-id")
         command = [sys.executable, "-m", "app.status_correction", "--apply", "--plan", args.plan, "--backup-id", args.backup_id]
+    completed = subprocess.run(command, env=app_environment(settings), cwd=PROJECT_ROOT)
+    return completed.returncode
+
+
+def cmd_correct_stale_reopen(args) -> int:
+    """Dry run writes files only. Apply needs a plan from the dry run and a backup id."""
+    import subprocess
+    settings = load(resolve_layout())
+    if args.dry_run:
+        if not args.out:
+            raise RuntimeError("--dry-run needs --out")
+        command = [sys.executable, "-m", "app.stale_reopen_correction", "--dry-run", "--out", args.out]
+    else:
+        if not (args.plan and args.backup_id):
+            raise RuntimeError("--apply needs --plan and --backup-id")
+        command = [sys.executable, "-m", "app.stale_reopen_correction", "--apply", "--plan", args.plan, "--backup-id", args.backup_id]
     completed = subprocess.run(command, env=app_environment(settings), cwd=PROJECT_ROOT)
     return completed.returncode
 

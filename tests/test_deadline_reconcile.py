@@ -13,6 +13,7 @@ from app.availability import available_condition
 from app.models import Base, Opportunity, Source, SourceOpportunity
 
 NOW = datetime(2026, 12, 3, 9, 0, tzinfo=timezone.utc)
+SEEN = datetime(2026, 12, 3, 11, 30, tzinfo=timezone.utc)   # inside the 2-interval window before noon TODAY
 TODAY = date(2026, 12, 3)
 
 
@@ -22,8 +23,10 @@ def db():
     Base.metadata.create_all(engine)
     session = sessionmaker(bind=engine, expire_on_commit=False)()
     try:
+        # The source synced just before the rule's moment (noon of TODAY), so its records are CURRENT.
         source = Source(source_key="fixture", source_name_ar="x", organization_name="x", base_url="https://x.test",
-                        opportunities_url="https://x.test/o", source_type="structured_opportunity_platform", enabled=True)
+                        opportunities_url="https://x.test/o", source_type="structured_opportunity_platform", enabled=True,
+                        polling_frequency_minutes=60, last_successful_sync=SEEN)
         session.add(source)
         session.flush()
         session.source = source
@@ -40,7 +43,7 @@ def db():
                 source_id=source.id, master_opportunity_id=row.id, source_opportunity_id=f"DR-{key}-src",
                 source_title=row.title_ar, normalized_source_title=key, source_url="https://x.test/1",
                 raw_dates={"deadline": raw_deadline} if raw_deadline else {}, raw_data_json={}, standardized_data_json={},
-                raw_status=status, canonical_status=status, first_seen_at=NOW, last_seen_at=NOW,
+                raw_status=status, canonical_status=status, first_seen_at=NOW, last_seen_at=SEEN,
                 content_hash="0" * 64, parser_version="fixture"))
             session.flush()
             return row

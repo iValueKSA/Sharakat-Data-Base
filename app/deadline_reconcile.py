@@ -18,8 +18,9 @@ from pathlib import Path
 
 from sqlalchemy import func, select
 
-from .archive_rule import archive_condition
+from .archive_rule import _rule_now, archive_condition
 from .availability import available_condition
+from .source_currency import record_is_current
 from .deadline_distribution import ACTIVE_OPPORTUNITY_STATUSES
 from .models import ChangeHistory, Opportunity, SourceOpportunity
 from .security import audit
@@ -49,6 +50,7 @@ def _source_deadline_still_open(record, today: date) -> bool:
 def classify(db, today: date | None = None) -> dict:
     """Read-only plan: entries to expire, and the masters excluded with the reason."""
     today = today or local_today()
+    rule_now = _rule_now(today)
     candidates = db.scalars(select(Opportunity).where(
         Opportunity.merged_into_id.is_(None), Opportunity.status.in_(ACTIVE_OPPORTUNITY_STATUSES),
         Opportunity.submission_deadline.is_not(None))).all()
@@ -62,7 +64,8 @@ def classify(db, today: date | None = None) -> dict:
             excluded.append({"master_id": master.id, "reason": "DISPLAYED"})
             continue
         records = db.scalars(select(SourceOpportunity).where(SourceOpportunity.master_opportunity_id == master.id)).all()
-        if any(_source_deadline_still_open(r, today) for r in records):
+        # Only a CURRENT source record can keep a passed deadline open (app/source_currency.py).
+        if any(_source_deadline_still_open(r, today) and record_is_current(r, r.source, rule_now) for r in records):
             excluded.append({"master_id": master.id, "reason": "SOURCE_DEADLINE_STILL_OPEN"})
             continue
         entries.append({"master_id": master.id, "title": master.title_ar or "", "status_before": master.status,

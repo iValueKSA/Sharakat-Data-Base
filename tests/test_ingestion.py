@@ -526,3 +526,19 @@ def test_incomplete_collection_warns_and_does_not_reconcile_missing_records(monk
     assert db.get(SourceOpportunity,old_record_id).missing_successful_checks==0
     assert db.get(Opportunity,old_master_id).status=="متاحة"
     db.close();engine.dispose()
+
+def test_reconcile_never_reopens_a_stale_record_from_its_raw_status(monkeypatch):
+    """2026-12-04 incident: a stale Announced record re-opened an expired master (app/source_currency.py)."""
+    import app.service as service
+    engine,db,sources=setup_db()
+    collect(db,sources[0],raw("stale-announced","فرصة قديمة بالأحساء",deadline=None,status="Announced"))
+    master=db.scalars(select(Opportunity)).one();source_record=db.scalars(select(SourceOpportunity)).one()
+    source=sources[0];now=datetime.now(timezone.utc)
+    source.last_successful_sync=now;source.polling_frequency_minutes=60
+    source_record.last_seen_at=now-timedelta(days=10)          # not seen in the source's sync window: stale
+    source_record.canonical_status="منتهية";master.status="منتهية"
+    db.commit()
+    result=service.reconcile_status_lifecycle(db,now)
+    assert source_record.canonical_status=="منتهية" and master.status=="منتهية"
+    assert result["updated_master_statuses"]==0
+    db.close();engine.dispose()
