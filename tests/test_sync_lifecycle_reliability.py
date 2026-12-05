@@ -212,30 +212,29 @@ def test_cancelled_queued_task_does_not_enter_sync_or_keep_lock(monkeypatch):
         engine.dispose()
 
 
-def test_scheduled_furas_is_skipped_when_national_enumeration_is_disabled(monkeypatch):
-    engine, sessions, redis, job_id, source_id, queued = setup_recovery(monkeypatch)
+def test_scheduled_furas_is_not_skipped_when_national_enumeration_is_disabled(monkeypatch):
+    """Scheduled Furas runs in the configured scope (Al-Ahsa subset while national enumeration is off). Only the
+    reconcile guard decides whether absences may age; the schedule gate is gone (owner request, 2026-12-05)."""
+    engine, sessions, redis, job_id, source_id, queued = setup_recovery(monkeypatch, lock=True)
     monkeypatch.setenv("FURAS_NATIONAL_ENUMERATION_ENABLED", "false")
     try:
         result=tasks.sync_source_task.run("furas","scheduled","corr",job_id,"reservation-1")
+        assert result["status"]!="SKIPPED_NATIONAL_MODE_DISABLED"
         with sessions() as db:
             job=db.get(SyncJob,job_id)
-            assert job.status==job.job_state=="ABANDONED"
-            assert "legacy local subset fallback is prohibited" in job.error_message
-        assert result["status"]=="SKIPPED_NATIONAL_MODE_DISABLED"
-        assert f"source-sync:{source_id}" not in redis.values
+            assert job.job_state!="ABANDONED" and "national enumeration mode is disabled" not in (job.error_message or "")
     finally:
         engine.dispose()
 
 
-def test_due_source_scheduler_skips_furas_without_national_mode(monkeypatch):
+def test_due_source_scheduler_queues_furas_without_national_mode(monkeypatch):
     engine, sessions, redis, job_id, source_id, queued = setup_recovery(monkeypatch)
     monkeypatch.setenv("FURAS_NATIONAL_ENUMERATION_ENABLED", "false")
     try:
         result=tasks.enqueue_due_sources.run()
         assert result["status"]=="OK"
-        assert result["queued"]==[]
-        assert result["skipped_national_mode_disabled"]==["furas"]
-        assert queued==[]
+        assert ("furas","scheduled") in queued
+        assert result["skipped_national_mode_disabled"]==[]
     finally:
         engine.dispose()
 

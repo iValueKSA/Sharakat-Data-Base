@@ -117,3 +117,22 @@ def test_reconcile_gate_refuses_to_re_derive_a_stale_record(db):
     furas_record = db.scalars(select(SourceOpportunity).where(SourceOpportunity.master_opportunity_id == db.ten.id,
                                                               SourceOpportunity.source_id == db.furas.id)).one()
     assert not record_is_current(furas_record, db.furas, RULE_NOON)
+
+
+def test_a_successful_sync_marks_the_records_it_saw_and_nothing_else(db, monkeypatch):
+    """Every successful sync sets last_seen_at on the records it saw. It never changes status, misses or removals."""
+    from app import service
+    from app.models import SourceOpportunity as SO
+    seen_now = RULE_NOON - timedelta(minutes=5)
+    rows = db.scalars(select(SO).where(SO.source_id == db.furas.id)).all()
+    assert rows and all(not record_is_current(r, db.furas, RULE_NOON) for r in rows)   # Furas source is stale
+    db.furas.last_successful_sync = RULE_NOON - timedelta(minutes=5)                     # ... until its sync succeeds
+    before = {r.id: (r.canonical_status, r.missing_successful_checks) for r in rows}
+    marked = service.mark_seen_records(db, db.furas, {r.source_opportunity_id for r in rows}, seen_now)
+    assert marked == len(rows)
+    for r in rows:
+        assert r.last_seen_at.replace(tzinfo=timezone.utc) == seen_now
+        assert (r.canonical_status, r.missing_successful_checks) == before[r.id]
+        assert record_is_current(r, db.furas, RULE_NOON)
+    other = db.scalars(select(SO).where(SO.source_id == db.portal.id)).all()
+    assert all(r.source_opportunity_id not in {x.source_opportunity_id for x in rows} for r in other)

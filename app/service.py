@@ -1146,6 +1146,20 @@ def re_search_plot(title:str):
     match=re.search(r"(?:قطعة|plot)\s*(?:رقم)?\s*([\w/-]+)",title,re.I)
     return match.group(1) if match else None
 
+def mark_seen_records(db:Session,source:Source,seen_external_ids:set[str],checked_at:datetime)->int:
+    """A successful sync sets last_seen_at on every record it saw (app/source_currency.py depends on it).
+    It never changes a status, a miss counter or a removal, so it is safe under any reconcile guard."""
+    ids=sorted(seen_external_ids)
+    marked=0
+    for start in range(0,len(ids),500):
+        rows=db.scalars(select(SourceOpportunity).where(SourceOpportunity.source_id==source.id,
+            SourceOpportunity.source_opportunity_id.in_(ids[start:start+500]))).all()
+        for row in rows:
+            row.last_seen_at=checked_at
+        marked+=len(rows)
+    return marked
+
+
 def reconcile_missing_records(db:Session,source:Source,seen_external_ids:set[str],checked_at:datetime):
     """Count misses only after complete successful snapshots; a single miss never removes a master."""
     # Reconcile every source identity, including national/unqualified rows that
@@ -1869,6 +1883,8 @@ async def _sync_source_unlocked(source_key:str,queued_job_id:int|None=None,*,def
                     # Presence is source scope, not Al-Ahsa qualification. Invest Saudi
                     # retains all national candidates, so all of them must reset misses.
                     seen_ids=source_presence_ids(source_key,records,records_to_store)
+                    # Seen is not the same as removed: every successful sync marks what it saw, whatever the guard decides.
+                    mark_seen_records(db,source,seen_ids,NOW())
                     if source_key=="furas":
                         removed,guard=reconcile_furas_missing_records(db,source,seen_ids,NOW(),job,adapter_metrics,complete)
                         adapter_metrics["reconciliation_guard"]=guard

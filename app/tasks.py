@@ -124,33 +124,9 @@ def sync_source_task(self, source_key: str, trigger_type: str="scheduled", corre
                     allowed_from={"QUEUED"}):db.commit()
             return {"status":"DISABLED_OR_UNKNOWN","source_key":source_key}
         queued=db.get(SyncJob,queued_job_id) if queued_job_id else None
-        is_scheduled_furas=(source_key=="furas" and (trigger_type=="scheduled" or
-            (trigger_type=="retry" and queued is not None and queued.trigger_type=="scheduled")))
-        if is_scheduled_furas and not flag_enabled("FURAS_NATIONAL_ENUMERATION_ENABLED"):
-            if queued and queued.job_state in {"QUEUED","RETRYING"}:
-                if transition_sync_job(db,queued,target_state="CANCELLED",target_status="CANCELLED",
-                        finished_at=now(),allowed_from={"QUEUED","RETRYING"},
-                        values={"error_message":"Scheduled Furas ingestion skipped: national enumeration mode is disabled; legacy local subset fallback is prohibited."}):
-                    db.commit()
-            elif queued and queued.job_state in TERMINAL_SYNC_JOB_STATES:
-                pass  # Let the existing terminal-state handling return its precise status.
-            elif queued and queued.job_state == "RUNNING":
-                # A redelivered scheduled task must not begin a legacy-scope
-                # fetch. Preserve a genuinely active worker's state and only
-                # cancel a RUNNING row after its source lock has disappeared.
-                if redis_client().exists(f"source-sync:{source.id}"):
-                    return {"status":"LOCK_HELD_FOR_PRIOR_ATTEMPT","source_key":source_key,"job_id":queued.id}
-                transition_sync_job(db,queued,target_state="ABANDONED",target_status="ABANDONED",
-                    finished_at=now(),allowed_from={"RUNNING"},
-                    values={"error_message":"Scheduled Furas ingestion skipped: national enumeration mode is disabled; legacy local subset fallback is prohibited."})
-                db.commit()
-            else:
-                return {"status":"SKIPPED_NATIONAL_MODE_DISABLED","source_key":source_key}
-            if queued and queued.job_state in {"CANCELLED", "ABANDONED"}:
-                if reservation_token:
-                    redis_client().eval("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
-                        1,f"source-sync-enqueued:{source.id}",reservation_token)
-                return {"status":"SKIPPED_NATIONAL_MODE_DISABLED","source_key":source_key,"job_id":queued.id}
+        # Scheduled Furas runs in the scope the installation is configured for: the Al-Ahsa subset while national
+        # enumeration is off, the national scope when it is on (app/adapters.py). The reconcile guard, not this gate,
+        # decides whether absences may age (app/service.py reconcile_furas_missing_records).
         source_id=source.id;prior_count=source.last_record_count or 0
     client=redis_client();lock_key=f"source-sync:{source_id}";lock_token=uuid.uuid4().hex
     if not client.set(lock_key,lock_token,nx=True,ex=sync_lock_ttl()):
@@ -273,9 +249,6 @@ def enqueue_due_sources():
                     emit_alert("SOURCE_FAILED","CRITICAL",{"source_key":source.source_key,"status":"NO_SUCCESSFUL_SYNC_24H"},source.id)
             due=[source.source_key for source in sources if source.source_key and (source.last_attempted_sync is None or (current-source.last_attempted_sync).total_seconds()>=max(15,source.polling_frequency_minutes or 60)*60)]
         for source_key in due:
-            if source_key=="furas" and not flag_enabled("FURAS_NATIONAL_ENUMERATION_ENABLED"):
-                skipped_furas.append(source_key)
-                continue
             if source_key=="rcu-investment-opportunities" and not flag_enabled("RCU_SCHEDULED_SYNC_ENABLED"):
                 skipped_rcu.append(source_key)
                 continue
