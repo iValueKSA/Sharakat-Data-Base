@@ -110,13 +110,15 @@ def test_card_reads_the_public_detail_endpoint_so_anonymous_gets_no_internal_fie
         assert internal not in body
     for public in ("title", "owner", "kind_label", "deadline_label"):
         assert public in body
-    assert "/api/opportunities/${id}" in MAP_JS and "data.booklet" in MAP_JS
+    assert "/api/opportunities/${id}" in MAP_JS and "data.documents" in MAP_JS
+    assert "TERMS_AND_CONDITIONS_BOOKLET" in MAP_JS and "publication_status === \"APPROVED\"" in MAP_JS
 
 
 def test_shared_module_contains_the_framing_collision_and_drilldown_rules():
     assert "function robustBounds(items, trim = 0.01)" in MAP_JS          # outer 1% ignored
     assert "const MIN_PX = 44" in MAP_JS and "const LEVEL_FACTOR = 2.4" in MAP_JS
-    assert "function clusterItems(items, scale, minPx = MIN_PX)" in MAP_JS
+    assert "const CLUSTER_PX = 70" in MAP_JS
+    assert "function clusterItems(items, scale, minPx = CLUSTER_PX)" in MAP_JS
     assert "const MAX_ZOOM_FACTOR = 60" in MAP_JS and "function selfTest()" in MAP_JS
     assert "reduce" in MAP_JS and "prefers-reduced-motion" in MAP_JS      # reduced motion respected
 
@@ -144,3 +146,27 @@ def test_review_note_is_admin_only_in_the_markup_and_the_script():
     assert "if (!Array.isArray(items)) { box.hidden = true;" in APP_JS
     # Visitors get review_points == null; the module must pass null through (not []) so the note stays hidden.
     assert "payload.review_points) ? payload.review_points : null" in MAP_JS
+
+
+def test_only_the_alahsa_pin_is_clickable_and_no_coming_soon_label_is_shown():
+    import json
+    pins = json.loads((STATIC / "geo" / "city-pins.json").read_text(encoding="utf-8"))["pins"]
+    active = [pin["id"] for pin in pins if pin.get("active") is True]
+    assert active == ["alahsa"]                                   # only Al-Ahsa is clickable
+    for source in (MAP_JS, APP_JS, INDEX):
+        assert "قريباً" not in source and "قريبا" not in source   # no "coming soon" label anywhere on the map
+
+
+def test_card_booklet_line_reads_only_the_public_projection():
+    assert "data.documents" in MAP_JS
+    assert 'doc.document_category === "TERMS_AND_CONDITIONS_BOOKLET"' in MAP_JS
+    assert 'doc.publication_status === "APPROVED"' in MAP_JS
+    assert '<span>الكراسة:</span> غير منشورة' in MAP_JS           # the honest fallback line when no approved booklet
+
+
+def test_boundary_source_note_records_the_hashes_of_the_derived_files():
+    import hashlib
+    note = (STATIC / "geo" / "SOURCE-saudi-arabia-national.md").read_text(encoding="utf-8")
+    for name in ("saudi-arabia-national.geojson", "alahsa-governorate.geojson"):
+        digest = hashlib.sha256((STATIC / "geo" / name).read_bytes()).hexdigest()
+        assert digest in note, f"SOURCE note does not record the SHA-256 of {name}"

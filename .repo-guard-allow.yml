@@ -5,6 +5,8 @@
 paths:
   - path: app/static/geo/alahsa-governorate.geojson
     reason: approved Al-Ahsa ADM2 boundary (geoBoundaries gbOpen, CC BY-SA 2.0; attribution in app/static/geo/README.md)
+  - path: app/static/geo/saudi-arabia-national.geojson
+    reason: approved Saudi point-of-view national boundary (Natural Earth 1:10m Admin 0, public domain; derived file, source and SHA-256 in app/static/geo/SOURCE-saudi-arabia-national.md; owner decision D2 2026-12-05)
   - path: docs/validation/deployment/nationwide-source-expansion/furas-identity-reconciliation-20261110/FURAS-75-APPROVED-ALIASES-20261110.csv
     reason: approved reference data read by scripts and tests (identifiers only, no personal data; decision D2 2026-11-25)
 

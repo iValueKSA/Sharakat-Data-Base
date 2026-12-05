@@ -9,11 +9,15 @@
   const KM_PER_DEG_LAT = 110.574;
   const KM_PER_DEG_LON = 111.320;
   const PITCH = 58 * Math.PI / 180;      // camera tilt (radians): 0 = top-down
-  const CAMERA_D = 1000;                 // eye distance in km units; only ratios matter
+  const CAMERA_D = 1000;                 // eye distance in km units for the Al-Ahsa view (about 130 km across)
+  const NATION_CAMERA_D = 9000;          // eye distance for the kingdom (about 2,100 km across): keeps the perspective mild
   const MIN_PX = 44;                     // collision rule: two cluster centres are at least MIN_PX apart on screen
+  const CLUSTER_PX = 70;// cluster radius on screen: calm first Al-Ahsa level (10-25 pillars), finer on each click
   const LEVEL_FACTOR = 2.4;              // zoom per drill-down step
   const MAX_ZOOM_FACTOR = 60;            // deepest zoom relative to the default fit
-  const FLIGHT_MS = 720;
+  const FLIGHT_MS = 900;
+  const PLANE_ORIGIN = { lon: 45, lat: 24 }; // one shared plane for the national outline, the pins and Al-Ahsa
+  const FLIGHT_SWITCH = 0.5;             // flights switch the visible scope (national <-> Al-Ahsa) at the midpoint
   const PILLAR_BASE_PX = 16, PILLAR_PER_SQRT_PX = 9, PILLAR_MAX_PX = 96;
   const PLATE_PX = 24;                  // visible thickness of the extruded oasis
   const PALETTE = {
@@ -28,6 +32,10 @@
       attribution: "حدود إدارية مرجعية: geoBoundaries / OpenStreetMap، CC BY-SA 2.0 (2021)، وليست حدودًا رسمية.",
     },
   };
+  // National outline (Natural Earth, Saudi point-of-view, public domain; see geo/SOURCE-saudi-arabia-national.md)
+  // and the main-city pin list (display only; only active pins are clickable).
+  const NATIONAL_URL = "/static/geo/saudi-arabia-national.geojson";
+  const PINS_URL = "/static/geo/city-pins.json";
 
   const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
   const reducedMotion = () => !!(global.matchMedia && global.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -55,12 +63,12 @@
 
   // Perspective projection of plane km (x east, y north) and height z (km) to screen px.
   function projector(camera, width, height) {
-    const sinA = Math.sin(PITCH), cosA = Math.cos(PITCH), focal = camera.scale * CAMERA_D;
+    const sinA = Math.sin(PITCH), cosA = Math.cos(PITCH), eye = camera.d || CAMERA_D, focal = camera.scale * eye;
     return (x, y, z = 0) => {
       const dx = x - camera.tx, dy = y - camera.ty;
       const yv = dy * cosA + z * sinA;
       const zv = -dy * sinA + z * cosA;
-      const depth = CAMERA_D - zv;
+      const depth = eye - zv;
       const k = focal / depth;
       return { x: width / 2 + dx * k, y: height / 2 - yv * k, depth };
     };
@@ -87,7 +95,7 @@
   }
 
   // Collision-aware clustering: every pair of cluster centres ends up at least `minPx` apart on screen.
-  function clusterItems(items, scale, minPx = MIN_PX) {
+  function clusterItems(items, scale, minPx = CLUSTER_PX) {
     const minDist = minPx / scale;
     const order = items.map((_, i) => i).sort((a, b) => items[b].count - items[a].count || items[a].x - items[b].x || items[a].y - items[b].y || a - b);
     const clusters = [];
@@ -136,8 +144,7 @@
     const rings = ringsOf(geometry);
     const coords = rings.flat();
     if (!coords.length) return null;
-    const lons = coords.map(c => c[0]), lats = coords.map(c => c[1]);
-    const lon0 = (Math.min(...lons) + Math.max(...lons)) / 2, lat0 = (Math.min(...lats) + Math.max(...lats)) / 2;
+    const lon0 = PLANE_ORIGIN.lon, lat0 = PLANE_ORIGIN.lat;
     const kmx = KM_PER_DEG_LON * Math.cos(lat0 * Math.PI / 180);
     const toPlane = (lon, lat) => ({ x: (lon - lon0) * kmx, y: (lat - lat0) * KM_PER_DEG_LAT });
     const decimate = ring => {
@@ -156,10 +163,14 @@
   function mount(container, options = {}) {
     const config = { ...ENTITY.alahsa, ...options };
     const reduce = reducedMotion();
+    // Hero: the whole kingdom first (muted city pins, one active Al-Ahsa pin); analysis: Al-Ahsa only.
+    const national = config.variant === "hero";
     const state = {
       running: false, visible: true, raf: 0, boundary: null, items: [], clusters: [], clusterScale: 0,
       camera: { tx: 0, ty: 0, scale: 1 }, base: null, stack: [], anim: null, width: 0, height: 0, dpr: 1,
       card: null, frames: 0, fps: 0, fpsWindow: { t: 0, n: 0 }, anchorRect: null, review: [], unmapped: 0,
+      nationalPlane: null, nationalBase: null, pins: [], mode: national ? "national" : "alahsa", pendingMode: null,
+      available: 0, hoverPin: null,
     };
 
     container.classList.add("gm-root");
@@ -168,10 +179,13 @@
       <div class="gm-vignette" aria-hidden="true"></div>
       <canvas class="gm-canvas" aria-hidden="true"></canvas>
       <div class="gm-labels" aria-hidden="true"></div>
-      <div class="gm-nodes" role="group" aria-label="مواقع الفرص على الخريطة"></div>
+      <div class="gm-nodes" role="group" aria-label="${national ? "خريطة المملكة ومواقع الفرص" : "مواقع الفرص على الخريطة"}">
+        ${national ? `<button type="button" class="gm-pin" hidden><span class="gm-pin-dot" aria-hidden="true"></span><span class="gm-pin-label"></span></button>` : ""}
+      </div>
       <div class="gm-toolbar" role="toolbar" aria-label="أدوات الخريطة">
         <nav class="gm-trail" aria-label="مسار التكبير"></nav>
         <div class="gm-buttons">
+          ${national ? `<button type="button" class="gm-btn" data-act="nation">خريطة المملكة</button>` : ""}
           <button type="button" class="gm-btn" data-act="back">رجوع</button>
           <button type="button" class="gm-btn" data-act="reset">الواحة كاملة</button>
           <button type="button" class="gm-btn gm-btn-icon" data-act="in" aria-label="تكبير">+</button>
@@ -184,7 +198,9 @@
       <p class="gm-empty" hidden>لا توجد مواقع معتمدة للعرض ضمن حدود المحافظة.</p>`;
 
     const $ = selector => container.querySelector(selector);
-    const canvas = $(".gm-canvas"), ctx = canvas.getContext("2d");
+    const canvas = $(".gm-canvas"), mainCtx = canvas.getContext("2d");
+    const staticCanvas = document.createElement("canvas"), staticCtx = staticCanvas.getContext("2d");
+    let ctx = mainCtx, staticKey = "";
     const insetCanvas = $(".gm-inset-canvas"), insetCtx = insetCanvas.getContext("2d");
     const nodesLayer = $(".gm-nodes"), labelsLayer = $(".gm-labels"), tip = $(".gm-tip"), card = $(".gm-card"), empty = $(".gm-empty");
     const trail = $(".gm-trail"), insetButton = $(".gm-inset");
@@ -197,6 +213,7 @@
       state.width = Math.max(320, Math.round(rect.width)); state.height = Math.max(300, Math.round(rect.height));
       state.dpr = Math.min(2, global.devicePixelRatio || 1);
       canvas.width = Math.round(state.width * state.dpr); canvas.height = Math.round(state.height * state.dpr);
+      staticCanvas.width = canvas.width; staticCanvas.height = canvas.height; staticKey = "";
       canvas.style.width = `${state.width}px`; canvas.style.height = `${state.height}px`;
       ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
       insetCanvas.width = 176 * state.dpr; insetCanvas.height = 120 * state.dpr;
@@ -211,16 +228,21 @@
       const b = state.base;
       const scale = fitScale(b, state.width, state.height);
       // Shift the look-at point toward the top edge of the oasis so the lower clusters clear the bottom of the stage.
-      return { tx: (b.minX + b.maxX) / 2, ty: (b.minY + b.maxY) / 2 - (b.maxY - b.minY) * 0.06, scale };
+      return { tx: (b.minX + b.maxX) / 2, ty: (b.minY + b.maxY) / 2 - (b.maxY - b.minY) * 0.06, scale, d: CAMERA_D };
     }
 
     function setCamera(cam) { state.camera = { ...cam }; }
 
-    function flyTo(target, duration = FLIGHT_MS) {
-      const from = { ...state.camera };
-      const to = { tx: target.tx, ty: target.ty, scale: clamp(target.scale, defaultCamera().scale * 0.5, maxScale(defaultCamera().scale)) };
-      if (duration <= 0 || reduce) { setCamera(to); state.anim = null; return; }
-      state.anim = { from, to, t0: performance.now(), duration };
+    // Scale limits: from the national fit (zoomed out) to the deepest Al-Ahsa zoom.
+    function minScale() {
+      const low = national && state.nationalBase ? fitScale(state.nationalBase, state.width, state.height) : defaultCamera().scale;
+      return Math.min(low, defaultCamera().scale) * 0.5;
+    }
+    function flyTo(target, duration = FLIGHT_MS, mode = null) {
+      const from = { ...state.camera, d: state.camera.d || CAMERA_D };
+      const to = { tx: target.tx, ty: target.ty, scale: clamp(target.scale, minScale(), maxScale(defaultCamera().scale)), d: target.d || CAMERA_D };
+      if (duration <= 0 || reduce) { setCamera(to); state.anim = null; if (mode) state.mode = mode; return; }
+      state.anim = { from, to, t0: performance.now(), duration, mode };
     }
 
     function advance(now) {
@@ -231,8 +253,29 @@
         tx: a.from.tx + (a.to.tx - a.from.tx) * e,
         ty: a.from.ty + (a.to.ty - a.from.ty) * e,
         scale: Math.exp(Math.log(a.from.scale) + (Math.log(a.to.scale) - Math.log(a.from.scale)) * e),
+        d: Math.exp(Math.log(a.from.d) + (Math.log(a.to.d) - Math.log(a.from.d)) * e),
       });
-      if (u >= 1) state.anim = null;
+      if (a.mode && u >= FLIGHT_SWITCH) state.mode = a.mode;
+      if (u >= 1) { state.anim = null; if (a.mode) state.mode = a.mode; }
+    }
+
+    function nationalCamera() {
+      const b = state.nationalBase;
+      if (!b) return defaultCamera();
+      return { tx: (b.minX + b.maxX) / 2, ty: (b.minY + b.maxY) / 2, scale: fitScale(b, state.width, state.height), d: NATION_CAMERA_D };
+    }
+
+    // The national view and the Al-Ahsa view are two flights on the same plane.
+    function gotoAhsa(instant = false) {
+      closeCard(); hideTip();
+      const to = { ...defaultCamera() };
+      if (instant) { setCamera(to); state.mode = "alahsa"; state.anim = null; } else flyTo(to, FLIGHT_MS, "alahsa");
+      renderTrail();
+    }
+    function gotoNation() {
+      closeCard(); hideTip(); state.stack = [];
+      flyTo({ ...nationalCamera() }, FLIGHT_MS, "national");
+      renderTrail();
     }
 
     function ensureClusters() {
@@ -244,11 +287,10 @@
     }
 
     // ----- drawing -----
-    function drawFrame(now) {
-      const w = state.width, h = state.height, cam = state.camera;
-      const project = projector(cam, w, h);
-      ctx.clearRect(0, 0, w, h);
-      const t = reduce ? 0 : now / 1000;
+    // Static layers (terrain, plate, city pins) are cached in an offscreen canvas and redrawn only when the camera,
+    // the mode or the size changes. Each frame then draws only the arcs and pillars (the pulse) on top.
+    // light = true while a flight runs: the terrain texture, wall gradients and glow are skipped so the frame stays fast.
+    function drawStaticLayers(project, cam, w, h, light) {
       const sc = cam.scale;
       const plateZ = kmForPx(PLATE_PX, sc);
 
@@ -257,8 +299,9 @@
       const region = { x0: cam.tx - viewHalfX * 1.4, x1: cam.tx + viewHalfX * 1.4, y0: cam.ty - viewHalfY * 1.6, y1: cam.ty + viewHalfY * 1.6 };
       ctx.lineWidth = 1;
       ctx.strokeStyle = "rgba(95,169,180,0.16)";
-      const step = 1.6, waveZ = kmForPx(10, sc);
-      for (let y = Math.floor(region.y0 / step) * step; y <= region.y1; y += step) {
+      // At least 1.6 km apart, and never more than ~60 contour lines on screen (keeps the national view fast).
+      const step = Math.max(1.6, (region.y1 - region.y0) / 60), waveZ = kmForPx(10, sc);
+      if (!light) for (let y = Math.floor(region.y0 / step) * step; y <= region.y1; y += step) {
         ctx.beginPath();
         for (let i = 0; i <= 60; i++) {
           const x = region.x0 + (region.x1 - region.x0) * i / 60;
@@ -268,15 +311,17 @@
         }
         ctx.stroke();
       }
-      ctx.fillStyle = "rgba(95,169,180,0.34)";
-      for (let i = 0; i < 520; i++) {
-        const gx = region.x0 + ((i * 0.6180339) % 1) * (region.x1 - region.x0);
-        const gy = region.y0 + ((i * 0.3819660) % 1) * (region.y1 - region.y0);
-        const p = project(gx, gy, 0);
-        ctx.fillRect(p.x, p.y, 1.4, 1.4);
+      if (!light) {
+        ctx.fillStyle = "rgba(95,169,180,0.34)";
+        for (let i = 0; i < 520; i++) {
+          const gx = region.x0 + ((i * 0.6180339) % 1) * (region.x1 - region.x0);
+          const gy = region.y0 + ((i * 0.3819660) % 1) * (region.y1 - region.y0);
+          const p = project(gx, gy, 0);
+          ctx.fillRect(p.x, p.y, 1.4, 1.4);
+        }
       }
 
-      const plane = state.boundary;
+      const plane = state.mode === "alahsa" ? state.boundary : state.nationalPlane;
       if (plane) {
         // Walls: each boundary edge as a quad from the ground to the plate top, far edges first.
         const walls = [];
@@ -288,10 +333,13 @@
           }
         });
         walls.sort((p, q) => q.depth - p.depth);
+        if (light) ctx.fillStyle = PALETTE.plateWall;
         for (const wall of walls) {
-          const grad = ctx.createLinearGradient(0, Math.min(wall.ta.y, wall.tb.y), 0, Math.max(wall.pa.y, wall.pb.y));
-          grad.addColorStop(0, PALETTE.plateWall); grad.addColorStop(1, PALETTE.plateDeep);
-          ctx.fillStyle = grad;
+          if (!light) {
+            const grad = ctx.createLinearGradient(0, Math.min(wall.ta.y, wall.tb.y), 0, Math.max(wall.pa.y, wall.pb.y));
+            grad.addColorStop(0, PALETTE.plateWall); grad.addColorStop(1, PALETTE.plateDeep);
+            ctx.fillStyle = grad;
+          }
           ctx.beginPath(); ctx.moveTo(wall.pa.x, wall.pa.y); ctx.lineTo(wall.pb.x, wall.pb.y); ctx.lineTo(wall.tb.x, wall.tb.y); ctx.lineTo(wall.ta.x, wall.ta.y); ctx.closePath(); ctx.fill();
         }
         // Top face.
@@ -300,24 +348,47 @@
         ctx.closePath();
         ctx.fillStyle = "rgba(14,28,41,0.92)"; ctx.fill("evenodd");
         // Glowing brand-gold edge.
-        ctx.save(); ctx.shadowColor = "rgba(212,176,122,0.75)"; ctx.shadowBlur = 14;
+        ctx.save(); if (!light) { ctx.shadowColor = "rgba(212,176,122,0.75)"; ctx.shadowBlur = 14; }
         ctx.strokeStyle = PALETTE.goldSoft; ctx.lineWidth = 1.6;
         plane.rings.forEach(ring => { ctx.beginPath(); ring.forEach((p, i) => { const q = project(p.x, p.y, plateZ); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); ctx.stroke(); });
         ctx.restore();
       }
 
+      if (state.mode !== "alahsa" && national) drawPins(project);
+    }
+
+    function drawFrame(now) {
+      const w = state.width, h = state.height, cam = state.camera;
+      const project = projector(cam, w, h);
+      const t = reduce ? 0 : now / 1000;
+      const sc = cam.scale;
+      const light = !!state.anim;
+      const key = [state.mode, cam.tx, cam.ty, cam.scale, cam.d, w, h, state.dpr, !!state.nationalPlane, !!state.boundary, light].join("|");
+      if (key !== staticKey) {
+        staticKey = key;
+        ctx = staticCtx; ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+        drawStaticLayers(project, cam, w, h, light);
+        ctx = mainCtx;
+      }
+      ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      ctx.drawImage(staticCanvas, 0, 0, w, h);
+
       // Light arcs from the title to every cluster (hero only; they never leave the oasis).
       const anchor = config.arcAnchor ? anchorPoint() : null;
-      const tops = state.clusters.map((c, index) => ({ c, index, p: project(c.x, c.y, kmForPx(pillarPx(c, t, index), sc)) }));
-      if (anchor && !reduce) {
+      const tops = state.mode === "alahsa" ? state.clusters.map((c, index) => ({ c, index, p: project(c.x, c.y, kmForPx(pillarPx(c, t, index), sc)) })) : [];
+      // Arcs: to the pillars inside Al-Ahsa; in the national view only to the Al-Ahsa pin.
+      const ahsaPin = state.pins.find(pin => pin.active);
+      const arcTo = state.mode === "alahsa" ? tops.map(({ p }) => p) : (ahsaPin && state.mode === "national" ? [project(ahsaPin.x, ahsaPin.y, 0)] : []);
+      if (anchor && !reduce && arcTo.length) {
         ctx.save(); ctx.setLineDash([3, 9]); ctx.lineDashOffset = -t * 14;
         ctx.strokeStyle = "rgba(47,240,226,0.22)"; ctx.lineWidth = 1;
-        tops.forEach(({ p }) => {
+        arcTo.forEach(p => {
           const cx = (anchor.x + p.x) / 2, cy = Math.min(anchor.y, p.y) - 70;
           ctx.beginPath(); ctx.moveTo(anchor.x, anchor.y); ctx.quadraticCurveTo(cx, cy, p.x, p.y); ctx.stroke();
         });
         ctx.setLineDash([]);
-        tops.forEach(({ p }, i) => {
+        arcTo.forEach((p, i) => {
           const u = ((t * 0.12) + i * 0.137) % 1, cx = (anchor.x + p.x) / 2, cy = Math.min(anchor.y, p.y) - 70;
           const x = (1 - u) * (1 - u) * anchor.x + 2 * u * (1 - u) * cx + u * u * p.x, y = (1 - u) * (1 - u) * anchor.y + 2 * u * (1 - u) * cy + u * u * p.y;
           ctx.fillStyle = "rgba(47,240,226,0.85)"; ctx.beginPath(); ctx.arc(x, y, 1.8, 0, Math.PI * 2); ctx.fill();
@@ -349,6 +420,34 @@
       }
     }
 
+    // National view: the Al-Ahsa outline (teal, on the ground) and the city pins. The active pin is a DOM button
+    // (keyboard focusable, see updateOverlays); muted pins are canvas dots with their names, never clickable.
+    const pinScreen = [];
+    function drawPins(project) {
+      pinScreen.length = 0;
+      const boxes = [];
+      const outline = state.boundary;
+      if (outline) {
+        ctx.save(); ctx.strokeStyle = "rgba(47,240,226,0.55)"; ctx.lineWidth = 1.2; ctx.shadowColor = "rgba(47,240,226,0.5)"; ctx.shadowBlur = 8;
+        outline.rings.forEach(ring => { ctx.beginPath(); ring.forEach((p, i) => { const q = project(p.x, p.y, 0); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); ctx.stroke(); });
+        ctx.restore();
+      }
+      ctx.save(); ctx.font = "700 13px 'Segoe UI', Tahoma, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      state.pins.forEach(pin => {
+        const p = project(pin.x, pin.y, 0);
+        pinScreen.push({ pin, p });
+        if (pin.active) { boxes.push({ x0: p.x - 130, x1: p.x + 130, y0: p.y - 78, y1: p.y - 14 }); return; }
+        ctx.globalAlpha = 0.55; ctx.fillStyle = PALETTE.survey;
+        ctx.beginPath(); ctx.arc(p.x, p.y, 3.2, 0, Math.PI * 2); ctx.fill();
+        const w = pin.name_ar.length * 8 + 16, x0 = p.x - w / 2, y0 = p.y - 28;
+        if (boxes.some(o => x0 < o.x1 && x0 + w > o.x0 && y0 < o.y1 && y0 + 18 > o.y0)) return;   // lower priority label hidden
+        boxes.push({ x0, x1: x0 + w, y0, y1: y0 + 18 });
+        ctx.globalAlpha = 0.85; ctx.fillStyle = "rgba(7,14,24,0.72)"; ctx.fillRect(x0, y0, w, 18);
+        ctx.fillStyle = "rgba(234,253,252,0.8)"; ctx.fillText(pin.name_ar, p.x, y0 + 9);
+      });
+      ctx.restore();
+    }
+
     function pillarPx(cluster, t, index) {
       const base = Math.min(PILLAR_MAX_PX, PILLAR_BASE_PX + PILLAR_PER_SQRT_PX * Math.sqrt(cluster.count));
       return reduce ? base : base * (1 + 0.035 * Math.sin(t * TAU_HALF + index * 1.7));
@@ -366,7 +465,7 @@
     }
 
     function drawInset() {
-      const plane = state.boundary;
+      const plane = state.mode === "alahsa" ? state.boundary : state.nationalPlane;
       if (!plane) return;
       const w = 176, h = 120, b = plane.bounds;
       const s = Math.min((w - 14) / (b.maxX - b.minX), (h - 14) / (b.maxY - b.minY));
@@ -391,10 +490,26 @@
       const t = reduce ? 0 : now / 1000;
       const sc = state.camera.scale;
       const shown = [];
-      state.clusters.forEach((c, index) => {
+      if (state.mode === "alahsa") state.clusters.forEach((c, index) => {
         const top = project(c.x, c.y, kmForPx(pillarPx(c, t, index), sc));
         if (top.x > -40 && top.x < state.width + 40 && top.y > -40 && top.y < state.height + 40) shown.push({ c, top, key: c.ids.join(",") });
       });
+      // The Al-Ahsa pin: the only interactive pin in the national view.
+      const pinButton = $(".gm-pin");
+      if (pinButton) {
+        const ahsa = state.pins.find(pin => pin.active);
+        pinButton.hidden = state.mode !== "national" || !ahsa;
+        if (ahsa && !pinButton.hidden) {
+          const p = project(ahsa.x, ahsa.y, 0);
+          pinButton.style.transform = `translate3d(${p.x - 16}px, ${p.y - 16}px, 0)`;
+          const label = `${ahsa.name_ar} — اضغط لاستكشاف الفرص`, html = `${escapeHtml(label)} <b>${state.available.toLocaleString("en-US-u-nu-latn")}</b>`;
+          if (pinButton.dataset.html !== html) {   // write only on change (no per-frame DOM work)
+            pinButton.dataset.html = html;
+            pinButton.setAttribute("aria-label", `${label}، ${state.available} فرصة متاحة`);
+            pinButton.querySelector(".gm-pin-label").innerHTML = html;
+          }
+        }
+      }
       const liveNodes = new Set(), liveLabels = new Set();
       shown.forEach(({ c, top, key }) => {
         let btn = nodeEls.get(key);
@@ -411,20 +526,23 @@
           nodesLayer.appendChild(btn);
           nodeEls.set(key, btn);
         }
-        btn.querySelector(".gm-count").textContent = String(c.count);
-        btn.setAttribute("aria-label", `${c.count} ${c.count === 1 ? "فرصة" : "فرص"}${topLocation(c) ? "، " + topLocation(c) : ""}`);
+        const aria = `${c.count} ${c.count === 1 ? "فرصة" : "فرص"}${topLocation(c) ? "، " + topLocation(c) : ""}`;
+        if (btn.dataset.aria !== aria) { btn.dataset.aria = aria; btn.querySelector(".gm-count").textContent = String(c.count); btn.setAttribute("aria-label", aria); }
         btn.style.transform = `translate3d(${top.x - 18}px, ${top.y - 18}px, 0)`;
         btn.dataset.live = "1";
         nodeEls.get(key).cluster = c; nodeEls.get(key).top = top;
         liveNodes.add(key);
       });
       // Locality labels: only where they fit (greedy by count, no overlap).
+      // Collision-aware: a label never overlaps another label or another count pill (its own pill is excluded).
+      const nodeBoxes = shown.map(({ top, key }) => ({ key, x0: top.x - 16, x1: top.x + 16, y0: top.y - 16, y1: top.y + 16 }));
       const boxes = [];
       shown.slice().sort((a, b) => b.c.count - a.c.count).forEach(({ c, top, key }) => {
         const text = topLocation(c);
         if (!text || boxes.length >= 12) return;
-        const w = text.length * 8 + 14, x0 = top.x - w / 2, y0 = top.y - 34;
-        if (boxes.some(o => x0 < o.x1 && x0 + w > o.x0 && y0 < o.y1 && y0 + 20 > o.y0)) return;
+        const w = text.length * 8 + 14, x0 = top.x - w / 2, y0 = top.y - 36;
+        const hit = o => x0 < o.x1 && x0 + w > o.x0 && y0 < o.y1 && y0 + 20 > o.y0;
+        if (boxes.some(hit) || nodeBoxes.some(o => o.key !== key && hit(o))) return;
         boxes.push({ x0, x1: x0 + w, y0, y1: y0 + 20 });
         let el = labelEls.get(key);
         if (!el) { el = document.createElement("span"); el.className = "gm-label"; labelsLayer.appendChild(el); labelEls.set(key, el); }
@@ -472,7 +590,10 @@
       if (c.members.length === 1 && c.count === 1) return showSingle(c, c.members[0]);
       if (c.members.length === 1 || atDepth) return showList(c);
       state.stack.push({ cam: { ...state.camera }, label: topLocation(c) || `${c.count} فرص` });
-      flyTo({ tx: c.x, ty: c.y, scale: Math.min(maxScale(defaultCamera().scale), state.camera.scale * LEVEL_FACTOR) });
+      const scale = Math.min(maxScale(defaultCamera().scale), state.camera.scale * LEVEL_FACTOR);
+      // Safe padding: aim slightly north of the cluster so its pillars and labels stay inside the top edge.
+      const shiftY = (state.height * 0.2) / (scale * Math.cos(PITCH));
+      flyTo({ tx: c.x, ty: c.y + shiftY, scale });
       renderTrail();
     }
 
@@ -502,7 +623,11 @@
         if (!state.card || state.card.c !== c) return;
         const kind = data.kind_label || (item.tender ? "منافسة" : "فرصة ترويجية");
         const deadline = data.deadline_label || "الموعد غير محدد";
-        const booklet = data.booklet && data.booklet.url ? `<a class="gm-link" href="${escapeAttr(data.booklet.url)}" target="_blank" rel="noopener noreferrer">كراسة الشروط</a>` : "";
+        // Booklet line from the public projection only: an approved booklet document with its official link.
+        const bookletDoc = (data.documents || []).find(doc => doc.document_category === "TERMS_AND_CONDITIONS_BOOKLET" && doc.publication_status === "APPROVED" && doc.link_url);
+        const bookletLine = bookletDoc
+          ? `<p class="gm-booklet"><span>الكراسة:</span> <a class="gm-link" href="${escapeAttr(bookletDoc.link_url)}" target="_blank" rel="noopener noreferrer">منشورة</a></p>`
+          : `<p class="gm-booklet"><span>الكراسة:</span> غير منشورة</p>`;
         openCard(node, `<header><span class="gm-kind">${escapeHtml(kind)}</span></header>
           <h3>${escapeHtml(data.title || item.title || "فرصة")}</h3>
           <dl class="gm-facts">
@@ -511,7 +636,8 @@
             <div><dt>نوع الأصل</dt><dd>${escapeHtml(data.asset_facility_type || "—")}</dd></div>
             <div><dt>الموعد</dt><dd>${escapeHtml(deadline)}</dd></div>
           </dl>
-          <div class="gm-actions"><a class="gm-cta" href="?view=opportunities&id=${id}">عرض الفرصة</a>${booklet}</div>`);
+          ${bookletLine}
+          <div class="gm-actions"><a class="gm-cta" href="?view=opportunities&id=${id}">عرض الفرصة</a></div>`);
       } catch (error) {
         if (state.card && state.card.c === c) openCard(node, fallback);
       }
@@ -534,21 +660,27 @@
     }
 
     function renderTrail() {
-      const parts = [`<button type="button" class="gm-crumb" data-level="0">الواحة</button>`];
+      // The hero's trail starts with "المملكة"; the analysis page starts with the oasis itself.
+      const parts = national
+        ? [`<button type="button" class="gm-crumb" data-level="nation">المملكة</button>`]
+        : [];
+      if (!national || state.mode === "alahsa") parts.push(`${national ? `<span class="gm-sep" aria-hidden="true">›</span>` : ""}<button type="button" class="gm-crumb" data-level="0">${national ? "الأحساء" : "الواحة"}</button>`);
       state.stack.forEach((entry, index) => parts.push(`<span class="gm-sep" aria-hidden="true">›</span><button type="button" class="gm-crumb" data-level="${index + 1}">${escapeHtml(entry.label)}</button>`));
       trail.innerHTML = parts.join("");
       trail.querySelectorAll(".gm-crumb").forEach(button => button.addEventListener("click", () => {
-        const level = Number(button.dataset.level);
-        if (level === 0) return resetView();
-        const entry = state.stack[level - 1];
-        state.stack = state.stack.slice(0, level - 1);
+        const level = button.dataset.level;
+        if (level === "nation") return gotoNation();
+        if (Number(level) === 0) return resetView();
+        const entry = state.stack[Number(level) - 1];
+        state.stack = state.stack.slice(0, Number(level) - 1);
         closeCard(); flyTo({ tx: entry.cam.tx, ty: entry.cam.ty, scale: entry.cam.scale }); renderTrail();
       }));
     }
 
+    // "الواحة كاملة": the whole Al-Ahsa oasis (from the national view it flies there first).
     function resetView() {
       state.stack = []; closeCard(); hideTip();
-      flyTo({ ...defaultCamera() });
+      flyTo({ ...defaultCamera() }, FLIGHT_MS, "alahsa");
       renderTrail();
     }
 
@@ -568,9 +700,25 @@
 
     container.querySelector(".gm-buttons").addEventListener("click", event => {
       const act = event.target.closest("[data-act]")?.dataset.act;
-      if (act === "back") back(); else if (act === "reset") resetView(); else if (act === "in") zoomBy(LEVEL_FACTOR); else if (act === "out") zoomBy(1 / LEVEL_FACTOR);
+      if (act === "nation") gotoNation(); else if (act === "back") back(); else if (act === "reset") resetView();
+      else if (act === "in") zoomBy(LEVEL_FACTOR); else if (act === "out") zoomBy(1 / LEVEL_FACTOR);
     });
     insetButton.addEventListener("click", resetView);
+    // The Al-Ahsa pin is the only interactive pin in the national view.
+    const ahsaPinButton = $(".gm-pin");
+    if (ahsaPinButton) ahsaPinButton.addEventListener("click", () => gotoAhsa());
+    // Muted city pins: hover shows only the city name; they are not clickable or focusable.
+    container.addEventListener("pointermove", event => {
+      if (state.mode !== "national") return;
+      const rect = container.getBoundingClientRect(), x = event.clientX - rect.left, y = event.clientY - rect.top;
+      let hit = null, best = 14;
+      pinScreen.forEach(({ pin, p }) => { if (pin.active) return; const d = Math.hypot(p.x - x, p.y - y); if (d < best) { best = d; hit = pin; } });
+      if (hit) {
+        tip.textContent = hit.name_ar; tip.hidden = false; state.hoverPin = hit;
+        tip.style.transform = `translate3d(${clamp(x + 12, 8, state.width - 160)}px, ${clamp(y - 30, 8, state.height - 36)}px, 0)`;
+      } else if (state.hoverPin) { state.hoverPin = null; tip.hidden = true; }
+    });
+    container.addEventListener("pointerleave", () => { state.hoverPin = null; if (state.mode === "national") tip.hidden = true; });
     container.addEventListener("keydown", event => {
       if (event.key === "Escape" && !card.hidden) { closeCard(); event.stopPropagation(); }
     });
@@ -603,7 +751,10 @@
       state.visible = entries.some(e => e.isIntersecting);
       if (state.visible) start(); else stop();
     }) : null;
-    const ro = "ResizeObserver" in global ? new ResizeObserver(() => { resize(); if (state.base) { state.camera = defaultCamera(); state.stack = []; closeCard(); } }) : null;
+    const ro = "ResizeObserver" in global ? new ResizeObserver(() => {
+      resize();
+      if (state.base) { state.camera = state.mode === "national" && state.nationalBase ? nationalCamera() : defaultCamera(); state.stack = []; closeCard(); }
+    }) : null;
 
     // ----- data -----
     async function load() {
@@ -611,6 +762,19 @@
       if (!response.ok) throw new Error("boundary");
       const collection = await response.json();
       state.boundary = planeOfBoundary(collection.features[0].geometry);
+      if (!national) return;
+      const [natResponse, pinResponse] = await Promise.all([
+        fetch(NATIONAL_URL, { credentials: "same-origin" }), fetch(PINS_URL, { credentials: "same-origin" })]);
+      if (!natResponse.ok || !pinResponse.ok) throw new Error("national");
+      const nationalPlane = planeOfBoundary((await natResponse.json()).features[0].geometry);
+      const pinConfig = await pinResponse.json();
+      state.nationalPlane = nationalPlane;
+      state.nationalBase = robustBounds(nationalPlane.rings.flat(), 0);
+      // Active pins first (only they are clickable); the rest keep their list order for label priority.
+      state.pins = pinConfig.pins.map(pin => {
+        const xy = nationalPlane.toPlane(pin.lon, pin.lat);
+        return { ...pin, x: xy.x, y: xy.y };
+      }).sort((a, b) => Number(b.active) - Number(a.active));
     }
 
     function setData(payload) {
@@ -628,9 +792,14 @@
       state.review = Array.isArray(payload.review_points) ? payload.review_points : null;
       state.base = robustBounds(state.items);
       state.clusterScale = 0;
+      state.available = Number(payload.counts && payload.counts.total) || state.items.reduce((sum, item) => sum + item.count, 0);
       resize();
-      if (state.base) state.camera = defaultCamera();
       state.stack = [];
+      if (national) {
+        state.mode = "national";
+        state.camera = nationalCamera();
+        if (config.initialMode === "alahsa" && state.base) gotoAhsa(true);
+      } else if (state.base) state.camera = defaultCamera();
       renderTrail();
       if (config.onReview) config.onReview(state.review);
       start();
@@ -643,13 +812,37 @@
     renderTrail();
     const ready = load().catch(() => { empty.hidden = false; empty.textContent = "تعذّر تحميل حدود المحافظة المحلية."; });
 
-    return {
+    const api = {
       ready,
       setData,
       reset: resetView,
-      stats: () => ({ fps: state.fps, frames: state.frames, clusters: state.clusters.length, level: state.stack.length, scale: state.camera.scale }),
+      stats: () => ({ fps: state.fps, frames: state.frames, clusters: state.clusters.length, level: state.stack.length, scale: state.camera.scale, mode: state.mode, available: state.available }),
+      // Screen-space bounds of the drawn national outline and of the stage (for the browser checks).
+      screenBounds: () => {
+        const plane = state.nationalPlane;
+        if (!plane) return null;
+        const project = projector(state.camera, state.width, state.height);
+        const pts = plane.rings.flat().map(p => project(p.x, p.y, 0));
+        const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+        return { nation: [Math.round(Math.min(...xs)), Math.round(Math.min(...ys)), Math.round(Math.max(...xs)), Math.round(Math.max(...ys))], stage: [state.width, state.height], camera: state.camera, nationalBase: state.nationalBase, mode: state.mode };
+      },
+      // Pillar counts at the first Al-Ahsa level and after each drill-down step (for the owner's targets).
+      levelCounts: (px = CLUSTER_PX) => {
+        if (!state.base) return [];
+        let s = fitScale(state.base, state.width, state.height);
+        const out = [];
+        for (let k = 0; k < 8; k++) {
+          const clusters = clusterItems(state.items, s, px);
+          out.push(clusters.length);
+          if (clusters.every(c => c.members.length === 1)) break;
+          s *= LEVEL_FACTOR;
+        }
+        return out;
+      },
       destroy() { stop(); io && io.disconnect(); ro && ro.disconnect(); container.replaceChildren(); container.classList.remove("gm-root"); },
     };
+    global.GeoMap.last = api;   // last mounted instance (used by the browser checks)
+    return api;
   }
 
   function escapeHtml(value) {

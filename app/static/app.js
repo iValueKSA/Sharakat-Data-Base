@@ -504,7 +504,9 @@ async function renderOverviewMap() {
   if (!mount || !window.GeoMap) return;
   try {
     const payload = await api("/api/data-dashboard/geography");
-    if (!heroMap) heroMap = window.GeoMap.mount(mount, { variant: "hero", arcAnchor: document.querySelector(".mh-head h1"), onReview: renderMapReview });
+    // Deep link ?view=overview&map=alahsa opens the Al-Ahsa drill-down directly; the default is the national view.
+    const initialMode = new URLSearchParams(location.search).get("map") === "alahsa" ? "alahsa" : "national";
+    if (!heroMap) heroMap = window.GeoMap.mount(mount, { variant: "hero", initialMode, arcAnchor: document.querySelector(".mh-head h1"), onReview: renderMapReview });
     await heroMap.ready;
     heroMap.setData(payload);
     const counts = payload.counts || {};

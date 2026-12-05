@@ -1,0 +1,22 @@
+{
+  "note": "Main-city pins for the national overview. Display only: city-centre coordinates (approximate, WGS84), never used for opportunity data. Only pins with active=true are clickable; the others are muted, not clickable, and show only their name on hover. To activate another entity later, set active=true and give it a drill-down source; do not add other behaviour here.",
+  "pins": [
+    {"id": "alahsa", "name_ar": "الأحساء", "lat": 25.3648, "lon": 49.5862, "active": true},
+    {"id": "riyadh", "name_ar": "الرياض", "lat": 24.7136, "lon": 46.6753, "active": false},
+    {"id": "jeddah", "name_ar": "جدة", "lat": 21.4858, "lon": 39.1925, "active": false},
+    {"id": "makkah", "name_ar": "مكة المكرمة", "lat": 21.4225, "lon": 39.8262, "active": false},
+    {"id": "madinah", "name_ar": "المدينة المنورة", "lat": 24.5247, "lon": 39.5692, "active": false},
+    {"id": "dammam", "name_ar": "الدمام", "lat": 26.4207, "lon": 50.0888, "active": false},
+    {"id": "tabuk", "name_ar": "تبوك", "lat": 28.3998, "lon": 36.5700, "active": false},
+    {"id": "hail", "name_ar": "حائل", "lat": 27.5114, "lon": 41.7208, "active": false},
+    {"id": "buraidah", "name_ar": "بريدة", "lat": 26.3260, "lon": 43.9750, "active": false},
+    {"id": "abha", "name_ar": "أبها", "lat": 18.2164, "lon": 42.5053, "active": false},
+    {"id": "jazan", "name_ar": "جازان", "lat": 16.8892, "lon": 42.5611, "active": false},
+    {"id": "najran", "name_ar": "نجران", "lat": 17.4924, "lon": 44.1277, "active": false},
+    {"id": "sakaka", "name_ar": "سكاكا", "lat": 29.9697, "lon": 40.2064, "active": false},
+    {"id": "arar", "name_ar": "عرعر", "lat": 30.9753, "lon": 41.0381, "active": false},
+    {"id": "albaha", "name_ar": "الباحة", "lat": 20.0129, "lon": 41.4677, "active": false},
+    {"id": "taif", "name_ar": "الطائف", "lat": 21.2703, "lon": 40.4158, "active": false},
+    {"id": "khobar", "name_ar": "الخبر", "lat": 26.2172, "lon": 50.1971, "active": false}
+  ]
+}
