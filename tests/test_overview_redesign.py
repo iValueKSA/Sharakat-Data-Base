@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / "app" / "static"
 MAP_JS = (STATIC / "geo-map.js").read_text(encoding="utf-8")
 MAP_CSS = (STATIC / "geo-map.css").read_text(encoding="utf-8")
-RAIL_CSS = (STATIC / "overview-rail.css").read_text(encoding="utf-8")
+UI_THEME_CSS = (STATIC / "ui-theme.css").read_text(encoding="utf-8")
 APP_JS = (STATIC / "app.js").read_text(encoding="utf-8")
 INDEX = (STATIC / "index.html").read_text(encoding="utf-8")
 
@@ -106,9 +106,29 @@ def test_locality_names_are_a_fixed_list_and_the_governorate_name_never_labels_a
     assert names.count('"') == 2 * 8                             # exactly eight fixed localities
     assert '"الأحساء"' not in names
     assert 'const OTHER_LOCALITY = "مواقع أخرى";' in MAP_JS
-    assert "const GAZETTEER = [];" in MAP_JS                    # no town centres until the owner verifies them
+    gazetteer = MAP_JS[MAP_JS.index("const GAZETTEER = ["):MAP_JS.index("const GAZETTEER_MAX_KM")]
+    centres = re.findall(r'name: "([^"]+)", lat: ([0-9.]+), lon: ([0-9.]+), source: "([^"]+)"', gazetteer)
+    assert [c[0] for c in centres] == ["الهفوف", "المبرز", "المنيزلة", "الجفر", "العمران"]
+    assert all(len(c[3]) > 10 for c in centres), "every centre documents its source"
+    assert "const GAZETTEER_MAX_KM = 12;" in MAP_JS
     tower = MAP_JS[MAP_JS.index("function towerLabel(cluster)"):MAP_JS.index("function showTip(c, top)")]
     assert "let best = OTHER_LOCALITY" in tower                 # fallback is the other-localities label
+
+
+def test_district_rule_is_unicode_aware_and_matches_the_stated_markers_and_stop_words():
+    """The JS rule mirrors the python count (dist3): the same markers and stop words, and Unicode letters are kept."""
+    assert 'const DISTRICT_MARKERS = new Set(["بحي", "حي", "بلده", "ضاحيه", "مخطط", "قريه"]);' in MAP_JS
+    assert "[^\\p{L}\\p{N}_\\s]" in MAP_JS                      # not [^\w\s]: \w is ASCII in JavaScript
+    assert "out.length === 2" in MAP_JS                         # at most two words after the marker
+    assert "function districtOf(title)" in MAP_JS and "districtOf," in MAP_JS
+    stop = re.search(r"const DISTRICT_STOP = new Set\(\[(.*?)\]\);", MAP_JS).group(1)
+    assert '"رقم"' in stop and '"لنشاط"' in stop and '"تجمع"' in stop
+
+
+def test_one_label_per_tower_the_count_bubble_is_hidden_where_the_pill_is_drawn():
+    assert "placed.add(key);" in MAP_JS
+    assert 'node.classList.toggle("gm-node-labelled", placed.has(key))' in MAP_JS
+    assert ".gm-node-labelled .gm-count { display: none; }" in MAP_CSS
 
 
 def test_label_collisions_are_checked_for_muted_pins_and_for_towers():
@@ -132,16 +152,23 @@ def test_the_kpi_row_sits_directly_under_the_map_hero():
     assert '<div class="overview-content">' in INDEX[hero_end:kpi]   # the KPI row is in the overview, after the map
 
 
-def test_rail_values_are_written_from_the_api_and_never_typed_in_the_markup():
-    for value_id in ("railAvailable", "railClosing", "railBooklet"):
-        block = re.search(rf'<b id="{value_id}">(.*?)</b>', INDEX).group(1)
-        assert block == "—", f"{value_id} must be a placeholder until the API answers"
-    assert "show(\"railAvailable\", available); show(\"railClosing\", closingCount); show(\"railBooklet\", withBooklet);" in APP_JS
-    assert "renderRailSectors(dashboard?.sectors || []);" in APP_JS
-    assert "renderRailLocalities(heroMap.localities());" in APP_JS
-    for function in ("function renderRailSectors", "function renderRailLocalities"):
-        body = APP_JS[APP_JS.index(function):APP_JS.index("\n}\n", APP_JS.index(function))]
-        assert not re.search(r"<[a-z][^>]*>\s*\d", body), f"{function} contains a typed number"
+def test_the_right_hand_figures_column_is_gone_and_the_map_is_full_width():
+    """Owner decision: no data panel beside the map. Numbers live in the lower overview only."""
+    for token in ("railAvailable", "railClosing", "railBooklet", "railDonut", "railSectors", "railLocalities", "mh-side rail", "rail-card"):
+        assert token not in INDEX and token not in APP_JS, token
+    assert "function renderRailSectors" not in APP_JS and "function renderRailLocalities" not in APP_JS
+    assert "overview-rail.css" not in INDEX and not (STATIC / "overview-rail.css").exists()
+    body = re.search(r"\.mh-body \{[^}]*\}", UI_THEME_CSS).group(0)
+    assert "grid-template-columns: minmax(0, 1fr);" in body
+
+
+def test_each_overview_figure_has_one_home_on_the_page():
+    """The KPI row carries the total, closing and booklet counts; the availability panel carries the kinds split only;
+    the nearest-deadline link names no count; no priority-sector tile repeats the sector chart."""
+    assert 'id="ovPriority"' not in INDEX and "renderOverviewPriority" not in APP_JS
+    assert 'id="tileAvailableKinds">غير المنتهية' in INDEX
+    assert "عرض كل الفرص التي تنتهي خلال 30 يومًا\"" in APP_JS
+    assert "ov-hero-number" not in APP_JS
 
 
 def test_no_invented_placeholder_figures_in_the_overview_markup():
@@ -150,9 +177,8 @@ def test_no_invented_placeholder_figures_in_the_overview_markup():
 
 
 def test_no_bouncy_or_elastic_motion_and_reduced_motion_is_respected():
-    for source in (MAP_JS, MAP_CSS, RAIL_CSS):
+    for source in (MAP_JS, MAP_CSS):
         assert not re.search(r"bounce|elastic|cubic-bezier\(0?\.6[0-9]", source, re.I)
-    assert "@media (prefers-reduced-motion: reduce)" in RAIL_CSS
     assert "reduce" in MAP_JS and "prefers-reduced-motion" in MAP_JS
 
 
@@ -163,9 +189,14 @@ def test_app_js_has_no_duplicate_top_level_declarations():
     assert not duplicates, f"duplicate top-level declarations in app.js: {duplicates}"
 
 
-def test_desktop_widths_keep_the_figures_column_beside_the_map():
-    assert "@media (min-width: 1100px)" in RAIL_CSS
-    assert "grid-template-columns: minmax(260px, 300px) minmax(0, 1fr);" in RAIL_CSS
-    assert ".mh-side { grid-column: 1; grid-row: 1; }" in RAIL_CSS and ".mh-canvas { grid-column: 2; grid-row: 1;" in RAIL_CSS
-    assert RAIL_CSS.index("@media (min-width: 1100px)") > 0   # loaded after ui-theme.css (index.html order)
-    assert INDEX.index("ui-theme.css") < INDEX.index("overview-rail.css")
+
+
+def test_the_map_card_renders_both_booklet_branches_and_the_detail_link():
+    """Regression guard for the empty-card report (2026-12-05): the card is built by showSingle, with a booklet line
+    for both branches and a 'عرض الفرصة' link to the detail view. A hidden, emptied .gm-card is closeCard, not a bug."""
+    show_single = MAP_JS[MAP_JS.index("async function showSingle(c, item)"):MAP_JS.index("async function showList(c)")]
+    assert '"الكراسة:</span> غير منشورة' in show_single or "غير منشورة</p>" in show_single
+    assert 'class="gm-link" href="${escapeAttr(bookletDoc.link_url)}"' in show_single
+    assert show_single.count("عرض الفرصة") >= 2
+    assert "?view=opportunities&id=${id}" in show_single
+    assert "openCard(node, fallback)" in show_single          # the detail request failing still leaves a card

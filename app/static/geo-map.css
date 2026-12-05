@@ -11,6 +11,8 @@
 .gm-node:focus-visible { outline: 2px solid #2FF0E2; outline-offset: 2px; }
 .gm-count { display: inline-grid; place-items: center; min-width: 24px; height: 22px; padding: 0 6px; margin-top: 4px; border-radius: 999px; background: rgba(7,14,24,.86); border: 1.5px solid #D4B07A; color: #fff; font-size: 14px; font-weight: 800; box-shadow: 0 0 12px rgba(212,176,122,.45); }
 .gm-node:hover .gm-count { border-color: #2FF0E2; }
+/* One label per tower: a tower with its "<locality> · <count>" pill has no separate count bubble. */
+.gm-node-labelled .gm-count { display: none; }
 .gm-toolbar { position: absolute; top: 10px; inset-inline-start: 10px; inset-inline-end: 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; pointer-events: none; }
 .gm-toolbar > * { pointer-events: auto; }
 .gm-trail { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 14px; color: #dbe2ed; background: rgba(7,14,24,.66); border: 1px solid rgba(212,176,122,.25); border-radius: 999px; padding: 4px 10px; }

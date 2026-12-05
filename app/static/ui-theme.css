@@ -581,7 +581,7 @@ sup, small { font-size: var(--fs-caption); line-height: 1; }
 .ov-legend b { color: var(--ahda-gold); font-size: var(--fs-body); }
 .ov-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-inline-end: 6px; vertical-align: middle; }
 .ov-dot-tender { background: #378aa4; }
-.ov-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 0 0 16px; }
+.ov-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 0 0 16px; }
 .ov-panel { min-width: 0; padding: 16px; border: 1px solid var(--ui-line); border-radius: 12px; background: rgba(255,255,255,.035); }
 .ov-panel-head h2 { margin: 2px 0 10px; font-size: var(--fs-body); color: #f8fafc; }
 .ov-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -638,9 +638,9 @@ a.ov-click:hover, button.ov-click:hover { background: rgba(195,152,83,.08); }
 .mh-head { display: grid; gap: 4px; margin-bottom: 10px; }
 .mh-head h1 { margin: 0; font-size: var(--fs-title); color: #eafdfc; font-weight: 700; }
 .mh-head p { margin: 0; font-size: var(--fs-label); color: var(--ui-muted); }
-.mh-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 280px); gap: 16px; align-items: stretch; }
-.mh-canvas { position: relative; min-height: 460px; height: min(80vh, 760px); border-radius: 12px; overflow: hidden; background: rgba(4,10,16,.6); }
-.mh-side { display: grid; align-content: start; gap: 12px; }
+.mh-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: stretch; }
+.mh-canvas { position: relative; min-height: 460px; height: min(78vh, 760px); border-radius: 12px; overflow: hidden; background: rgba(4,10,16,.6); }
+.mh-side { display: grid; align-content: start; gap: 8px; }
 .mh-legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: var(--fs-label); color: #dbe2ed; }
 .mh-legend li { display: flex; align-items: center; gap: 8px; }
 .mh-note { margin: 0; font-size: var(--fs-caption); color: var(--ui-muted); }
@@ -674,7 +674,7 @@ a.ov-click:hover, button.ov-click:hover { background: rgba(195,152,83,.08); }
 .ov-legend-link { border-color: var(--brand-gold); position: relative; padding-inline-end: 28px; }
 .ov-legend-link .ov-arrow { position: absolute; inset-inline-end: 9px; inset-block-start: 50%; transform: translateY(-50%); }
 .ov-legend-link .ov-hint { display: inline; margin-inline-start: 8px; }
-@media (max-width: 1360px) { .mh-body { grid-template-columns: 1fr; } .mh-canvas { height: 72vh; min-height: 420px; } }
+@media (max-width: 1360px) { .mh-canvas { height: 72vh; min-height: 420px; } }
 
 /* Account menu (الحساب الشخصي): dark surface, AA text, visible hover and keyboard focus. */
 #accountMenu.account-menu { background: #101321; border: 1px solid var(--ui-line); }

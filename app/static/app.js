@@ -367,14 +367,9 @@ async function loadKpiTiles(dashboard) {
   const [available, recent, closingCount, withBooklet, sources] = await Promise.all([
     listTotal(""), listTotal(newWeek), listTotal(closing), listTotal(booklet), api("/api/sources")]);
   const show = (id, value) => { $(id).textContent = Number(value || 0).toLocaleString("en-US-u-nu-latn"); };
-  const [tender, open, uncertain] = await Promise.all(["tender", "open", "uncertain"].map(kind => listTotal(`kind=${kind}`)));
-  $("tileAvailableKinds").textContent = `${dashNum(tender)} منافسة · ${dashNum(open)} فرص ترويجية · ${dashNum(uncertain)} قيد التحقق`;
+  // The split by kind (tenders, promotional) is shown once, in the overview's availability panel; the tile names the kinds only.
+  $("tileAvailableKinds").textContent = "منافسات وفرص ترويجية";
   show("tileAvailable", available); show("tileNewWeek", recent); show("tileClosing", closingCount); show("tileBooklet", withBooklet);
-  // Right-hand card: the same live totals and the same list links as the tiles.
-  show("railAvailable", available); show("railClosing", closingCount); show("railBooklet", withBooklet);
-  $("railAvailableLink").href = linkBase; $("railClosingLink").href = `${linkBase}&${closing}`; $("railBookletLink").href = `${linkBase}&${booklet}`;
-  $("railKinds").textContent = $("tileAvailableKinds").textContent;
-  renderRailSectors(dashboard?.sectors || []);
   const enabled = sources.filter(source => source.enabled), healthy = enabled.filter(source => source.technical_health === "HEALTHY");
   const stale = enabled.filter(source => source.freshness_status === "STALE").length;
   renderStaleSourceNote(sources);
@@ -403,25 +398,17 @@ function renderOverviewHero(exec) {
   const openPct = open ? Math.min(tender ? 96 : 100, Math.max(4, share)) : 0;
   const tenderPct = 100 - openPct;
   const legendItem = (kind, href, label, count) => `<a class="ov-legend-item" href="${safe(href)}"><i class="ov-dot ov-dot-${kind}" aria-hidden="true"></i><span>${label}</span> <b>${ovNum(count)}</b> <span class="ov-legend-share">· ${ovPct(count, available)}</span></a>`;
-  $("ovHero").innerHTML = `<div class="ov-hero-main"><span class="ov-kicker">الفرص المتاحة</span><b class="ov-hero-number">${ovNum(available)}</b><span class="ov-hero-sub">منافسات وفرص ترويجية${uncertain ? ` · قيد التحقق (غير مشمول): ${ovNum(uncertain)}` : ""}</span></div>
+  // The total is in the KPI row above; this panel carries the split only.
+  $("ovHero").innerHTML = `<div class="ov-hero-main"><span class="ov-kicker">حسب النوع</span><span class="ov-hero-sub">من الفرص المتاحة${uncertain ? ` · قيد التحقق (غير مشمول): ${ovNum(uncertain)}` : ""}</span></div>
     <div class="ov-split-wrap"><div class="ov-split" aria-hidden="true">
       <a class="ov-seg ov-seg-tender" href="${OV_BASE}&kind=tender" style="width:${tenderPct}%" tabindex="-1"></a><a class="ov-seg ov-seg-open" href="${OV_BASE}&kind=open" style="width:${openPct}%" tabindex="-1"></a></div>
       <nav class="ov-legend" aria-label="تصفية الفرص حسب النوع">${legendItem("tender", `${OV_BASE}&kind=tender`, "منافسات", tender)}${legendItem("open", `${OV_BASE}&kind=open`, "فرص ترويجية", open)}</nav></div>`;
 }
 // Public overview for visitors who are not signed in: the public available count, and a quiet note where the signed-in panels would be.
 function renderOverviewSignedOut(dashboard) {
-  $("ovHero").innerHTML = `<div class="ov-hero-main"><span class="ov-kicker">الفرص المتاحة</span><b class="ov-hero-number">${ovNum(dashboard.active || 0)}</b><span class="ov-hero-sub">منافسات وفرص ترويجية</span></div>`;
   const note = `<p class="ov-empty">${AUTH_NOTE}.</p>`;
-  for (const id of ["ovPriority", "ovAssets", "ovNearest", "deadlineMonths"]) $(id).innerHTML = note;
-}
-function renderOverviewPriority(exec) {
-  $("ovPriority").innerHTML = exec.priority.map(item => {
-    const name = `<span class="ov-tile-name">${safe(item.sector)}</span>`;
-    if (!item.count) return `<div class="ov-tile ov-tile-gap">${name}<span class="ov-gap">فجوة: لا توجد فرص متاحة</span></div>`;
-    const id = OV_PRIORITY.find(([, label]) => label === item.sector)?.[0] || "";
-    return ovClickable(`${OV_BASE}&sector=${encodeURIComponent(item.sector)}`,
-      `${name}<span class="ov-tile-count">${ovNum(item.count)}<small> · ${ovPct(item.count, exec.total)}</small></span>`, `ov-tile ov-tile-${id.replace("sector:", "")}`);
-  }).join("");
+  $("ovHero").innerHTML = note;
+  for (const id of ["ovAssets", "ovNearest", "deadlineMonths"]) $(id).innerHTML = note;
 }
 function renderOverviewAssets(exec) {
   const max = Math.max(1, ...exec.assets.top.map(row => row.count), exec.assets.other.count);
@@ -438,67 +425,24 @@ function renderOverviewAssets(exec) {
 function renderOverviewNearest(exec) {
   const today = saudiDateKey(), thirty = addDaysKey(today, 30);
   const rows = exec.nearest.map(item => `<button type="button" class="ov-click ov-row ov-row-button" data-detail="${safe(item.id)}"><span class="ov-row-name">${safe(item.title)}</span><b class="ov-row-value">${ovNum(item.days)} يوم</b><span class="ov-meta">${safe(item.owner)} · ${safe(item.deadline)}</span><span class="ov-arrow" aria-hidden="true">←</span><span class="ov-hint">اضغط للتفاصيل</span></button>`);
-  const all = ovClickable(`${OV_BASE}&deadline_after=${today}&deadline_before=${thirty}`, `عرض كل الفرص التي تنتهي خلال 30 يومًا (${ovNum(exec.closing_30)})`, "ov-more");
+  const all = ovClickable(`${OV_BASE}&deadline_after=${today}&deadline_before=${thirty}`, "عرض كل الفرص التي تنتهي خلال 30 يومًا", "ov-more");
   $("ovNearest").innerHTML = (rows.join("") || '<p class="ov-empty">لا توجد مواعيد خلال 30 يومًا.</p>') + all;
   bindDetailButtons();
 }
-// Right-hand card: sector donut. The four priority sectors (OV_PRIORITY) and one "قطاعات أخرى" segment; shares of the
-// live total of the sector counts from /api/dashboard. Nothing here is a constant: every number comes from the API.
-const RAIL_COLORS = ["#D4B07A", "#2FF0E2", "#8FA8B0", "#6F8F98", "#4C6B73"];
-const RAIL_OTHER = "مواقع أخرى";
-function renderRailSectors(sectors) {
-  const byId = new Map(sectors.map(row => [row.canonical_id, Number(row.count || 0)]));
-  const priorityIds = new Set(OV_PRIORITY.map(([id]) => id));
-  const priority = OV_PRIORITY.map(([id, label]) => ({ label, count: byId.get(id) || 0 }));
-  const other = sectors.filter(row => !priorityIds.has(row.canonical_id)).reduce((sum, row) => sum + Number(row.count || 0), 0);
-  const segments = [...priority, { label: "قطاعات أخرى", count: other }].filter(segment => segment.count > 0);
-  const total = segments.reduce((sum, segment) => sum + segment.count, 0);
-  const radius = 46, circumference = 2 * Math.PI * radius;
-  let offset = 0;
-  const arcs = segments.map((segment, index) => {
-    const length = total ? circumference * segment.count / total : 0;
-    const arc = `<circle class="rail-donut-seg" cx="60" cy="60" r="${radius}" stroke="${RAIL_COLORS[index % RAIL_COLORS.length]}" stroke-dasharray="${length.toFixed(2)} ${(circumference - length).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 60 60)"><title>${safe(segment.label)}: ${ovNum(segment.count)}</title></circle>`;
-    offset += length;
-    return arc;
-  }).join("");
-  $("railDonut").innerHTML = `<circle class="rail-donut-track" cx="60" cy="60" r="${radius}"></circle>${arcs}`;
-  $("railSectors").innerHTML = segments.length
-    ? segments.map((segment, index) => `<li><i style="background:${RAIL_COLORS[index % RAIL_COLORS.length]}" aria-hidden="true"></i><span>${safe(segment.label)}</span><b>${ovNum(segment.count)} · ${ovPct(segment.count, total)}</b></li>`).join("")
-    : "<li>لا توجد بيانات قطاعات.</li>";
-}
-// Right-hand card: the largest localities by records (names from the map module; see geo-map.js LOCALITY_NAMES).
-function renderRailLocalities(stats) {
-  if (!stats) return;
-  const rows = stats.byName.slice(0, 6), max = rows.length ? rows[0][1] : 0;
-  $("railLocalities").innerHTML = rows.length ? rows.map(([name, count]) => `<li><span class="rail-name">${safe(name)}</span><b class="rail-count">${ovNum(count)}</b><span class="rail-track"><span class="rail-fill${name === RAIL_OTHER ? " rail-fill-other" : ""}" style="width:${max ? (100 * count / max).toFixed(1) : 0}%"></span></span></li>`).join("") : '<li>لا توجد مواقع معتمدة للعرض.</li>';
-  const m = stats.methods;
-  $("railLocalityNote").textContent = `أسماء المواقع من بيانات المصدر (${ovNum(m.source)} سجل) أو من دليل المواقع (${ovNum(m.gazetteer)} سجل). ${ovNum(m.other)} سجل بلا اسم موقع محلي، ويظهر تحت «${RAIL_OTHER}».`;
-}
-function overviewSectorRows(sectors) {
-  // Top five sectors, plus the four priority sectors (even with zero), plus one grouped row that is always last.
-  const ranked = [...sectors].sort((a, b) => Number(b.count || 0) - Number(a.count || 0) || String(a.name).localeCompare(String(b.name)));
-  const priorityIds = OV_PRIORITY.map(([id]) => id);
-  const shownIds = new Set(ranked.slice(0, 5).map(row => row.canonical_id));
-  priorityIds.forEach(id => shownIds.add(id));
-  const shown = priorityIds.map(id => ranked.find(row => row.canonical_id === id) || { name: OV_PRIORITY.find(([p]) => p === id)[1], canonical_id: id, count: 0 });
-  const named = ranked.filter(row => shownIds.has(row.canonical_id) && !priorityIds.includes(row.canonical_id));
-  const others = ranked.filter(row => !shownIds.has(row.canonical_id));
-  const rows = [...shown, ...named].sort((a, b) => Number(b.count || 0) - Number(a.count || 0));
-  const otherCount = others.reduce((sum, row) => sum + Number(row.count || 0), 0);
-  return { rows, otherCount };
-}
+// Sector chart: the shared rule in sector-rows.js (every sector of at least 2% of the total, the four priority sectors
+// always, the rest folded into "قطاعات أخرى"). Used by the overview and, through the same file, the analysis page.
 function renderSectorChart(sectors, available) {
   const counted = sectors.reduce((sum, row) => sum + Number(row.count || 0), 0);
   const total = Number(available || counted);
-  const { rows: sectorRows, otherCount } = overviewSectorRows(sectors);
+  const rows = window.AHDA_sectorChartRows ? window.AHDA_sectorChartRows(sectors) : [];
   const unclassified = Math.max(0, total - counted);
-  const rows = [...sectorRows.map(row => [sectorLabel(row.name), Number(row.count || 0)]),
-    ...(unclassified ? [["بدون تصنيف قطاعي", unclassified]] : []),
-    ...(otherCount ? [["قطاعات أخرى", otherCount]] : [])];
-  $("sectorChart").innerHTML = rows.length ? rows.map(([label, count]) => {
+  const lines = [...rows.map(row => ({ label: row.aggregate ? row.name : sectorLabel(row.name), count: Number(row.count || 0), gap: !!row.gap })),
+    ...(unclassified ? [{ label: "بدون تصنيف قطاعي", count: unclassified, gap: false }] : [])];
+  $("sectorChart").innerHTML = lines.length ? lines.map(({ label, count, gap }) => {
     const share = total ? count / total * 100 : 0;
     const width = count ? Math.max(4, share) : 0;
-    return `<div class="sector-item"><span>${safe(label)}</span><b>${ovNum(count)} · ${ovPct(count, total)}</b><div class="sector-line"><span style="width:${width}%"></span></div></div>`;
+    const badge = gap ? ' <small class="ov-gap">فجوة</small>' : "";
+    return `<div class="sector-item"><span>${safe(label)}${badge}</span><b>${ovNum(count)} · ${ovPct(count, total)}</b><div class="sector-line"><span style="width:${width}%"></span></div></div>`;
   }).join("") : '<div class="loading">ستظهر بيانات القطاعات عند توفر فرص مصنفة.</div>';
 }
 // Six calendar months from the current Riyadh month (zero months included), then the undated count.
@@ -546,7 +490,6 @@ async function renderOverviewMap() {
     if (!heroMap) heroMap = window.GeoMap.mount(mount, { variant: "hero", initialMode, arcAnchor: document.querySelector(".mh-head h1"), onReview: renderMapReview });
     await heroMap.ready;
     heroMap.setData(payload);
-    renderRailLocalities(heroMap.localities());
     const counts = payload.counts || {};
     $("mhUnmapped").textContent = `${ovNum(counts.unmapped || 0)} فرصة بدون موقع على الخريطة`;
     $("mhAttr").textContent = window.GeoMap.entity.alahsa.attribution;
@@ -571,7 +514,7 @@ async function loadDashboard() {
     // The detailed summary is a protected endpoint: visitors who are not signed in never request it.
     const exec = state.user ? await api("/api/executive").catch(() => null) : null;
     if (exec) {
-      renderOverviewHero(exec); renderOverviewPriority(exec); renderOverviewAssets(exec); renderOverviewNearest(exec);
+      renderOverviewHero(exec); renderOverviewAssets(exec); renderOverviewNearest(exec);
       renderDeadlineMonths(exec.months || [], exec.deadline_buckets?.undated || 0);
     } else {
       renderOverviewSignedOut(dashboard);

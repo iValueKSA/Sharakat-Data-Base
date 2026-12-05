@@ -25,13 +25,25 @@
   const BEACON_BEAM_PX = 190;           // the vertical light beam above the beacon
   const BEACON_HALF_PX = 84;            // half width of the beacon hit area (plateau and label)
   const GOLD = "#D4B07A";
-  // Locality names (display only). A tower is named from the source's own locality text when it matches this fixed
-  // list; otherwise from the nearest town centre in GAZETTEER (within GAZETTEER_MAX_KM); otherwise OTHER_LOCALITY.
-  // GAZETTEER is empty until the owner verifies town centres, so no record is placed by distance for now.
+  // Locality names (display only, no data is changed). A tower is named from the source's own locality text when it
+  // matches this fixed list; otherwise from the nearest town centre in GAZETTEER (within GAZETTEER_MAX_KM); otherwise
+  // OTHER_LOCALITY. The source's location field is almost always the governorate itself, so the centres do most of the work.
   const LOCALITY_NAMES = ["الهفوف", "المبرز", "المنيزلة", "العيون", "الروضة", "العمران", "الجفر", "العقير"];
   const OTHER_LOCALITY = "مواقع أخرى";
-  const GAZETTEER = [];                 // [{ name, lat, lon }]
-  const GAZETTEER_MAX_KM = 8;
+  // Town centres, WGS84. Each source is the one that gave the figure; a centre is a town-level point (about 1 km).
+  // Al Uyun (العيون), Al Oqair (العقير) and Al Jishah (الجشة) have no agreed centre in the sources checked, so they are absent.
+  const GAZETTEER = [
+    { name: "الهفوف", lat: 25.3647, lon: 49.5876, source: "gps-latitude-longitude.com and time-ok.com (25.3647, 49.5876)" },
+    { name: "المبرز", lat: 25.4077, lon: 49.5903, source: "geodatos.net and NGA GEOnet record 797939 (25.40768, 49.59028)" },
+    { name: "المنيزلة", lat: 25.3833, lon: 49.6667, source: "geodatos.net and gps-latitude-longitude.com (25.38333, 49.66667)" },
+    { name: "الجفر", lat: 25.3769, lon: 49.7236, source: "latitudelongitude.org (25.37694, 49.72361)" },
+    { name: "العمران", lat: 25.4218, lon: 49.7162, source: "wfy24.com geographic database (25.4218, 49.7162), single source" },
+  ];
+  // 12 km: the airport district ("المطار") lies about 10 to 12 km from the Hofuf centre; 6 km left 88% unnamed.
+  const GAZETTEER_MAX_KM = 12;
+  // District from the record's title (drill level only): the word after a district marker, up to two words.
+  const DISTRICT_MARKERS = new Set(["بحي", "حي", "بلده", "ضاحيه", "مخطط", "قريه"]);
+  const DISTRICT_STOP = new Set(["رقم", "موقع", "لموقع", "لنشاط", "تاجير", "تأجير", "اقامه", "مساحه", "تجمع", "مخيم", "عربه", "عربات", "دبابات", "الدبابات", "من", "نوع", "بين", "مدخل", "لأغراض", "لاغراض", "لاستخدام", "منطقه", "للنشاط", "تجاري", "سكني", "صناعي", "زراعي", "بيع", "في", "على", "تحت", "و", "الواجهات", "الشواطئ", "الساحات", "الميادين", "العربات", "المتنقلة", "كرفانات", "حناطير", "هوائية", "الاراضي", "الارض", "قطعه", "مجمع", "الخدمات", "المستودعات", "مشروع", "موقع"]);
   const PALETTE = {
     gold: "#D4B07A", goldSoft: "#E3C98A", teal: "#2FF0E2", tealDeep: "#28E0D6",
     plateTop: "#0E1C29", plateWall: "#15404A", plateDeep: "#09121B", survey: "#5FA9B4", ink: "#0B1420", text: "#EAFDFC",
@@ -175,6 +187,26 @@
       if (best && bestKm <= GAZETTEER_MAX_KM) return { name: best.name, method: "gazetteer" };
     }
     return { name: OTHER_LOCALITY, method: "other" };
+  }
+  // Light normalisation for titles: harakat and tatweel out, hamza forms to bare alef, ta marbuta to ha, alef maqsura to ya.
+  function normalizeTitle(text) {
+    return String(text || "").replace(/[ً-ٟـ]/g, "").replace(/[أإآ]/g, "ا")
+      .replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/[^\p{L}\p{N}_\s]/gu, " ").replace(/\s+/g, " ").trim();
+  }
+  // The district named in a title, or null. Two words at most after the first marker; a repeated word is skipped.
+  function districtOf(title) {
+    const words = normalizeTitle(title).split(" ");
+    for (let i = 0; i < words.length; i++) {
+      if (!DISTRICT_MARKERS.has(words[i])) continue;
+      const out = [];
+      for (const next of words.slice(i + 1)) {
+        if (DISTRICT_STOP.has(next) || DISTRICT_MARKERS.has(next) || /^\d+$/.test(next) || out.length === 2) break;
+        if (out[out.length - 1] === next) continue;
+        out.push(next);
+      }
+      return out.length ? out.join(" ") : null;
+    }
+    return null;
   }
 
   // ---------- geometry helpers ----------
@@ -626,7 +658,7 @@
       // Locality labels: only where they fit (greedy by count, no overlap).
       // Collision-aware: a label never overlaps another label or another count pill (its own pill is excluded).
       const nodeBoxes = shown.map(({ top, key }) => ({ key, x0: top.x - 16, x1: top.x + 16, y0: top.y - 16, y1: top.y + 16 }));
-      const boxes = [];
+      const boxes = [], placed = new Set();
       shown.slice().sort((a, b) => b.c.count - a.c.count).forEach(({ c, top, key }) => {
         // Tower label: "<locality> · <count>" (never the governorate name; see towerLabel).
         const text = `${towerLabel(c)} · ${c.count.toLocaleString("en-US-u-nu-latn")}`;
@@ -635,12 +667,15 @@
         const hit = o => x0 < o.x1 && x0 + w > o.x0 && y0 < o.y1 && y0 + 20 > o.y0;
         if (boxes.some(hit) || nodeBoxes.some(o => o.key !== key && hit(o))) return;
         boxes.push({ x0, x1: x0 + w, y0, y1: y0 + 20 });
+        placed.add(key);
         let el = labelEls.get(key);
         if (!el) { el = document.createElement("span"); el.className = "gm-label"; labelsLayer.appendChild(el); labelEls.set(key, el); }
         el.textContent = text;
         el.style.transform = `translate3d(${x0}px, ${y0}px, 0)`;
         liveLabels.add(key);
       });
+      // One label per tower: a tower that carries its pill hides its count bubble (the button stays clickable).
+      shown.forEach(({ key }) => { const node = nodeEls.get(key); if (node) node.classList.toggle("gm-node-labelled", placed.has(key)); });
       // Remove what is no longer shown.
       for (const [key, el] of nodeEls) if (!liveNodes.has(key)) { el.remove(); nodeEls.delete(key); }
       for (const [key, el] of labelEls) if (!liveLabels.has(key)) { el.remove(); labelEls.delete(key); }
@@ -670,6 +705,14 @@
         let best = OTHER_LOCALITY, bestCount = -1;
         byName.forEach((count, name) => { if (count > bestCount || (count === bestCount && name < best)) { best = name; bestCount = count; } });
         cluster.label = best;
+      }
+      // Drill level (after the first click): the dominant district named in the records' titles, else the locality above.
+      if (state.stack.length) {
+        const byDistrict = new Map();
+        cluster.members.forEach(member => { if (member.district) byDistrict.set(member.district, (byDistrict.get(member.district) || 0) + member.count); });
+        let best = null, bestCount = -1;
+        byDistrict.forEach((count, name) => { if (count > bestCount || (count === bestCount && name < best)) { best = name; bestCount = count; } });
+        if (best) return best;
       }
       return cluster.label;
     }
@@ -900,16 +943,21 @@
           x: xy.x, y: xy.y, count: p.count, ids: p.ids.slice(), title: p.title, sector: p.sector || "",
           tender: p.tender_count || 0, promo: p.promotional_count || 0,
           locations: new Map(p.location ? [[p.location, p.count]] : []),
-          locality: locality.name, localityMethod: locality.method,
+          locality: locality.name, localityMethod: locality.method, district: districtOf(p.title),
         };
       });
-      // Records per naming method, and records per locality name (the right-hand card reads these).
-      const methods = { source: 0, gazetteer: 0, other: 0 }, byName = new Map();
+      // Records per naming method, per locality and per district (drill labels and the report read these).
+      const methods = { source: 0, gazetteer: 0, other: 0 }, byName = new Map(), byDistrict = new Map();
+      let withDistrict = 0;
       state.items.forEach(item => {
         methods[item.localityMethod] += item.count;
         byName.set(item.locality, (byName.get(item.locality) || 0) + item.count);
+        if (item.district) { withDistrict += item.count; byDistrict.set(item.district, (byDistrict.get(item.district) || 0) + item.count); }
       });
-      state.localityStats = { methods, byName: [...byName.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)) };
+      state.localityStats = {
+        methods, byName: [...byName.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)),
+        districts: { withDistrict, distinct: byDistrict.size, byName: [...byDistrict.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)) },
+      };
       // null for visitors who are not admins: the review note stays hidden for them.
       state.review = Array.isArray(payload.review_points) ? payload.review_points : null;
       state.base = robustBounds(state.items);
@@ -940,6 +988,7 @@
       reset: resetView,
       // Records per naming method and per locality name (display only; used by the right-hand card).
       localities: () => state.localityStats,
+      districtOf,
       // Screen box of the active pin (the whole beacon), for the browser checks.
       beaconBox: () => beaconBox(projector(state.camera, state.width, state.height)),
       stats: () => ({ fps: state.fps, frames: state.frames, clusters: state.clusters.length, level: state.stack.length, scale: state.camera.scale, mode: state.mode, available: state.available }),

@@ -48,16 +48,18 @@ def test_asset_rows_carry_the_stored_labels_for_the_list_filter():
     assert all(item["name"] != "أخرى" for item in top)
 
 
-def test_sector_rule_is_top_five_plus_priority_plus_last_group():
-    assert "function overviewSectorRows" in APP_JS
-    assert '"sector:tourism", "السياحة"' in APP_JS and '"sector:culture", "الثقافة"' in APP_JS
-    assert '"قطاعات أخرى"' in APP_JS and "ranked.slice(0, 5)" in APP_JS
-    assert "أكبر خمسة قطاعات والقطاعات الأربعة ذات الأولوية" in INDEX
+def test_sector_rule_is_two_percent_plus_priority_plus_last_group():
+    """Owner decision (2026-12-05): named at 2% or more, the four priority sectors always, the rest in one folded row."""
+    SECTOR_ROWS = (ROOT / "app" / "static" / "sector-rows.js").read_text(encoding="utf-8")
+    assert "window.AHDA_sectorChartRows" in APP_JS and "function overviewSectorRows" not in APP_JS
+    assert '"sector:tourism": "السياحة"' in SECTOR_ROWS and '"sector:culture": "الثقافة"' in SECTOR_ROWS
+    assert '"قطاعات أخرى"' in SECTOR_ROWS and "const SECTOR_MIN_SHARE = 0.02;" in SECTOR_ROWS
+    assert "القطاعات التي تبلغ 2% من الفرص المتاحة فأكثر" in INDEX and "أكبر خمسة قطاعات" not in INDEX
 
 
-def test_zero_count_rows_have_no_fill_and_the_gap_tile_is_static():
+def test_zero_count_rows_have_no_fill_and_the_gap_badge_is_shown():
     assert "const width = count ? Math.max(4, share) : 0;" in APP_JS
-    assert "ov-tile-gap" in APP_JS and "فجوة: لا توجد فرص متاحة" in APP_JS
+    assert "فجوة" in APP_JS and "gap ? ' <small class=\"ov-gap\">فجوة</small>'" in APP_JS
 
 
 def test_source_kpi_states_healthy_of_enabled_and_the_note_counts_the_rest():
