@@ -255,7 +255,7 @@ function view(name, tab) {
   closeMobileSidebar();
   if (name === "opportunities") { if (active === "analysis") loadDataDashboard(); else loadOpportunities(); }
   if (name === "sources") { if (active === "log") loadJobs(); else loadSources(); }
-  if (name === "review") { if (active === "documents") window.loadDocumentReview?.(); else loadReview(); }
+  if (name === "review") { window.loadNewSourceReview?.(); if (active === "documents") window.loadDocumentReview?.(); else loadReview(); }
   if (name === "alerts") loadAlerts();
   if (name === "overview") loadDashboard();   // opening ?view=overview directly (or via an old link) must load the panels too
   if (name === "admin") loadAdmin();
@@ -544,7 +544,7 @@ const OPTION_LAST_LABELS = ["غير محدد", "أخرى", "غير مصنف"];
 function chipText(select) { return (select?.selectedOptions[0]?.textContent || "").replace(/\s*\([\d,.\s]+\)\s*$/, ""); }
 
 // Chips: one per active filter. A chip with a value clears only that filter when its × is pressed.
-const CHIP_CLEARABLE = ["sectorFilter","activityFilter","subActivityFilter","subsectorFilter","statusFilter","lifecycleFilter","archiveFilter","kindFilter","bookletFilter","ownerFilter","sourceFilter","typeFilter","investmentModelFilter","assetFacilityTypeFilter"];
+const CHIP_CLEARABLE = ["sectorFilter","activityFilter","subActivityFilter","subsectorFilter","statusFilter","lifecycleFilter","archiveFilter","kindFilter","bookletFilter","priceFilter","ownerFilter","sourceFilter","typeFilter","investmentModelFilter","assetFacilityTypeFilter"];
 const SECONDARY_FILTER_IDS = ["activityFilter","subActivityFilter","subsectorFilter","kindFilter","sourceFilter","bookletFilter","investmentModelFilter","assetFacilityTypeFilter","archiveFilter"];
 function renderActiveFilterChips(urlParams, groupedSectorActive) {
   const chips = [];
@@ -605,17 +605,18 @@ function fillStatusFilter() {
 // Static options (kind, booklet, archive) show their count and disappear when they match nothing.
 function applyStaticCounts(payload) {
   const admin = ["admin", "analyst"].includes(state.user?.role), counts = payload.option_counts || {};
-  const apply = (id, countFor) => {
+  const apply = (id, countFor, { keepZero = false } = {}) => {
     for (const option of $(id).options) {
       if (!option.value) continue;
       option.dataset.base ??= option.textContent.replace(/ \(.*\)$/, "");
       const count = countFor(option.value);
       option.textContent = count === undefined ? option.dataset.base : `${option.dataset.base} (${formatIntegerLatin(count)})`;
-      option.hidden = count !== undefined && count <= 0;
+      option.hidden = !keepZero && count !== undefined && count <= 0;
     }
   };
   apply("kindFilter", value => counts.kinds?.[value]);
   apply("bookletFilter", value => counts.booklets?.[value]);
+  apply("priceFilter", value => counts.prices?.[value], { keepZero: true });
   apply("archiveFilter", value => value === "" ? undefined : payload.archive_counts?.[value]);
   $("lifecycleFilter").closest(".filter-field")?.classList.toggle("filter-empty", !admin);
   $("relistedCount").textContent = payload.relisted_count ? `(${formatIntegerLatin(payload.relisted_count)})` : "";
@@ -624,7 +625,7 @@ function applyStaticCounts(payload) {
 // The analysis follows the list tab: the same controls, the same API parameters, the same archive view.
 const ANALYSIS_FILTERS = [["q", "searchInput"], ["sector", "sectorFilter"], ["activity", "activityFilter"], ["sub_activity", "subActivityFilter"],
   ["subsector", "subsectorFilter"], ["status", "statusFilter"], ["owner", "ownerFilter"], ["source", "sourceFilter"], ["opportunity_type", "typeFilter"],
-  ["investment_model", "investmentModelFilter"], ["asset_facility_type", "assetFacilityTypeFilter"], ["lifecycle", "lifecycleFilter"], ["archive", "archiveFilter"], ["kind", "kindFilter"], ["booklet", "bookletFilter"]];
+  ["investment_model", "investmentModelFilter"], ["asset_facility_type", "assetFacilityTypeFilter"], ["lifecycle", "lifecycleFilter"], ["archive", "archiveFilter"], ["kind", "kindFilter"], ["booklet", "bookletFilter"], ["price_class", "priceFilter"]];
 function readDashFilters() {
   const filters = {};
   for (const [key, id] of ANALYSIS_FILTERS) { const value = $(id)?.value; if (value && value !== aggregatedOtherSectorValue) filters[key] = value; }
@@ -729,6 +730,7 @@ async function loadOpportunities() {
       if (["recent", "archive"].includes(params.get("archive"))) $("archiveFilter").value = params.get("archive");
       if (params.has("kind") && [...$("kindFilter").options].some(option => option.value === params.get("kind"))) $("kindFilter").value = params.get("kind");
       if (params.has("booklet") && [...$("bookletFilter").options].some(option => option.value === params.get("booklet"))) $("bookletFilter").value = params.get("booklet");
+      if (params.has("price_class") && [...$("priceFilter").options].some(option => option.value === params.get("price_class"))) $("priceFilter").value = params.get("price_class");
       if (params.has("q")) $("searchInput").value = params.get("q");
       state.opportunityFiltersInitialized = true;
     }
@@ -736,7 +738,7 @@ async function loadOpportunities() {
     const sectorValue = $("sectorFilter").value === aggregatedOtherSectorValue ? "" : $("sectorFilter").value;
     const params = new URLSearchParams(location.search); state.sortBy = params.get("sort_by") || ""; state.sortOrder = params.get("sort_order") === "asc" ? "asc" : "desc";
     document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button=>{const active=button.dataset.sortKey===state.sortBy;button.textContent=button.dataset.sortLabel+(active?` ${state.sortOrder==="asc"?"↑":"↓"}`:"");button.toggleAttribute("aria-sort",active);if(active)button.setAttribute("aria-sort",state.sortOrder==="asc"?"ascending":"descending");});
-    const query = new URLSearchParams({ q: $("searchInput").value, sector: sectorValue, activity: $("activityFilter").value, sub_activity: $("subActivityFilter").value, subsector: $("subsectorFilter").value, status: $("statusFilter").value, owner: $("ownerFilter").value, source: $("sourceFilter").value, opportunity_type: $("typeFilter").value, investment_model: $("investmentModelFilter").value, asset_facility_type: $("assetFacilityTypeFilter").value, lifecycle: $("lifecycleFilter").value, archive: $("archiveFilter").value, kind: $("kindFilter").value, booklet: $("bookletFilter").value, limit: String(pageSize), offset: String(state.opportunityPage * pageSize) });
+    const query = new URLSearchParams({ q: $("searchInput").value, sector: sectorValue, activity: $("activityFilter").value, sub_activity: $("subActivityFilter").value, subsector: $("subsectorFilter").value, status: $("statusFilter").value, owner: $("ownerFilter").value, source: $("sourceFilter").value, opportunity_type: $("typeFilter").value, investment_model: $("investmentModelFilter").value, asset_facility_type: $("assetFacilityTypeFilter").value, lifecycle: $("lifecycleFilter").value, archive: $("archiveFilter").value, kind: $("kindFilter").value, booklet: $("bookletFilter").value, price_class: $("priceFilter").value, limit: String(pageSize), offset: String(state.opportunityPage * pageSize) });
     if ($("relistedFilter").checked) query.set("relisted", "1");
     if (state.sortBy) { query.set("sort_by", state.sortBy); query.set("sort_order", state.sortOrder); }
     if (state.tableGeo?.enabled) for (const [key, value] of Object.entries(state.tableGeo.read())) if (value) query.set(key, value);
@@ -758,7 +760,7 @@ async function loadOpportunities() {
       return `<article class="opportunity-card" role="listitem" data-opportunity-card="${safe(item.id)}">
         <div class="opportunity-sector-icon" aria-hidden="true">${sectorIconMarkup(item.sector)}</div>
         <div class="opportunity-card-main">
-          <header class="opportunity-card-heading"><div class="opportunity-card-title" data-column="opportunity"><h3>${title}</h3><small>${safe(item.reference || item.canonical_id || "—")}</small>${geographyStatusMarkup(item)}${kindBadgeMarkup(item)}${item.previously_listed ? '<span class="tag relist-badge">سبق طرحها</span>' : ""}${bookletBadgeMarkup(item.booklet)}</div><span class="tag opportunity-sector-tag" data-column="sector">${safe(sector)}</span></header>
+          <header class="opportunity-card-heading"><div class="opportunity-card-title" data-column="opportunity"><h3>${title}</h3><small>${safe(item.reference || item.canonical_id || "—")}</small>${geographyStatusMarkup(item)}${kindBadgeMarkup(item)}${item.previously_listed ? '<span class="tag relist-badge">سبق طرحها</span>' : ""}${bookletBadgeMarkup(item.booklet)}${opportunityPriceMarkup(item.booklet_price)}${rentMarkup(item.rent_per_m2)}</div><span class="tag opportunity-sector-tag" data-column="sector">${safe(sector)}</span></header>
           <div class="opportunity-card-fields">
             ${field("owner","الجهة المالكة",safe(item.owner ? ownerLabel(item.owner) : "—"))}
             ${field("activity","النشاط",safe(item.activity || "غير محدد"))}
@@ -820,6 +822,7 @@ async function loadSources(healthOnly = false) {
     document.querySelectorAll("[data-sync]").forEach(button => button.onclick = () => syncOne(button.dataset.sync, button));
     document.querySelectorAll("[data-toggle]").forEach(button => button.onclick = () => toggleSource(button));
     document.querySelectorAll("[data-interval]").forEach(button => button.onclick = () => changeSourceInterval(button)); applyRoleVisibility();
+    window.decorateSourceCards?.();
   } catch (error) { toast(error.message); }
 }
 
@@ -1141,6 +1144,30 @@ function bookletBadgeMarkup(booklet) {
   if (level === "PURCHASE_REQUIRED") return `<span class="booklet-badge booklet-badge-purchase" title="يلزم شراء كراسة الشروط والمواصفات من المصدر الرسمي">كراسة للشراء</span>`;
   return "";
 }
+// Booklet price (display attribute, derived from the source's price field). Free and paid never imply the access channel.
+// The amount is shown only when the backend returned it (verified currency); otherwise the class label alone.
+function bookletPriceActionLabel(price) { return price?.class === "PAID" ? "شراء الكراسة من منصة فرص" : "تنزيل الكراسة من منصة فرص"; }
+// Rent per square metre (TempRental): kept apart from the booklet price; the unit is not stated on the source.
+function rentMarkup(rent) {
+  if (!rent) return "";
+  return `<span class="booklet-badge booklet-price-rent">${safe(rent.display)}</span>`;
+}
+function opportunityPriceMarkup(price) {
+  if (!price) return "";
+  const url = safeExternalHref(price.official_page_url);
+  const kind = price.class === "PAID" ? "paid" : price.class === "FREE" ? "free" : "none";
+  const action = url && price.class !== "NO_BOOKLET" ? `<a class="booklet-price-action" href="${safe(url)}" target="_blank" rel="noopener noreferrer" data-price-action>${safe(bookletPriceActionLabel(price))}</a>` : "";
+  return `<span class="booklet-badge booklet-price-${kind}">${safe(price.display)}</span>${action}`;
+}
+function bookletPriceBlock(price, rent) {
+  if (!price && !rent) return "";
+  const url = price && price.class !== "NO_BOOKLET" ? safeExternalHref(price.official_page_url) : null;
+  const action = url ? `<a class="document-action document-action-primary" href="${safe(url)}" target="_blank" rel="noopener noreferrer">${safe(bookletPriceActionLabel(price))}</a>` : "";
+  const note = price && price.note ? `<p class="document-participation" role="note">${safe(price.note)}</p>` : "";
+  const booklet = price ? `<p class="document-price"><b>${safe(price.display)}</b></p>${note}${action}` : "";
+  const rentLine = rent ? `<p class="document-price"><b>${safe(rent.display)}</b></p>` : "";
+  return `<div class="booklet-price-block">${booklet}${rentLine}</div>`;
+}
 function documentFileFacts(document) {
   const type = String(document.file_content_type || "").toLowerCase();
   const label = type.includes("pdf") ? "PDF" : type.includes("officedocument") ? "Office" : type.includes("msword") ? "Word" : "";
@@ -1194,14 +1221,15 @@ function renderOpportunityDocuments(item) {
     const href = safeExternalHref(url);
     return href ? `<a class="document-action document-action-${kind}" href="${safe(href)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">${safe(label)}</a>` : "";
   };
-  if (!documents.length) return "";
+  const priceBlock = bookletPriceBlock(item.booklet_price, item.rent_per_m2);
+  if (!documents.length) return priceBlock ? `<section class="opportunity-documents" aria-label="قيمة الكراسة">${priceBlock}</section>` : "";
   const booklets = documents.filter(document => document.document_category === "TERMS_AND_CONDITIONS_BOOKLET" && ["DIRECT_DOWNLOAD", "PURCHASE_REQUIRED", "OFFICIAL_PAGE_ONLY"].includes(document.investor_access_level));
   const contracts = documents.filter(document => document.document_category === "DRAFT_CONTRACT" && document.investor_access_level === "DIRECT_DOWNLOAD");
   const others = documents.filter(document => !booklets.includes(document) && !contracts.includes(document));
   const cards = booklets.map(document => renderBookletDocument(document, externalLink)).join("")
     + contracts.map(document => renderContractDocument(document, externalLink)).join("")
     + legacyDocumentCards(others, externalLink);
-  return `<section class="opportunity-documents" aria-labelledby="opportunityDocumentsTitle"><header><div><span class="section-kicker">المستندات والمصادر</span><h3 id="opportunityDocumentsTitle">مستندات الفرصة الاستثمارية</h3></div></header><div class="opportunity-document-list">${cards}</div></section>`;
+  return `<section class="opportunity-documents" aria-labelledby="opportunityDocumentsTitle">${priceBlock}<header><div><span class="section-kicker">المستندات والمصادر</span><h3 id="opportunityDocumentsTitle">مستندات الفرصة الاستثمارية</h3></div></header><div class="opportunity-document-list">${cards}</div></section>`;
 }
 function legacyDocumentCards(documents, externalLink) {
   if (!documents.length) return "";
@@ -1269,7 +1297,7 @@ document.addEventListener("keydown", event => {
 $("searchInput").oninput = () => { state.opportunityPage = 0; clearTimeout(state.searchTimer); state.searchTimer = setTimeout(() => { updateOpportunityUrl(); loadOpportunities(); }, 250); };
 function updateOpportunityUrl() {
   const params = new URLSearchParams(); params.set("view", "opportunities");
-  for (const [key,id] of [["sector","sectorFilter"],["activity","activityFilter"],["sub_activity","subActivityFilter"],["subsector","subsectorFilter"],["status","statusFilter"],["lifecycle","lifecycleFilter"],["archive","archiveFilter"],["booklet","bookletFilter"],["owner","ownerFilter"],["source","sourceFilter"],["opportunity_type","typeFilter"],["investment_model","investmentModelFilter"],["asset_facility_type","assetFacilityTypeFilter"]]) {
+  for (const [key,id] of [["sector","sectorFilter"],["activity","activityFilter"],["sub_activity","subActivityFilter"],["subsector","subsectorFilter"],["status","statusFilter"],["lifecycle","lifecycleFilter"],["archive","archiveFilter"],["booklet","bookletFilter"],["price_class","priceFilter"],["owner","ownerFilter"],["source","sourceFilter"],["opportunity_type","typeFilter"],["investment_model","investmentModelFilter"],["asset_facility_type","assetFacilityTypeFilter"]]) {
     const value = $(id).value;
     if (key === "sector" && value === aggregatedOtherSectorValue) {
       const grouped = new URLSearchParams(location.search).get("sector_values"); if (grouped) params.set("sector_values", grouped);
@@ -1283,7 +1311,7 @@ function updateOpportunityUrl() {
   const q = $("searchInput").value; if (q) params.set("q",q);
   history.replaceState(null,"",`${location.pathname}?${params.toString()}`);
 }
-["sectorFilter","activityFilter","subActivityFilter","subsectorFilter","statusFilter","lifecycleFilter","archiveFilter","kindFilter","bookletFilter","relistedFilter","ownerFilter","sourceFilter","typeFilter","investmentModelFilter","assetFacilityTypeFilter"].forEach(id => $(id).addEventListener("change", () => { state.opportunityPage = 0; updateOpportunityUrl(); loadOpportunities(); }));
+["sectorFilter","activityFilter","subActivityFilter","subsectorFilter","statusFilter","lifecycleFilter","archiveFilter","kindFilter","bookletFilter","priceFilter","relistedFilter","ownerFilter","sourceFilter","typeFilter","investmentModelFilter","assetFacilityTypeFilter"].forEach(id => $(id).addEventListener("change", () => { state.opportunityPage = 0; updateOpportunityUrl(); loadOpportunities(); }));
 document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button => button.addEventListener("click", () => {
   const key=button.dataset.sortKey;
   state.sortOrder=state.sortBy===key?(state.sortOrder==="asc"?"desc":"asc"):"asc";
@@ -1295,7 +1323,7 @@ document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button 
 }));
 $("previousPage").onclick = () => { if (state.opportunityPage > 0) { state.opportunityPage--; loadOpportunities(); } };
 $("nextPage").onclick = () => { state.opportunityPage++; loadOpportunities(); };
-$("resetFilters").onclick = async () => { $("searchInput").value = ""; $("relistedFilter").checked = false; for (const id of ["sectorFilter","activityFilter","subActivityFilter","subsectorFilter","statusFilter","lifecycleFilter","archiveFilter","kindFilter","bookletFilter","ownerFilter","sourceFilter","typeFilter","investmentModelFilter","assetFacilityTypeFilter"]) $(id).value = ""; if (state.tableGeo?.enabled) await state.tableGeo.reset(); state.sortBy="";state.sortOrder="desc";document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button=>button.textContent=button.dataset.sortLabel);document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button=>button.removeAttribute("aria-sort"));state.opportunityPage = 0; state.opportunityFiltersInitialized = true; history.replaceState(null,"",`${location.pathname}?view=opportunities`); loadOpportunities(); };
+$("resetFilters").onclick = async () => { $("searchInput").value = ""; $("relistedFilter").checked = false; for (const id of ["sectorFilter","activityFilter","subActivityFilter","subsectorFilter","statusFilter","lifecycleFilter","archiveFilter","kindFilter","bookletFilter","priceFilter","ownerFilter","sourceFilter","typeFilter","investmentModelFilter","assetFacilityTypeFilter"]) $(id).value = ""; if (state.tableGeo?.enabled) await state.tableGeo.reset(); state.sortBy="";state.sortOrder="desc";document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button=>button.textContent=button.dataset.sortLabel);document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button=>button.removeAttribute("aria-sort"));state.opportunityPage = 0; state.opportunityFiltersInitialized = true; history.replaceState(null,"",`${location.pathname}?view=opportunities`); loadOpportunities(); };
 $("alertStatus").onchange = loadAlerts; $("adminRefresh").onclick = loadAdmin;
 $("dqRunNow").onclick = async () => { const button=$("dqRunNow");button.disabled=true;button.textContent="جارٍ الفحص…";try{await api("/api/admin/data-quality/run?scope=full",{method:"POST"});toast("اكتمل فحص جودة البيانات");await loadAdmin();}catch(error){toast(error.message);}finally{button.disabled=false;button.textContent="تشغيل فحص كامل";} };
 document.querySelectorAll("[data-operation]").forEach(button => button.onclick = async () => { const action = button.dataset.operation; if (!window.confirm(action === "pause-schedules" ? "إيقاف جداول المزامنة لجميع المصادر؟" : "استئناف جداول المزامنة لجميع المصادر؟")) return; try { await api(`/api/admin/operations/${action}`, { method: "POST" }); toast("تم تحديث حالة الجداول"); loadAdmin(); } catch (error) { toast(error.message); } });

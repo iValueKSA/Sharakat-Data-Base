@@ -87,6 +87,7 @@ const AHDA_LABEL_MAPS = {
     "AUTHENTICATED_SOURCE_REQUIRED": "يتطلب تسجيل دخول",
     "PARTIAL_OFFICIAL_COVERAGE": "تغطية رسمية جزئية",
     "PUBLIC_COMPLETE_FOR_ENUMERATED_PIPELINE": "مكتملة لقائمة المشروعات المعلنة",
+    "NEEDS_SETUP": "بحاجة لإعداد",
     "UNKNOWN_COVERAGE": "غير محددة"
   },
   "source_type": {

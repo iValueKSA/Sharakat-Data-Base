@@ -2881,6 +2881,10 @@ ADAPTERS = {"furas":FurasAdapter, "alahsa-opportunities":AlAhsaOpportunitiesAdap
     "kfu":KfuAdapter,"modon":ModonAdapter,"ncp":NcpAdapter,"nhc":NhcAdapter,"pif":PifPrivateSectorAdapter,"mwan":MwanAdapter,
     "rcjy-investment-opportunities":RcjyAdapter,"rcu-investment-opportunities":RcuAdapter,"taadeen-mining-bids":TaadeenAdapter}
 
+# New online sources (feature/new-sources): ZATCA Elan, Umm Al-Qura watchlist, probe-only entries.
+from .new_source_adapters import NEW_ADAPTERS as _NEW_ADAPTERS  # noqa: E402
+ADAPTERS.update(_NEW_ADAPTERS)
+
 def _opportunity_type_from_source(raw: RawOpportunity):
     payload=raw.raw or {}
     attributes=payload.get("attributes") or {}

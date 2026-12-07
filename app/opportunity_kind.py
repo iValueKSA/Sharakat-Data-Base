@@ -37,7 +37,7 @@ UNDATED_TEXT = "الموعد غير محدد"
 UNVERIFIED_DEADLINE_TEXT = "الموعد غير محدد — قيد التحقق"
 
 # --- the per-source configuration (source_key -> kind family)
-TENDER_SOURCES = ("furas", "alahsa-opportunities", "kfu")
+TENDER_SOURCES = ("furas", "alahsa-opportunities", "kfu", "zatca-elan", "umm-al-qura-watchlist")
 PROMOTION_SOURCES = ("invest-saudi", "ahda")
 SOURCE_KIND_CONFIG = {**{key: "tender" for key in TENDER_SOURCES}, **{key: "promotion" for key in PROMOTION_SOURCES}}
 

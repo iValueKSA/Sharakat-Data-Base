@@ -10,7 +10,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app import main
+from app import archive_rule, main
 from app.models import Base, Opportunity, Source, SourceOpportunity
 
 NOW = datetime(2026, 12, 3, 9, 0, tzinfo=timezone.utc)
@@ -115,6 +115,10 @@ def test_dashboard_kpi_and_list_total_agree(world):
 
 def test_admin_conflict_list_shows_past_open_status_without_a_source_and_the_malformed_deadline(world, monkeypatch):
     monkeypatch.setattr(main, "admin_auth", lambda token: None)
+    # The fixture stamps the source's sync with the wall clock. The admin list evaluates source currency at noon UTC of
+    # today, which is earlier than the wall clock before noon UTC and made that sync look stale (time-of-day failure).
+    # Measure the rule from the same wall clock the fixture uses, so the result does not depend on the time of day.
+    monkeypatch.setattr(archive_rule, "_rule_now", lambda today: datetime.now(timezone.utc))
     body = world.get("/api/admin/deadline-conflicts").json()
     passed = {item["canonical_id"] for item in body["passed_deadline_open_status"]["items"]}
     assert "PAST-NO-SOURCE" in passed

@@ -17,12 +17,17 @@ SCOPED_BY_DESIGN = {
     "ahda": "هيئة تطوير الأحساء",
     "kfu": "جامعة الملك فيصل (الأحساء)",
     "invest-saudi": "مصدر وطني يُصفّى على نطاق الأحساء",
+    "zatca-elan": "منافسات هيئة الزكاة والضريبة والجمارك في منافذ الأحساء",
+    "umm-al-qura-watchlist": "إعلانات أم القرى لجهات مختارة تخص الأحساء",
 }
 
 
 # Scheduled syncs run only for the in-scope sources (owner decision). One place: change this tuple to change the
 # schedule. Other sources stay in the database, with their data and their history; they are just not scheduled.
-SCHEDULED_SOURCE_KEYS = ("furas", "alahsa-opportunities", "ahda", "invest-saudi", "kfu", "ncp")
+SCHEDULED_SOURCE_KEYS = ("furas", "alahsa-opportunities", "ahda", "invest-saudi", "kfu", "ncp",
+                         "zatca-elan", "umm-al-qura-watchlist",
+                         "health-cluster-alahsa", "ksau-hs-alahsa", "national-guard-alahsa", "chamber-alahsa",
+                         "chamber-eastern", "sar-railways", "ncvc-alahsa")
 
 
 def scheduled_in_scope(source_key: str) -> bool:

@@ -45,7 +45,7 @@ KNOWN = {
                       "WARNING", "PARSER_BROKEN", "RECONCILIATION_GUARD_WARNING"},
     "coverage": {"COMPLETE_FOR_DEFINED_SCOPE", "COMPLETE_PUBLIC_SOURCE", "PUBLIC_COVERAGE_LIMITED", "PRIVATE_API_REQUIRED",
                  "AUTHENTICATED_SOURCE_REQUIRED", "PARTIAL_OFFICIAL_COVERAGE", "PUBLIC_COMPLETE_FOR_ENUMERATED_PIPELINE",
-                 "UNKNOWN_COVERAGE"},
+                 "NEEDS_SETUP", "UNKNOWN_COVERAGE"},
     "source_type": {source["source_type"] for source in DEFAULT_SOURCES} | {"official_public_mining_bid_catalog"},
     "operational_type": _code_values(r'"([A-H]\.[A-Z_]+)"', "source_freshness.py", "service.py", "data_quality.py", "tasks.py"),
     "freshness": {"FRESH", "AGING", "STALE", "UNKNOWN", "STATIC_OK", "LIMITED_SOURCE_OK", "MANUAL_REVIEW_DUE"},

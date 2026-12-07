@@ -836,3 +836,26 @@ class OpportunityAuthoritySector(Base):
     reason: Mapped[str] = mapped_column(Text, default="")
     classifier_version: Mapped[str] = mapped_column(String(40))
     decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class SourceReviewItem(Base):
+    """Review before publish (new online sources): a record that would create a NEW Master waits here.
+
+    Nothing public is created until an admin approves it. One row per (source, external id); the state moves in place.
+    """
+    __tablename__ = "source_review_items"
+    __table_args__ = (UniqueConstraint("source_id", "external_id", name="uq_source_review_item_external"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), index=True)
+    source_key: Mapped[str] = mapped_column(String(80))
+    external_id: Mapped[str] = mapped_column(String(300))
+    status: Mapped[str] = mapped_column(String(20), default="PENDING", index=True)
+    reason_code: Mapped[str] = mapped_column(String(80))
+    title: Mapped[str] = mapped_column(String(500))
+    payload_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decided_by: Mapped[str | None] = mapped_column(String(120))
+    decision_reason: Mapped[str | None] = mapped_column(Text)
+    master_id: Mapped[int | None] = mapped_column(ForeignKey("opportunities.id", ondelete="SET NULL"))

@@ -774,6 +774,12 @@
         const bookletLine = bookletDoc
           ? `<p class="gm-booklet"><span>الكراسة:</span> <a class="gm-link" href="${escapeAttr(bookletDoc.link_url)}" target="_blank" rel="noopener noreferrer">منشورة</a></p>`
           : `<p class="gm-booklet"><span>الكراسة:</span> غير منشورة</p>`;
+        const priceInfo = data.booklet_price;
+        const rentInfo = data.rent_per_m2;
+        const rentLine = rentInfo ? `<p class="gm-booklet">${escapeHtml(rentInfo.display)}</p>` : "";
+        const priceLine = priceInfo
+          ? `<p class="gm-booklet">${escapeHtml(priceInfo.display)}${priceInfo.official_page_url && priceInfo.class !== "NO_BOOKLET" ? ` <a class="gm-link" href="${escapeAttr(priceInfo.official_page_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(priceInfo.class === "PAID" ? "شراء من منصة فرص" : "تنزيل من منصة فرص")}</a>` : ""}</p>`
+          : "";
         openCard(node, `<header><span class="gm-kind">${escapeHtml(kind)}</span></header>
           <h3>${escapeHtml(data.title || item.title || "فرصة")}</h3>
           <dl class="gm-facts">
@@ -783,6 +789,7 @@
             <div><dt>الموعد</dt><dd>${escapeHtml(deadline)}</dd></div>
           </dl>
           ${bookletLine}
+          ${priceLine}${rentLine}
           <div class="gm-actions"><a class="gm-cta" href="?view=opportunities&id=${id}">عرض الفرصة</a></div>`);
       } catch (error) {
         if (state.card && state.card.c === c) openCard(node, fallback);

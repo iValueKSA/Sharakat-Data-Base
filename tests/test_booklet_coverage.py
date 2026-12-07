@@ -802,7 +802,7 @@ def test_frontend_renders_three_booklet_states_and_list_controls():
     assert 'if (!documents.length) return "";' in js                     # hidden when nothing is published
     for state in ("DIRECT_DOWNLOAD", "PURCHASE_REQUIRED", "OFFICIAL_PAGE_ONLY"):
         assert state in js
-    assert re.search(r'id="bookletFilter"[^>]*>.*?فرص لها كراسة.*?تحميل مباشر.*?تتطلب الشراء.*?صفحة رسمية', html, re.S)
+    assert re.search(r'id="bookletFilter"[^>]*>.*?كراسة منشورة: الكل.*?كراسة منشورة: تحميل مباشر.*?كراسة منشورة: تتطلب الشراء.*?كراسة منشورة: صفحة رسمية', html, re.S)
     assert 'booklet: $("bookletFilter").value' in js
     for rule in (".booklet-badge-direct", ".booklet-badge-purchase", ".document-level-badge"):
         assert rule in css
