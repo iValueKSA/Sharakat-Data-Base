@@ -114,7 +114,7 @@ def nav_strip(current: str | None) -> str:
     return f'<nav class="nav-strip" aria-label="التنقل">{"".join(items)}</nav>'
 
 
-def _table(rows, *, show_kind=True, prefix="", current=None) -> str:
+def _table(rows, *, show_kind=True, prefix="", current=None, show_price=False) -> str:
     if not rows:
         return f'{nav_strip(current)}<p class="empty">لا توجد فرص ضمن هذا القسم.</p>'
     body = []
@@ -128,17 +128,20 @@ def _table(rows, *, show_kind=True, prefix="", current=None) -> str:
         booklet = (f'<a class="ext" href="{_e(r["booklet"])}">عرض الكراسة</a>' if r.get("booklet")
                    else '<span class="muted">غير منشورة</span>')
         kind = f"<td>{_e(r['kind'])}</td>" if show_kind else ""
+        price = f"<td>{_e(r.get('booklet_price') or '—')}</td>" if show_price else ""
         body.append(f'<tr id="{prefix}opp-{r["id"]}"><td class="t-title"><span>{title_html}</span></td>'
                     f'<td>{_e(r["owner"])}</td>{kind}<td>{deadline}</td><td>{_e(r.get("reference") or "—")}</td>'
-                    f'<td>{booklet}</td></tr>')
+                    f'<td>{booklet}</td>{price}</tr>')
     head_kind = "<th>نوع الفرصة</th>" if show_kind else ""
     widths = [38, 17, 8, 13, 14, 10] if show_kind else [44, 20, 14, 13, 9]
+    if show_price:
+        widths = [36, 16, 13, 11, 8, 16]
     cols = "".join(f'<col style="width:{w}%">' for w in widths)
     # The navigation strip is the first row of the table head, so it repeats on every page the table continues to.
     return ('<table class="opps"><colgroup>' + cols + '</colgroup><thead>'
             f'<tr class="nav-row"><th colspan="{len(widths)}">{nav_strip(current)}</th></tr>'
             '<tr><th>عنوان الفرصة</th><th>الجهة المالكة</th>'
-            f'{head_kind}<th>آخر موعد للتقديم</th><th>الرقم المرجعي</th><th>الكراسة</th></tr></thead>'
+            f'{head_kind}<th>آخر موعد للتقديم</th><th>الرقم المرجعي</th><th>الكراسة</th>{"<th>قيمة الكراسة</th>" if show_price else ""}</tr></thead>'
             f'<tbody>{"".join(body)}</tbody></table>')
 
 
@@ -258,13 +261,13 @@ def page_dashboard(s, meta, logo) -> str:
 
 
 # ---------------------------------------------------------------- detail pages
-def _detail(section_id, title, kpis, rows, *, note="", show_kind=True) -> str:
+def _detail(section_id, title, kpis, rows, *, note="", show_kind=True, show_price=False) -> str:
     cells = "".join(f'<div class="kpi-mini"><span>{_e(k)}</span><b>{v}</b></div>' for k, v in kpis)
     return (f'<section class="page detail" id="{section_id}">'
             f'<header class="band detail-head"><h1>{_e(title)}</h1>'
             f'<a class="back" href="#dashboard">← العودة للوحة</a></header>'
             f'<div class="kpi-strip">{cells}</div>{note}'
-            f'{_table(rows, show_kind=show_kind, prefix=section_id + "-", current=section_id)}</section>')
+            f'{_table(rows, show_kind=show_kind, prefix=section_id + "-", current=section_id, show_price=show_price)}</section>')
 
 
 def detail_pages(rows, summary_all) -> list[str]:
@@ -288,7 +291,7 @@ def detail_pages(rows, summary_all) -> list[str]:
     booklets = _sorted_by_deadline([r for r in rows if r["booklet"]])
     pages.append(_detail("booklets", "لها كراسة منشورة",
                          [("عدد الفرص", _num(len(booklets))), ("النسبة من المتاحة", _pct(share_pct(len(booklets), available)))],
-                         booklets))
+                         booklets, show_price=True))
     opened = _sorted_by_deadline([r for r in rows if r["kind"] == KIND_LABELS["open"]])
     pages.append(_detail("open", "فرص ترويجية",
                          [("عدد الفرص", _num(len(opened))), ("النسبة من المتاحة", _pct(share_pct(len(opened), available)))],

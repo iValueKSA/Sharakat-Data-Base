@@ -178,9 +178,13 @@ def test_review_step_refuses_only_while_another_sync_is_writing():
 
 
 # ---------------------------------------------------------------- scheduled scope
-def test_scheduled_scope_is_exactly_the_six_in_scope_sources():
+def test_scheduled_scope_is_the_in_scope_sources_and_the_new_online_sources():
     from app.source_scope import SCHEDULED_SOURCE_KEYS, scheduled_in_scope
-    assert set(SCHEDULED_SOURCE_KEYS) == {"furas", "alahsa-opportunities", "ahda", "invest-saudi", "kfu", "ncp"}
+    # Owner decision (feature/new-sources): the two public online sources and the seven probe-only entries are
+    # scheduled daily, serially. The six original sources are unchanged.
+    assert set(SCHEDULED_SOURCE_KEYS) == {"furas", "alahsa-opportunities", "ahda", "invest-saudi", "kfu", "ncp",
+        "zatca-elan", "umm-al-qura-watchlist", "health-cluster-alahsa", "ksau-hs-alahsa", "national-guard-alahsa",
+        "chamber-alahsa", "chamber-eastern", "sar-railways", "ncvc-alahsa"}
     assert scheduled_in_scope("modon") is False and scheduled_in_scope("ncp") is True
 
 

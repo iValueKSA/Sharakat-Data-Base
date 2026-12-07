@@ -63,6 +63,7 @@ def _deadline_range_conditions(after, before):
 from .deadline_distribution import ACTIVE_OPPORTUNITY_STATUSES, DEADLINE_BUCKETS, classify_deadline_population
 from .source_links import resolve_preferred_source_link, resolve_source_link
 from .documents import BOOKLET_FILTERS, document_json, investor_level_sql, not_superseded_sql, official_source_pages
+from .booklet_price import FREE, PAID, NO_BOOKLET, UNKNOWN, PRICE_CLASS_LABELS_AR, price_by_master, public_price_for, public_rent_for
 from .models import OpportunityDocumentVerification
 from .models import DocumentCandidate, DocumentCollectionRun, DocumentVerificationEvent
 from .document_collection.config import feature_flags as document_collection_feature_flags
@@ -728,7 +729,7 @@ def _archive_basis():
     return {"archive_view":view,"count_basis":ARCHIVE_VIEW_LABELS[view]}
 
 
-def _opportunity_filter_conditions(db, *, q="", sector="", activity="", sub_activity="", status="", owner="", source="", location="", opportunity_type="", investment_model="", asset_facility_type="", subsector="", lifecycle="", country_id="", region_id="", governorate_id="", city_id="", geographic_scope="", kind="", booklet="", relisted="", status_scope_all=False):
+def _opportunity_filter_conditions(db, *, q="", sector="", activity="", sub_activity="", status="", owner="", source="", location="", opportunity_type="", investment_model="", asset_facility_type="", subsector="", lifecycle="", country_id="", region_id="", governorate_id="", city_id="", geographic_scope="", kind="", booklet="", price_class="", relisted="", status_scope_all=False):
     # status_scope_all: an admin/analyst status group (منتهية, أزيلت، ...) is listed across archive views.
     conditions=[Opportunity.merged_into_id.is_(None),(sql_true() if status_scope_all else _archive_visibility_condition())]
     if geographic_scope:
@@ -783,6 +784,8 @@ def _opportunity_filter_conditions(db, *, q="", sector="", activity="", sub_acti
     if booklet:
         if booklet not in BOOKLET_FILTERS: raise HTTPException(422,"قيمة مرشح الكراسة غير صالحة")
         conditions.append(Opportunity.id.in_(_published_booklet_opportunities(BOOKLET_FILTERS[booklet])))
+    if price_class:
+        conditions.append(_price_class_condition(db, price_class))
     return conditions
 
 
@@ -1142,6 +1145,60 @@ def document_collection_run(run_id:int,x_admin_token:str|None=Header(default=Non
             "summary":run.summary_json,"error_summary":run.error_summary,
             "started_at":dt(run.started_at),"finished_at":dt(run.finished_at)}
 
+
+@app.get("/api/admin/source-review-items")
+def list_source_review_items(status:str="PENDING",limit:int=100,x_admin_token:str|None=Header(default=None)):
+    """Review before publish: staged records of the new online sources (nothing here is public)."""
+    review_write_auth(x_admin_token)
+    from .models import SourceReviewItem
+    from .new_sources import REVIEW_SOURCE_KEYS, auto_publish_enabled
+    with SessionLocal() as db:
+        rows=db.scalars(select(SourceReviewItem).where(SourceReviewItem.status==status.upper())
+                        .order_by(SourceReviewItem.first_seen_at.desc()).limit(max(1,min(limit,500)))).all()
+        return {"status":status.upper(),
+            "auto_publish":{key:auto_publish_enabled(db,key) for key in REVIEW_SOURCE_KEYS},
+            "items":[{"id":row.id,"source_key":row.source_key,"external_id":row.external_id,
+            "title":row.title,"reason_code":row.reason_code,"status":row.status,"url":(row.payload_json or {}).get("url"),
+            "owner":(row.payload_json or {}).get("owner"),"location":(row.payload_json or {}).get("location"),
+            "deadline":(row.payload_json or {}).get("deadline"),
+            "first_seen_at":row.first_seen_at.isoformat() if row.first_seen_at else None,"master_id":row.master_id} for row in rows]}
+
+class SourceReviewApprovePayload(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    reason:str|None=Field(default=None,max_length=1000)
+
+@app.post("/api/admin/source-review-items/{item_id}/approve")
+def approve_source_review_item(item_id:int,payload:SourceReviewApprovePayload,x_admin_token:str|None=Header(default=None)):
+    identity=review_write_auth(x_admin_token)
+    from .new_sources import approve_review_item
+    with SessionLocal() as db:
+        try:
+            return approve_review_item(db,item_id,actor_id=(identity or {}).get("id"),
+                actor_role=(identity or {}).get("role","admin_token"),reason=(payload.reason or None))
+        except LookupError as exc:raise HTTPException(404,str(exc)) from exc
+        except ValueError as exc:raise HTTPException(409,str(exc)) from exc
+
+@app.post("/api/admin/source-review-items/{item_id}/reject")
+def reject_source_review_item(item_id:int,payload:DocumentCandidateReviewPayload,x_admin_token:str|None=Header(default=None)):
+    identity=review_write_auth(x_admin_token)
+    from .new_sources import reject_review_item
+    with SessionLocal() as db:
+        try:
+            return reject_review_item(db,item_id,actor_id=(identity or {}).get("id"),
+                actor_role=(identity or {}).get("role","admin_token"),reason=payload.reason or "")
+        except LookupError as exc:raise HTTPException(404,str(exc)) from exc
+        except ValueError as exc:raise HTTPException(409,str(exc)) from exc
+
+@app.post("/api/admin/source-auto-publish/{source_key}")
+def set_source_auto_publish(source_key:str,enabled:bool,x_admin_token:str|None=Header(default=None)):
+    """The admin switch 'نشر تلقائي' per source. Off (default) keeps review before publish for new Masters."""
+    review_write_auth(x_admin_token)
+    from .new_sources import set_auto_publish
+    with SessionLocal() as db:
+        try:
+            set_auto_publish(db,source_key,enabled)
+        except ValueError as exc:raise HTTPException(400,str(exc)) from exc
+    return {"source_key":source_key,"auto_publish":enabled}
 
 @app.post("/api/admin/document-collection/candidates/{candidate_id}/approve")
 def approve_document_collection_candidate(candidate_id:int,payload:DocumentCandidateReviewPayload,
@@ -1753,7 +1810,7 @@ def last_update_status():
         return {"last_successful_sync":value.isoformat() if value else None,"scope":"enabled_sources"}
 
 @app.get("/api/data-dashboard")
-def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activity:str="",sub_activity:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str=""):
+def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activity:str="",sub_activity:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",price_class:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str=""):
     """Return SQL-aggregated executive analytics over non-merged Master Opportunities."""
     now=datetime.now(timezone.utc)
     period_start=_period_start(period)
@@ -1763,14 +1820,14 @@ def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activit
     today=local_today()
     today_iso=today.isoformat()
     with SessionLocal() as db:
-        conditions.extend(_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,owner=owner,source=source,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)[1:])
+        conditions.extend(_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,owner=owner,source=source,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,price_class=price_class,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)[1:])
         master_ids=select(Opportunity.id).where(*conditions)
         global_total=db.scalar(select(func.count(Opportunity.id)).where(Opportunity.merged_into_id.is_(None),_archive_visibility_condition())) or 0
         total=db.scalar(select(func.count(Opportunity.id)).where(*conditions)) or 0
         active=db.scalar(select(func.count(Opportunity.id)).where(*conditions,_available())) or 0
         # Historical = non-merged Masters in a historical status. The default current-view scope would hide them all,
         # so this count uses the same filters without that scope (the same definition as /api/filters historical_count).
-        historical_conditions=[Opportunity.merged_into_id.is_(None),*_opportunity_filter_conditions(db,status_scope_all=True,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,owner=owner,source=source,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)[1:]]
+        historical_conditions=[Opportunity.merged_into_id.is_(None),*_opportunity_filter_conditions(db,status_scope_all=True,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,owner=owner,source=source,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,price_class=price_class,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)[1:]]
         if period_start: historical_conditions.append(Opportunity.first_seen_at>=period_start)
         historical=db.scalar(select(func.count(Opportunity.id)).where(*historical_conditions,Opportunity.status.in_(HISTORICAL_STATUSES))) or 0
         recent_start=now-timedelta(days=30)
@@ -1897,7 +1954,7 @@ def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activit
             "completeness":completeness,"area_by_sector":area_by_sector,"latest_source_update":last_update.isoformat() if last_update else None}
 
 @app.get("/api/opportunities")
-def opportunities(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str="",sort_by:str="",sort_order:str="desc",booklet:str="",relisted:str="",limit:int=Query(50,ge=1,le=500),offset:int=Query(0,ge=0)):
+def opportunities(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str="",sort_by:str="",sort_order:str="desc",booklet:str="",price_class:str="",relisted:str="",limit:int=Query(50,ge=1,le=500),offset:int=Query(0,ge=0)):
     if booklet and booklet not in BOOKLET_FILTERS:
         raise HTTPException(422,"قيمة مرشح الكراسة غير صالحة")
     with SessionLocal() as db:
@@ -1906,7 +1963,7 @@ def opportunities(q:str="",sector:str="",sector_values:str="",activity:str="",su
         _role=(request_context.get().get("user") or {}).get("role")
         _scope_all=bool(status) and status in ADMIN_ONLY_GROUPS and _role in ("admin","analyst")
         if relisted not in ("", "1"): raise HTTPException(422,"قيمة مرشح سبق طرحها غير صالحة")
-        filters=_opportunity_filter_conditions(db,status_scope_all=_scope_all,relisted=relisted,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,owner=owner,source=source,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
+        filters=_opportunity_filter_conditions(db,status_scope_all=_scope_all,relisted=relisted,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,owner=owner,source=source,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,price_class=price_class,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
         if deadline_status: filters.extend(_deadline_status_conditions(db,deadline_status))
         if sector_values: filters.append(_sector_values_filter_condition(db,sector_values))
         period_start=_period_start(period)
@@ -1945,11 +2002,14 @@ def opportunities(q:str="",sector:str="",sector_values:str="",activity:str="",su
         pending=_pending_location_reviews_by_master(db,row_ids)
         source_locations=_source_location_values_by_master(db,row_ids)
         booklets=_booklet_summary_by_master(db,row_ids)
+        prices=_price_by_master(db,row_ids)
         relisted_ids=set(db.scalars(select(OpportunityRelisting.new_master_id).where(OpportunityRelisting.new_master_id.in_(row_ids))).all()) if row_ids else set()
         items=[]
         for row in rows:
             item=opp_json(row,_opportunity_geography(db,row,pending,source_locations))
             item["booklet"]=booklets.get(row.id)
+            item["booklet_price"]=_public_price_for(prices.get(row.id))
+            item["rent_per_m2"]=public_rent_for(prices.get(row.id))
             item["previously_listed"]=row.id in relisted_ids
             items.append(item if requester_sees_internal_detail() else investor_opportunity(item))
         return {"items":items,"total":count,"limit":limit,"offset":offset,**_archive_basis()}
@@ -1969,6 +2029,30 @@ def _published_booklet_opportunities(level:str|None):
     query=select(booklets.c.opportunity_id).where(booklets.c.level.is_not(None))
     return query.where(booklets.c.level==level) if level else query
 
+PRICE_FILTERS = {"free": FREE, "paid": PAID, "no_booklet": NO_BOOKLET, "unknown": UNKNOWN}
+
+def _price_by_master(db, master_ids=None) -> dict[int, dict]:
+    return price_by_master(db, master_ids)
+
+def _public_price_for(price: dict | None) -> dict | None:
+    return public_price_for(price)
+
+def _price_class_condition(db, price_class: str):
+    if price_class not in PRICE_FILTERS: raise HTTPException(422,"قيمة مرشح قيمة الكراسة غير صالحة")
+    prices = _price_by_master(db)
+    if PRICE_FILTERS[price_class] == UNKNOWN:
+        return Opportunity.id.not_in([mid for mid, p in prices.items() if p["class"] in (FREE, PAID, NO_BOOKLET)])
+    return Opportunity.id.in_([mid for mid, p in prices.items() if p["class"] == PRICE_FILTERS[price_class]])
+
+def _price_option_counts(db) -> dict:
+    """Counts per price option over the displayed Masters, so each count equals its list total."""
+    prices = _price_by_master(db)
+    available = db.scalars(select(Opportunity.id).where(Opportunity.merged_into_id.is_(None), _available())).all()
+    counts = {"free": 0, "paid": 0, "no_booklet": 0, "unknown": 0}
+    for master_id in available:
+        counts[{FREE: "free", PAID: "paid", NO_BOOKLET: "no_booklet"}.get(prices.get(master_id, {}).get("class"), "unknown")] += 1
+    return counts
+
 def _booklet_summary_by_master(db,master_ids:list[int])->dict[int,dict]:
     """Best investor-facing booklet level per Master, for the list badge."""
     if not master_ids: return {}
@@ -1982,12 +2066,12 @@ def _booklet_summary_by_master(db,master_ids:list[int])->dict[int,dict]:
     return summary
 
 @app.get("/api/data-dashboard/geography")
-def data_dashboard_geography(q:str="",period:str="all",status:str="",sector:str="",activity:str="",sub_activity:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str=""):
+def data_dashboard_geography(q:str="",period:str="all",status:str="",sector:str="",activity:str="",sub_activity:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",price_class:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str=""):
     """Keep the existing local map unless an explicitly gated national map is ready."""
     period_start=_period_start(period)
     geometry=_alahsa_boundary_geometry()
     with SessionLocal() as db:
-        conditions=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,owner=owner,source=source,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
+        conditions=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,owner=owner,source=source,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,price_class=price_class,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
         if period_start: conditions.append(Opportunity.first_seen_at>=period_start)
         dataset,readiness=_geographic_reference_readiness(db)
         _,features=_geographic_feature_state(db)
@@ -2378,6 +2462,8 @@ def opportunity_detail(opportunity_id:int):
         changes=db.scalars(select(ChangeHistory).where(ChangeHistory.opportunity_id==item.id).order_by(ChangeHistory.detected_at.desc())).all()
         data=opp_json(item,_opportunity_geography(db,item))
         data["documents"] = _verified_opportunity_documents(db, item)
+        data["booklet_price"] = _public_price_for(_price_by_master(db, [item.id]).get(item.id))
+        data["rent_per_m2"] = public_rent_for(_price_by_master(db, [item.id]).get(item.id))
         data["document_source_pages"] = official_source_pages(item.source_records)
         from .relisting import relisted_from
         data["relisted_from"] = relisted_from(db, item.id)
@@ -2400,6 +2486,8 @@ def sources(request:Request, scope:str="al_ahsa"):
         if not identity: raise HTTPException(401,"Authentication required")
         if identity.get("role")!="admin": raise HTTPException(403,"Insufficient permissions")
     from .source_scope import visibility
+    from .new_source_adapters import PROBE_ONLY
+    caller_is_admin=(user_for_session(request.cookies.get(SESSION_COOKIE)) or {}).get("role")=="admin"
     with SessionLocal() as db:
         multi_source_ids=select(SourceOpportunity.master_opportunity_id).where(SourceOpportunity.master_opportunity_id.is_not(None)).group_by(SourceOpportunity.master_opportunity_id).having(func.count(func.distinct(SourceOpportunity.source_id))>1).subquery()
         from .source_freshness import evaluate_source_jobs
@@ -2418,6 +2506,10 @@ def sources(request:Request, scope:str="al_ahsa"):
             ever=db.scalar(select(func.count(func.distinct(SourceOpportunity.master_opportunity_id))).where(
                 SourceOpportunity.source_id==source.id,SourceOpportunity.master_opportunity_id.is_not(None))) or 0
             scope_info=visibility(source.source_key,ever)
+            if source.source_key in PROBE_ONLY:
+                # Probe-only sources ("بحاجة لإعداد") are for admins. Everyone else sees them only once they have a displayed opportunity.
+                if caller_is_admin: scope_info={"visible":True,"reason":"بحاجة لإعداد (مرئي للمسؤول فقط)"}
+                elif ever==0: continue
             if scope=="al_ahsa" and not scope_info["visible"]: continue
             item=source_json(source,count,latest,matches,freshness)
             item["al_ahsa_scope"]={**scope_info,"ever_masters":ever}
@@ -3764,7 +3856,7 @@ def resolve_qualification_review(review_id:int,action:str,payload:ReviewDecision
         db.commit();return {"ok":True,"status":review.status}
 
 @app.get("/api/export.csv")
-def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str=""):
+def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",price_class:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str=""):
     headers=["اسم الفرصة","الجهة المالكة","القطاع","النشاط","النشاط الفرعي","القطاع الفرعي","نوع الفرصة","المدينة","الحي / الموقع","المواقع التفصيلية","مرحلة المشروع","نموذج الاستثمار","نوع الأصل أو الموقع","المساحة (م²)","القيمة الاستثمارية","العملة","مدة العقد (سنة)","تاريخ النشر","آخر موعد للتقديم","الحالة","الرقم المرجعي الرسمي","معرّفات المصدر التقنية","المصدر الرئيسي","عدد المصادر","المصادر","رابط الفرصة","الدولة","المنطقة","المحافظة","المدينة / الموقع","الحي","حالة الموقع الجغرافي"]
     # Technical source ids are internal: investors and viewers get the export without that column (decided here, not in the lazy generator).
     internal=requester_sees_internal_detail()
@@ -3774,7 +3866,7 @@ def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_a
         return values if internal else values[:technical_column]+values[technical_column+1:]
     def generate():
         with SessionLocal() as db:
-            conditions=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,source=source,owner=owner,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
+            conditions=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,source=source,owner=owner,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,price_class=price_class,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
             if deadline_status: conditions.extend(_deadline_status_conditions(db,deadline_status))
             if sector_values: conditions.append(_sector_values_filter_condition(db,sector_values))
             if map_ids:
@@ -3903,7 +3995,7 @@ def export_data_appendix(request:Request):
         headers={"Content-Disposition":"attachment; filename=ahda-data-appendix.xlsx","Cache-Control":"no-store"})
 
 @app.get("/api/export.xlsx")
-def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str=""):
+def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",price_class:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str=""):
     try:
         acquire_export_slot()
     except ExportCapacityBusy:
@@ -3919,7 +4011,7 @@ def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_
             if db.get_bind().dialect.name == "postgresql":
                 db.connection(execution_options={"isolation_level":"REPEATABLE READ"})
                 db.execute(text("SET TRANSACTION READ ONLY"))
-            conditions=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,source=source,owner=owner,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
+            conditions=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,source=source,owner=owner,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,price_class=price_class,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
             if deadline_status: conditions.extend(_deadline_status_conditions(db,deadline_status))
             if sector_values: conditions.append(_sector_values_filter_condition(db,sector_values))
             if map_ids:
@@ -4021,6 +4113,7 @@ def filters():
             .join(Opportunity,Opportunity.id==OpportunityRelisting.new_master_id)
             .where(Opportunity.merged_into_id.is_(None),_available())) or 0
         kind_counts={kind:int(db.scalar(select(func.count(Opportunity.id)).where(Opportunity.merged_into_id.is_(None),_available(),kind_condition(kind,Opportunity,SourceOpportunity,Source))) or 0) for kind in KINDS}
+        price_counts=_price_option_counts(db)
         booklet_counts={}
         for _key,_level in BOOKLET_FILTERS.items():
             booklet_counts[_key]=int(db.scalar(select(func.count(Opportunity.id)).where(Opportunity.merged_into_id.is_(None),_available(),Opportunity.id.in_(_published_booklet_opportunities(_level)))) or 0)
@@ -4032,7 +4125,7 @@ def filters():
         source_counts={key:count for key,count in source_counts.items() if count>0}
         return {
             "sectors":sectors,"statuses":statuses,"status_options":{"public":status_public,"admin":status_admin},"relisted_count":relisted_count,"historical_count":historical_count,"archive_counts":archive_counts,"owners":owners,"sources":sources,"locations":locations,"location_hierarchy":location_hierarchy,"types":types,"activities":activities,"sub_activities":sub_activities,"investment_models":investment_models,"asset_facility_types":asset_facility_types,"subsectors":subsectors,
-            "option_counts":{"kinds":kind_counts,"booklets":booklet_counts,"sectors":sector_counts,"statuses":status_counts,"owners":owner_counts,"sources":source_counts,"locations":location_counts,"types":type_counts,"activities":activity_counts,"sub_activities":sub_activity_counts,"investment_models":investment_model_counts,"asset_facility_types":asset_facility_type_counts,"subsectors":subsector_counts},
+            "option_counts":{"kinds":kind_counts,"booklets":booklet_counts,"prices":price_counts,"sectors":sector_counts,"statuses":status_counts,"owners":owner_counts,"sources":source_counts,"locations":location_counts,"types":type_counts,"activities":activity_counts,"sub_activities":sub_activity_counts,"investment_models":investment_model_counts,"asset_facility_types":asset_facility_type_counts,"subsectors":subsector_counts},
             "option_ids":{
                 "sectors":sector_ids,
                 "statuses":status_ids,
@@ -4066,10 +4159,25 @@ def source_fact_summary(o):
         locations.update(place.location_name for place in record.opportunity_locations)
     return {"locations":" | ".join(sorted(locations)),"stages":" | ".join(sorted(stages)),
         "investment_models":" | ".join(sorted(models)),"location_scopes":" | ".join(sorted(scopes))}
+def _probe_summary(job):
+    """Plain-Arabic summary of the last probe of a probe-only source (its job metrics). None when there is no probe."""
+    metrics=job.metrics_json if job is not None and isinstance(job.metrics_json,dict) else {}
+    if "probe_status" not in metrics: return None
+    if metrics.get("probe_status")=="NEEDS_SETUP": return "لم يُحدَّد رابط الدخول لهذا المصدر بعد، ولم يُجرَ أي اختبار."
+    pages=metrics.get("pages") or []
+    if not pages: return "لم يُجرَ اختبار للصفحات بعد."
+    page=pages[0]
+    if "error" in page: return "تعذّر الوصول إلى الصفحة الرسمية أثناء الاختبار (خطأ اتصال)."
+    robots={"ALLOWED":"ملف التعليمات يسمح بالقراءة","DISALLOWED":"ملف التعليمات يمنع القراءة لهذه الصفحة",
+            "NO_ROBOTS_FILE":"لا يوجد ملف تعليمات للزحف"}.get(page.get("robots_status"),"")
+    code=page.get("http_status")
+    reached="الصفحة ردّت بنجاح" if code==200 else f"الصفحة ردّت برمز {code}"
+    return f"آخر اختبار: {reached}. {robots}. عدد الروابط في الصفحة: {page.get('links',0)}."
+
 def source_json(s,count,last_job=None,multi_source_matches=0,freshness=None):
     freshness=freshness or {}
     expected=(s.last_attempted_sync+timedelta(minutes=max(15,s.polling_frequency_minutes or 60))) if s.last_attempted_sync else None
-    return {"id":s.id,"key":s.source_key,"name":s.source_name_ar,"publication_platform":s.source_name_ar,"source_operator":s.organization_name,"url":s.opportunities_url,"source_type":s.source_type,"priority":s.priority,"enabled":s.enabled,"sync_supported":s.source_key in ADAPTERS,"interval":s.polling_frequency_minutes,"status":s.sync_status,"technical_health":s.technical_health,"coverage_status":s.coverage_status,"coverage_notes":s.coverage_notes,"method":s.extraction_method,"last_attempt":dt(s.last_attempted_sync),"last_success":dt(s.last_successful_sync),"freshness_status":freshness.get("status","UNKNOWN"),"freshness_age_minutes":freshness.get("age_minutes"),"freshness_basis":freshness.get("freshness_basis"),"freshness_reason":freshness.get("reason"),"operational_type":freshness.get("operational_type"),"warning_threshold_minutes":freshness.get("warning_threshold_minutes"),"fail_threshold_minutes":freshness.get("fail_threshold_minutes"),"last_complete_scan":freshness.get("last_complete_scan"),"last_scope_verification":freshness.get("last_scope_verification"),"last_failure":freshness.get("last_failure"),"last_failure_reason":freshness.get("last_failure_reason"),"consecutive_failures":freshness.get("consecutive_failures",0),"next_expected_check":dt(expected),"record_count":last_job.unique_records if last_job and last_job.unique_records is not None else (s.last_record_count if s.last_attempted_sync else count),"retained_source_record_count":count,"source_total_reported":last_job.source_total_reported if last_job else s.last_source_total_reported,"collection_completeness_percent":last_job.collection_completeness_percent if last_job else s.last_collection_completeness_percent,"pagination_complete":last_job.pagination_complete if last_job else s.last_pagination_complete,"pages_requested":last_job.pages_requested if last_job else 0,"pages_successful":last_job.pages_successful if last_job else 0,"records_received":last_job.records_received if last_job else 0,"records_parsed":last_job.records_parsed if last_job else 0,"unique_records":last_job.unique_records if last_job else count,"ahsa_records":last_job.ahsa_count if last_job else 0,"active_count":last_job.active_count if last_job else 0,"new_records":last_job.new_count if last_job else 0,"updated_records":last_job.update_count if last_job else 0,"unchanged_records":last_job.unchanged_count if last_job else 0,"duplicate_candidates":last_job.duplicate_candidates_count if last_job else 0,"merged_records":last_job.merged_records_count if last_job else 0,"multi_source_matches":multi_source_matches,"rejected_records":last_job.rejected_count if last_job else 0,"removed_records":last_job.removed_records_count if last_job else 0,"location_review_count":last_job.location_review_count if last_job else 0,"metrics":last_job.metrics_json if last_job else {},"errors":((last_job.metrics_json or {}).get("error_pages",0)+(1 if last_job and last_job.error_message else 0)) if last_job else 0,"expired_count":last_job.expired_count if last_job else 0,"duplicate_items_between_pages":last_job.duplicate_items_between_pages if last_job else 0,"notes":s.notes}
+    return {"id":s.id,"key":s.source_key,"name":s.source_name_ar,"publication_platform":s.source_name_ar,"source_operator":s.organization_name,"url":s.opportunities_url,"source_type":s.source_type,"priority":s.priority,"enabled":s.enabled,"sync_supported":s.source_key in ADAPTERS,"interval":s.polling_frequency_minutes,"status":s.sync_status,"technical_health":s.technical_health,"coverage_status":s.coverage_status,"coverage_notes":s.coverage_notes,"last_probe":_probe_summary(last_job),"method":s.extraction_method,"last_attempt":dt(s.last_attempted_sync),"last_success":dt(s.last_successful_sync),"freshness_status":freshness.get("status","UNKNOWN"),"freshness_age_minutes":freshness.get("age_minutes"),"freshness_basis":freshness.get("freshness_basis"),"freshness_reason":freshness.get("reason"),"operational_type":freshness.get("operational_type"),"warning_threshold_minutes":freshness.get("warning_threshold_minutes"),"fail_threshold_minutes":freshness.get("fail_threshold_minutes"),"last_complete_scan":freshness.get("last_complete_scan"),"last_scope_verification":freshness.get("last_scope_verification"),"last_failure":freshness.get("last_failure"),"last_failure_reason":freshness.get("last_failure_reason"),"consecutive_failures":freshness.get("consecutive_failures",0),"next_expected_check":dt(expected),"record_count":last_job.unique_records if last_job and last_job.unique_records is not None else (s.last_record_count if s.last_attempted_sync else count),"retained_source_record_count":count,"source_total_reported":last_job.source_total_reported if last_job else s.last_source_total_reported,"collection_completeness_percent":last_job.collection_completeness_percent if last_job else s.last_collection_completeness_percent,"pagination_complete":last_job.pagination_complete if last_job else s.last_pagination_complete,"pages_requested":last_job.pages_requested if last_job else 0,"pages_successful":last_job.pages_successful if last_job else 0,"records_received":last_job.records_received if last_job else 0,"records_parsed":last_job.records_parsed if last_job else 0,"unique_records":last_job.unique_records if last_job else count,"ahsa_records":last_job.ahsa_count if last_job else 0,"active_count":last_job.active_count if last_job else 0,"new_records":last_job.new_count if last_job else 0,"updated_records":last_job.update_count if last_job else 0,"unchanged_records":last_job.unchanged_count if last_job else 0,"duplicate_candidates":last_job.duplicate_candidates_count if last_job else 0,"merged_records":last_job.merged_records_count if last_job else 0,"multi_source_matches":multi_source_matches,"rejected_records":last_job.rejected_count if last_job else 0,"removed_records":last_job.removed_records_count if last_job else 0,"location_review_count":last_job.location_review_count if last_job else 0,"metrics":last_job.metrics_json if last_job else {},"errors":((last_job.metrics_json or {}).get("error_pages",0)+(1 if last_job and last_job.error_message else 0)) if last_job else 0,"expired_count":last_job.expired_count if last_job else 0,"duplicate_items_between_pages":last_job.duplicate_items_between_pages if last_job else 0,"notes":s.notes}
 
 def source_publishing_entity(record):
     """Return an item-level publisher only when the source payload names one."""

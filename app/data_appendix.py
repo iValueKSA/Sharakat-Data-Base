@@ -117,7 +117,7 @@ def _opportunity_rows(header, std_rows, masters, letters):
     for index, std in enumerate(std_rows):
         meta = masters[index]
         rows.append(list(std) + [meta["kind"], meta["authority"], rule_label(meta["rule"]), meta["source_sector"],
-                                 meta["owner"], meta["assets"], meta["platform_id"], meta["booklet"],
+                                 meta["owner"], meta["assets"], meta["platform_id"], meta["booklet"], meta.get("booklet_price", ""), meta.get("rent_per_m2", ""),
                                  meta["days"] if meta["days"] is not None else ""])
     return rows
 
@@ -175,7 +175,7 @@ def assemble(*, header, std_rows, masters, sources) -> bytes:
     for key, label in EXTRA_COLUMNS:
         definition, kind, sources_txt, note = DICTIONARY_NOTES[key]
         dict_rows.append([letters[key], label, definition, kind, sources_txt,
-                          _coverage([m[key] for m in masters]), note])
+                          _coverage([m.get(key, "") for m in masters]), note])
     dict_rows.append(["", "عناصر مطلوبة غير متوفرة من المصادر الرسمية", "", "", "", "", ""])
     for name in ["الارتباط الاستراتيجي", "الاستثمار المتوقع المطلوب", "المدة الزمنية للتنفيذ", "العائد على الاستثمار",
                  "الشروط والأحكام", "نموذج الشراكة المقترح"]:

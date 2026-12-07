@@ -71,6 +71,8 @@ EXTRA_COLUMNS = [
     ("assets", "أنواع الأصول"),
     ("platform_id", "معرّف المنصة"),
     ("booklet", "رابط الكراسة المنشورة"),
+    ("booklet_price", "قيمة الكراسة"),
+    ("rent_per_m2", "سعر المتر (تأجير مؤقت)"),
     ("days", "الأيام حتى الإغلاق"),
 ]
 
@@ -87,6 +89,8 @@ DICTIONARY_NOTES = {
     "assets": ("أنواع الموقع أو الأصل المؤجَّر، مفصولة بـ«؛»", "نص", "المصادر الرسمية", "قد لا يوجد نوع لبعض الفرص"),
     "platform_id": ("المعرّف الداخلي الثابت للفرصة الموحّدة في المنصة", "نص", "المنصة", "مُولَّد داخليًا"),
     "booklet": ("رابط الكراسة المعتمدة (شروط وأحكام) عند توفرها", "رابط", "منصة فرص والجهات", "متوفر لعدد محدود"),
+    "booklet_price": ("قيمة الكراسة من حقل السعر في منصة فرص: مجانية (صفر) أو بمقابل، والمبلغ بالريال فقط عند اعتماد العملة", "نص", "منصة فرص (حقل السعر)", "فارغ عند غياب حقل سعر موثوق"),
+    "rent_per_m2": ("إيجار المتر المربع من حقل السعر في منصة فرص للتأجير المؤقت؛ الوحدة غير مذكورة في المصدر، والمبلغ يُعرض مع «(حسب منصة فرص)»", "نص", "منصة فرص (حقل السعر)", "فارغ لغير التأجير المؤقت"),
     "days": ("عدد الأيام من تاريخ إنشاء الملف إلى آخر موعد للتقديم", "عدد", "المصادر الرسمية (آخر موعد للتقديم)",
              "لا تُحسب إن لم يُعرف الموعد"),
 }
@@ -207,6 +211,8 @@ def gather(db, *, today: date):
     authority = {row.opportunity_id: row for row in db.scalars(select(OpportunityAuthoritySector)).all()}
     # The same published-booklet rule as the platform (investor level, not superseded, exact source record).
     from .main import _published_booklet_rows
+    from .booklet_price import excel_price_text, excel_rent_text, price_by_master
+    prices = price_by_master(db, ids) if ids else {}
     booklets: dict[int, str] = {}
     if ids:
         for oid, _level, url in db.execute(_published_booklet_rows().add_columns(OpportunityDocument.url).where(
@@ -248,6 +254,8 @@ def gather(db, *, today: date):
             "assets": "؛ ".join(sorted(set(assets.get(m.id, [])))),
             "platform_id": m.canonical_id,
             "booklet": booklets.get(m.id, ""),
+            "booklet_price": excel_price_text(prices.get(m.id)),
+            "rent_per_m2": excel_rent_text(prices.get(m.id)),
             "url": official.get(m.id, ("", "", ""))[0],
             "reference": official.get(m.id, ("", "", ""))[1],
             "days": days,

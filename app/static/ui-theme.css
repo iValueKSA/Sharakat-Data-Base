@@ -510,6 +510,13 @@ tbody tr:hover { background: rgba(129,140,248,.085); }
 .booklet-badge{display:inline-flex;align-items:center;width:max-content;max-width:100%;margin-top:6px;padding:2px 8px;border:1px solid var(--ui-line);border-radius:999px;font-size:var(--fs-caption);line-height:1.6;white-space:nowrap}
 .booklet-badge-direct{border-color:rgba(52,211,153,.4);background:rgba(52,211,153,.08);color:var(--ui-emerald)}
 .booklet-badge-purchase{border-color:rgba(251,191,36,.4);background:rgba(251,191,36,.08);color:var(--ui-amber)}
+.booklet-price-free{border-color:rgba(52,211,153,.4);background:rgba(52,211,153,.08);color:var(--ui-emerald)}
+.booklet-price-none{border-color:rgba(148,163,184,.4);background:rgba(148,163,184,.08);color:var(--ui-muted)}
+.booklet-price-rent{border-color:rgba(34,211,238,.4);background:rgba(34,211,238,.08);color:var(--ui-cyan)}
+.booklet-price-paid{border-color:rgba(251,191,36,.4);background:rgba(251,191,36,.08);color:var(--ui-amber)}
+.booklet-price-action{margin-inline-start:8px;color:var(--ui-cyan);font-weight:700;font-size:var(--fs-caption);text-decoration:underline;text-underline-offset:3px}
+.booklet-price-block{margin:10px 0;padding:12px 14px;border:1px solid var(--ui-line);border-radius:12px;background:var(--ui-raised)}
+
 @media(max-width:620px){.booklet-badge{font-size:var(--fs-caption)}.document-level-badge{white-space:normal}}
 
 /* Tabs inside a page (Round B-1). */

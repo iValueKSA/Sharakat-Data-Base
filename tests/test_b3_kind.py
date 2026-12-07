@@ -105,9 +105,11 @@ def test_python_rule_matches_the_documented_expectation(key):
 
 def test_per_source_configuration_is_explicit():
     from app.opportunity_kind import SOURCE_KIND_CONFIG, TENDER_SOURCES, PROMOTION_SOURCES
-    assert set(TENDER_SOURCES) == {"furas", "alahsa-opportunities", "kfu"}
+    # The two new online tender sources (ZATCA Elan, Umm Al-Qura watchlist) are tenders, not promotions.
+    assert set(TENDER_SOURCES) == {"furas", "alahsa-opportunities", "kfu", "zatca-elan", "umm-al-qura-watchlist"}
     assert set(PROMOTION_SOURCES) == {"invest-saudi", "ahda"}
     assert SOURCE_KIND_CONFIG == {"furas": "tender", "alahsa-opportunities": "tender", "kfu": "tender",
+                                  "zatca-elan": "tender", "umm-al-qura-watchlist": "tender",
                                   "invest-saudi": "promotion", "ahda": "promotion"}
 
 
