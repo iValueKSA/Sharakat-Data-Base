@@ -21,8 +21,8 @@ def test_comparison_key_and_dimension_safety():
     assert canonical_value("opportunity_type", "Others") == "غير محدد"
     assert canonical_value("opportunity_type", "غير محدد") != canonical_value("opportunity_type", "أخرى")
     assert canonical_id("opportunity_type", "أخرى") == "opportunity_type:other"
-    assert canonical_value("owner", "امانة الاحساء") == "أمانة محافظة الأحساء"
-    assert canonical_value("owner", "أمانة محافظة الأحساء") == "أمانة محافظة الأحساء"
+    assert canonical_value("owner", "امانة الاحساء") == "أمانة الأحساء"
+    assert canonical_value("owner", "أمانة محافظة الأحساء") == "أمانة الأحساء"
 
 
 def test_legacy_technical_taxonomy_enums_are_redacted_from_business_history():
@@ -85,11 +85,11 @@ def test_filter_canonicalization_api_dashboard_and_filtered_exports(monkeypatch)
             assert len(labels) == len({canonical_value(dimension, label) for label in labels})
             assert all(label and label == label.strip() for label in labels)
         assert filters["sectors"].count("أخرى") == 1
-        assert filters["owners"].count("أمانة محافظة الأحساء") == 1
+        assert filters["owners"].count("أمانة الأحساء") == 1
         assert filters["owners"].count("هيئة تطوير الأحساء") == 1
         assert filters["types"] == ["غير محدد", "أخرى"]
         assert filters["option_counts"]["sectors"]["أخرى"] == 3
-        assert filters["option_counts"]["owners"]["أمانة محافظة الأحساء"] == 4
+        assert filters["option_counts"]["owners"]["أمانة الأحساء"] == 4
         assert filters["option_counts"]["owners"]["وزارة البلديات والإسكان"] == 2
         assert filters["option_counts"]["types"]["أخرى"] == 2
         assert filters["option_counts"]["types"]["غير محدد"] == 6
@@ -97,7 +97,7 @@ def test_filter_canonicalization_api_dashboard_and_filtered_exports(monkeypatch)
         assert filters["option_ids"]["sectors"]["غير محدد"] == "sector:unspecified"
         assert filters["option_counts"]["sectors"]["غير محدد"] == 1
         assert "نشاط اختبار" in filters["activities"]
-        assert filters["option_ids"]["owners"]["أمانة محافظة الأحساء"] == "al_ahsa_municipality"
+        assert filters["option_ids"]["owners"]["أمانة الأحساء"] == "al_ahsa_municipality"
         assert filters["option_ids"]["types"]["أخرى"] == "opportunity_type:other"
         assert filters["option_ids"]["types"]["غير محدد"] == "opportunity_type:missing"
 
@@ -113,7 +113,7 @@ def test_filter_canonicalization_api_dashboard_and_filtered_exports(monkeypatch)
 
         dash = client.get("/api/data-dashboard").json()
         assert next(row["count"] for row in dash["by_sector"] if row["name"] == "أخرى") == 3
-        assert next(row["count"] for row in dash["by_owner"] if row["name"] == "أمانة محافظة الأحساء") == 4
+        assert next(row["count"] for row in dash["by_owner"] if row["name"] == "أمانة الأحساء") == 4
         assert next(row["count"] for row in dash["by_activity"] if row["name"] == "نشاط اختبار") == 1
         filtered_dash = client.get("/api/data-dashboard", params={"opportunity_type": "غير محدد"}).json()
         assert filtered_dash["kpis"]["total"] == 6
@@ -121,7 +121,7 @@ def test_filter_canonicalization_api_dashboard_and_filtered_exports(monkeypatch)
         csv_response = client.get("/api/export.csv", params={"owner": "أمانة الأحساء"})
         csv_rows = list(csv.reader(io.StringIO(csv_response.content.decode("utf-8-sig"))))
         assert len(csv_rows) == 5
-        assert {row[1] for row in csv_rows[1:]} == {"أمانة محافظة الأحساء"}
+        assert {row[1] for row in csv_rows[1:]} == {"أمانة الأحساء"}
         xlsx_response = client.get("/api/export.xlsx", params={"sector": "أخرى"})
         workbook = load_workbook(io.BytesIO(xlsx_response.content), read_only=True)
         sheet = workbook["الفرص الاستثمارية"]

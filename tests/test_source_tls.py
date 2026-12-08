@@ -3,7 +3,7 @@ from urllib.parse import urlparse
 import ssl
 
 from app.adapters import MwanAdapter
-from app.tls import create_source_ssl_context
+from app.tls import _MWAN_INTERMEDIATE, create_source_ssl_context
 
 
 def test_mwan_context_keeps_strict_tls_and_loads_only_pinned_source_issuer():
@@ -11,7 +11,10 @@ def test_mwan_context_keeps_strict_tls_and_loads_only_pinned_source_issuer():
     assert context.verify_mode == ssl.CERT_REQUIRED
     assert context.check_hostname is True
     assert context.verify_flags & ssl.VERIFY_X509_PARTIAL_CHAIN
-    assert len(context.get_ca_certs()) > len(ssl.create_default_context().get_ca_certs())
+    # The pinned issuer itself must be a trust anchor of the MWAN context. Comparing certificate counts
+    # failed on machines whose OS store already holds this DigiCert intermediate (53 > 53).
+    pinned = ssl.PEM_cert_to_DER_cert(_MWAN_INTERMEDIATE.read_text(encoding="ascii"))
+    assert pinned in context.get_ca_certs(binary_form=True)
 
 
 def test_non_mwan_sources_keep_the_default_strict_trust_configuration():

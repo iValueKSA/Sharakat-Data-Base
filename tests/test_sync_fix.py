@@ -178,14 +178,32 @@ def test_review_step_refuses_only_while_another_sync_is_writing():
 
 
 # ---------------------------------------------------------------- scheduled scope
-def test_scheduled_scope_is_the_in_scope_sources_and_the_new_online_sources():
-    from app.source_scope import SCHEDULED_SOURCE_KEYS, scheduled_in_scope
-    # Owner decision (feature/new-sources): the two public online sources and the seven probe-only entries are
-    # scheduled daily, serially. The six original sources are unchanged.
-    assert set(SCHEDULED_SOURCE_KEYS) == {"furas", "alahsa-opportunities", "ahda", "invest-saudi", "kfu", "ncp",
-        "zatca-elan", "umm-al-qura-watchlist", "health-cluster-alahsa", "ksau-hs-alahsa", "national-guard-alahsa",
-        "chamber-alahsa", "chamber-eastern", "sar-railways", "ncvc-alahsa"}
-    assert scheduled_in_scope("modon") is False and scheduled_in_scope("ncp") is True
+def _repo_enabled_source_keys() -> set[str]:
+    """The keys seed_sources() creates with enabled=True (app/service.py seed_sources)."""
+    from app.adapters import ADAPTERS
+    from app.service import DEFAULT_SOURCES
+    from app.source_scope import REPO_DISABLED_SOURCES
+    return {item["source_key"] for item in DEFAULT_SOURCES
+            if item["source_key"] in ADAPTERS and item["source_key"] != "taadeen-mining-bids"
+            and item["source_key"] not in REPO_DISABLED_SOURCES}
+
+
+def test_every_enabled_source_is_scheduled_and_no_disabled_source_is():
+    """Owner decision 2026-12-08: enabled and scheduled are the same set, so nothing goes stale unsynced."""
+    from app.adapters import ADAPTERS
+    from app.service import DEFAULT_SOURCES
+    from app.source_scope import REPO_DISABLED_SOURCES, SCHEDULED_SOURCE_KEYS, scheduled_in_scope
+
+    enabled = _repo_enabled_source_keys()
+    assert set(SCHEDULED_SOURCE_KEYS) == enabled, "enabled sources and the Beat schedule must not drift"
+    for key in enabled:
+        assert scheduled_in_scope(key) is True, key
+    # disabled by repo decision, bootstrap-gated, or without an adapter: never scheduled
+    for key in list(REPO_DISABLED_SOURCES) + ["taadeen-mining-bids"] + [
+            item["source_key"] for item in DEFAULT_SOURCES if item["source_key"] not in ADAPTERS]:
+        assert scheduled_in_scope(key) is False, key
+    assert "nhc" in enabled and scheduled_in_scope("nhc") is True   # the gap this test closes
+    assert scheduled_in_scope("not-a-source") is False
 
 
 def test_enqueue_due_sources_skips_out_of_scope_sources_and_keeps_their_rows(monkeypatch):
@@ -194,7 +212,7 @@ def test_enqueue_due_sources_skips_out_of_scope_sources_and_keeps_their_rows(mon
     Base.metadata.create_all(engine)
     factory = __import__("sqlalchemy.orm", fromlist=["sessionmaker"]).sessionmaker(bind=engine, expire_on_commit=False)
     with factory() as db:
-        for key in ("ncp", "modon"):
+        for key in ("ncp", "waha-development"):   # waha-development has no adapter, so it is never scheduled
             db.add(Source(source_key=key, source_name_ar=key, organization_name=key, base_url="https://example.test",
                           opportunities_url="https://example.test", priority=1, polling_frequency_minutes=60, enabled=True,
                           extraction_method="test", notes="", missing_confirmation_threshold=3))
@@ -215,9 +233,9 @@ def test_enqueue_due_sources_skips_out_of_scope_sources_and_keeps_their_rows(mon
     monkeypatch.setattr(tasks, "flag_enabled", lambda name: False)
     result = tasks.enqueue_due_sources()
     assert queued == ["ncp"]
-    assert result["skipped_out_of_scope"] == ["modon"]
+    assert result["skipped_out_of_scope"] == ["waha-development"]
     with factory() as db:
-        assert db.scalar(select(Source).where(Source.source_key == "modon")) is not None   # not deleted, not disabled
+        assert db.scalar(select(Source).where(Source.source_key == "waha-development")) is not None   # not deleted, not disabled
 
 
 # ---------------------------------------------------------------- the governed correction refuses anything but its 68

@@ -20,20 +20,21 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable
 
-from .document_collection.access import MIN_PLAUSIBLE_BOOKLET_PRICE
+
 
 FREE = "FREE"
 PAID = "PAID"
 NO_BOOKLET = "NO_BOOKLET"
 UNKNOWN = "UNKNOWN"
 PRICE_CLASSES = (FREE, PAID, NO_BOOKLET, UNKNOWN)
-PRICE_CLASS_LABELS_AR = {FREE: "مجانية", PAID: "بمقابل", NO_BOOKLET: "لا تتطلب كراسة", UNKNOWN: "غير معروفة"}
+PRICE_CLASS_LABELS_AR = {FREE: "مجانية", PAID: "بمقابل", NO_BOOKLET: "لا تتطلب كراسة", UNKNOWN: "غير محدد"}
 
 FURAS_SOURCE_KEY = "furas"
 FURAS_PRICE_FIELD = "RFPPRICE"
 FURAS_PRICE_CURRENCY: str | None = "SAR"  # owner confirmed 2026-12-07; Furas pages show the amount without a unit
 CURRENCY_WORDS_AR = {"SAR": "ريال"}
 FREE_DISPLAY_AR = "الكراسة مجانية"
+UNKNOWN_DISPLAY_AR = "قيمة الكراسة: غير محدد"
 PAID_DISPLAY_AR = "الكراسة بمقابل"
 NO_BOOKLET_DISPLAY_AR = "لا تتطلب كراسة"
 PAID_NOTE_AR = "تتطلب المشاركة في المنافسة شراء كراسة الشروط من المنصة الرسمية"
@@ -53,12 +54,18 @@ def _walk_values(value: Any, key: str):
 
 
 def classify_amount(amount: Decimal | None) -> str:
+    """Owner decision 2026-12-08, for the booklet price of a Furas Investment record:
+
+    - an amount above zero is the booklet price, and it is shown in riyals;
+    - an amount that is present and exactly zero is a free booklet;
+    - no amount at all is "غير محدد" — never "مجانية", because an absent field is not evidence of a free booklet.
+
+    (The per-square-metre rents of a temporary rental never reach this function: price_by_master separates them.)
+    """
     if amount is None:
         return UNKNOWN
     if amount == 0:
         return FREE
-    if amount < MIN_PLAUSIBLE_BOOKLET_PRICE:
-        return UNKNOWN  # placeholder values (observed 0.003, 0.1, 2.5 ...) are not a booklet price
     return PAID
 
 
@@ -114,12 +121,13 @@ def public_price(price: dict | None, *, currency: str | None) -> dict | None:
 
     Returns None when there is no price evidence, so the UI shows nothing.
     """
-    if not price or price.get("class") in (None, UNKNOWN):
+    if not price or price.get("class") is None:
         return None
     price_class = price["class"]
     amount = price.get("amount")
     shown_amount = None
-    display = {FREE: FREE_DISPLAY_AR, PAID: PAID_DISPLAY_AR, NO_BOOKLET: NO_BOOKLET_DISPLAY_AR}[price_class]
+    display = {FREE: FREE_DISPLAY_AR, PAID: PAID_DISPLAY_AR, NO_BOOKLET: NO_BOOKLET_DISPLAY_AR,
+               UNKNOWN: UNKNOWN_DISPLAY_AR}[price_class]
     if price_class == PAID and amount is not None and currency in CURRENCY_WORDS_AR:
         shown_amount = float(amount)
         display = f"قيمة الكراسة: {int(amount):,} {CURRENCY_WORDS_AR[currency]}" if amount == int(amount) else \
@@ -179,11 +187,20 @@ def price_by_master(db, master_ids=None) -> dict[int, dict]:
 
 
 def public_price_for(price: dict | None) -> dict | None:
-    """Public booklet projection: class, label, display line, and the official source page (never a file)."""
+    """Public booklet projection: class, label, display line, and the official source page (never a file).
+
+    A Master with no priced source record at all (no Furas record, so no RFPPRICE is mapped) has the same
+    standing as a Furas record whose RFPPRICE is missing: the booklet price is "غير محدد" (owner decision
+    2026-12-08). It is never "مجانية", and no amount is ever shown without an RFPPRICE value behind it.
+    Projecting it as UNKNOWN instead of nothing is also what keeps the "غير محدد" facet count equal to the
+    number of cards that show that line (app/main.py _price_option_counts).
+    """
     if not price:
-        return None
+        return {"class": UNKNOWN, "label": PRICE_CLASS_LABELS_AR[UNKNOWN], "amount": None, "currency": None,
+                "display": UNKNOWN_DISPLAY_AR, "note": None}
     payload = public_price(price, currency=currency_for(price["source_key"]))
-    if payload is not None and price.get("official_page_url") and price["class"] != NO_BOOKLET:
+    # The "buy / download the booklet" link belongs only to a booklet whose price the source states.
+    if payload is not None and price.get("official_page_url") and price["class"] in (FREE, PAID):
         payload["official_page_url"] = price["official_page_url"]
     return payload
 
@@ -205,7 +222,7 @@ def excel_price_text(price: dict | None) -> str:
     if payload["amount"] is not None:
         return f"{payload['amount']:,.0f} ريال" if float(payload["amount"]).is_integer() else f"{payload['amount']:,.2f} ريال"
     if payload["class"] == PAID:
-        return "بمقابل"
+        return PRICE_CLASS_LABELS_AR[PAID]
     return PRICE_CLASS_LABELS_AR[payload["class"]]
 
 

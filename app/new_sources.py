@@ -34,7 +34,10 @@ from sqlalchemy import select
 
 ZATCA_KEY = "zatca-elan"
 UQN_KEY = "umm-al-qura-watchlist"
-REVIEW_SOURCE_KEYS = (ZATCA_KEY, UQN_KEY)
+# 2026-12-08: the heuristic listing sources are review-gated too. Their extraction is by meaning, not by a
+# documented schema, so a record that would create a new Master waits for an admin decision.
+HEURISTIC_LISTING_KEYS = ("chamber-alahsa", "chamber-eastern", "sar-railways", "ncvc-alahsa", "nhc")
+REVIEW_SOURCE_KEYS = (ZATCA_KEY, UQN_KEY) + HEURISTIC_LISTING_KEYS
 
 ZATCA_BASE = "https://zatca.gov.sa"
 ZATCA_LIST_PATH = "/ar/MediaCenter/Elan/Pages/default.aspx"
@@ -280,6 +283,54 @@ class _StageForReview(Exception):
     """Raised inside the savepoint when a record would create a new Master."""
 
 
+CANDIDATE_SCORE = .75          # the sync's own duplicate-candidate threshold (service._safe_record)
+CERTAIN_SCORE = .90            # the sync's own auto-merge threshold
+_EVIDENCE_FIELDS = ("title_similarity", "location_similarity", "area_similarity", "owner_match", "plot_match",
+                    "plan_match", "duration_match", "deadline_match", "same_normalized_reference")
+
+
+def duplicate_evidence(db, source, record, *, exclude_master_ids=()) -> list[dict]:
+    """Possible-duplicate matches for a record, as plain data that survives a savepoint rollback.
+
+    Same gate as promote-furas: every record of another source linked to a live Master is compared with the
+    platform's own comparison, and a master is reported when it reaches the candidate signal (score >= 0.75, a
+    strong composite match, or the same identifier). Same-source fuzzy matching stays prohibited, as in the sync.
+    Returns the best match per master, highest score first, each with the matched master, the score and the
+    matching fields, so the reviewer sees why it may be a duplicate.
+    """
+    from .entity_resolution import compare_source_records
+    from .models import Opportunity, SourceOpportunity
+    excluded = {int(value) for value in exclude_master_ids if value}
+    best: dict[int, dict] = {}
+    priors = db.scalars(select(SourceOpportunity).join(Opportunity, Opportunity.id == SourceOpportunity.master_opportunity_id)
+                        .where(SourceOpportunity.source_id != source.id, Opportunity.merged_into_id.is_(None))).all()
+    for prior in priors:
+        master_id = prior.master_opportunity_id
+        if prior.source is None or master_id is None or master_id in excluded:
+            continue
+        features = compare_source_records(prior, record)
+        score = features["current_duplicate_score"]
+        if not (score >= CANDIDATE_SCORE or features["strong_composite_match"] or features["exact_identifier_match"]):
+            continue
+        if master_id in best and best[master_id]["score"] >= score:
+            continue
+        master = db.get(Opportunity, master_id)
+        best[master_id] = {
+            "master_id": master_id,
+            "master_canonical_id": getattr(master, "canonical_id", None),
+            "master_title": getattr(master, "title_ar", None),
+            "matched_source_key": prior.source.source_key,
+            "matched_source_record_id": prior.id,
+            "matched_source_url": prior.source_url,
+            "score": score,
+            "certain_match": bool(features["auto_merge_safe"] and score >= CERTAIN_SCORE),
+            "matching_fields": {field: features[field] for field in _EVIDENCE_FIELDS if features.get(field)},
+            "positive_evidence": features["positive_evidence"],
+            "contradicting_evidence": features["contradicting_evidence"],
+        }
+    return sorted(best.values(), key=lambda item: item["score"], reverse=True)
+
+
 def base_counts() -> dict:
     keys = ("pages_scanned", "raw_count", "ahsa_count", "new_count", "duplicate_count", "update_count", "rejected_count",
             "unchanged_count", "duplicate_candidates_count", "merged_records_count", "standardization_records_processed",
@@ -322,23 +373,48 @@ def gate_review_record(db, source, raw: RawOpportunity, counts: dict, safe_recor
         return True
     if existing is not None and existing.status == "PENDING":
         existing.last_seen_at = now
-        existing.payload_json = asdict(raw)
+        payload = asdict(raw)
+        # The duplicate evidence was collected when the item was staged, inside the savepoint; a later sighting of
+        # the same raw record must not erase it.
+        kept = (existing.payload_json or {}).get("duplicate_evidence")
+        if kept:
+            payload["duplicate_evidence"] = kept
+        existing.payload_json = payload
         counts["review_pending_seen"] = counts.get("review_pending_seen", 0) + 1
         return True
     before_new = counts.get("new_count", 0)
     snapshot = dict(counts)
+    evidence: list[dict] = []
     try:
         with db.begin_nested():
             safe_record(db, source, raw, counts, owner_alias_registry=owner_alias_registry)
             if counts.get("new_count", 0) > before_new:
+                # Collect the possible-duplicate match now, while the sync's own row exists: the savepoint is about
+                # to be rolled back and anything written inside it (duplicate candidates, conflicts) goes with it.
+                # Plain dicts survive the rollback and are stored with the staged item for the reviewer.
+                from .models import SourceOpportunity
+                staged_row = db.scalar(select(SourceOpportunity).where(
+                    SourceOpportunity.source_id == source.id,
+                    SourceOpportunity.source_opportunity_id == raw.external_id))
+                if staged_row is not None:
+                    evidence = duplicate_evidence(db, source, staged_row,
+                                                  exclude_master_ids=(staged_row.master_opportunity_id,))
                 raise _StageForReview()
     except _StageForReview:
         counts.clear()
         counts.update(snapshot)
+        payload = asdict(raw)
+        if evidence:
+            payload["duplicate_evidence"] = evidence
         db.add(SourceReviewItem(source_id=source.id, source_key=source.source_key, external_id=raw.external_id,
-                                status="PENDING", reason_code="NEW_MASTER_PENDING_APPROVAL", title=raw.title[:500],
-                                payload_json=asdict(raw), first_seen_at=now, last_seen_at=now))
+                                status="PENDING",
+                                reason_code="NEW_MASTER_PENDING_APPROVAL_POSSIBLE_DUPLICATE" if evidence
+                                else "NEW_MASTER_PENDING_APPROVAL",
+                                title=raw.title[:500],
+                                payload_json=payload, first_seen_at=now, last_seen_at=now))
         db.flush()
+        if evidence:
+            counts["review_possible_duplicate_count"] = counts.get("review_possible_duplicate_count", 0) + 1
         counts["raw_count"] = counts.get("raw_count", 0) + 1
         counts["review_staged_count"] = counts.get("review_staged_count", 0) + 1
         return True

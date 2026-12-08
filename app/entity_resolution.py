@@ -57,6 +57,26 @@ def lifecycle_status(status: str | None, master_status: str | None = None) -> st
     return "UNKNOWN"
 
 
+# Furas OPPORTUNITYDESCRIPTION ends with " - <activity> - <sub-activity> - <facility>", where the
+# activity is "الأنشطة ..." or "أنشطة ..." (e.g. "- أنشطة الصيانة والتصليح والتركيب - تشاليح سيارات - معمل").
+# Comparison only: stored text is never changed. The earlier pattern matched "الأنشطة" only.
+FURAS_TAXONOMY_SUFFIX = re.compile(r"\s+-\s*(?:ال)?أنشطة(?=\s|$)")
+
+
+def strip_furas_taxonomy_suffix(text) -> str:
+    """The description without a trailing Furas taxonomy suffix (for comparison only)."""
+    return FURAS_TAXONOMY_SUFFIX.split(str(text), maxsplit=1)[0]
+
+
+def description_comparison_key(text) -> str:
+    """Strict comparison form: suffix stripped, Arabic normalized, spaces and punctuation removed.
+
+    Two descriptions with the same key differ only in formatting (hamza, spacing, "67/1" vs "67 1").
+    A dropped or changed word gives a different key, unlike the fuzzy similarity in values_equivalent.
+    """
+    return re.sub(r"[\W_]+", "", normalize_arabic(strip_furas_taxonomy_suffix(text)))
+
+
 def values_equivalent(field: str, left, right) -> bool:
     """Compare canonical values without treating source formatting as a factual conflict."""
     if left == right:
@@ -71,8 +91,8 @@ def values_equivalent(field: str, left, right) -> bool:
         # lifecycle assertion. Unknown evidence remains distinct for review.
         return left_status == right_status or "UNSPECIFIED" in (left_status,right_status)
     if field in {"title_ar", "normalized_title", "short_description", "full_description"}:
-        a = re.split(r"\s+-\s*الأنشطة\b", str(left), maxsplit=1)[0]
-        b = re.split(r"\s+-\s*الأنشطة\b", str(right), maxsplit=1)[0]
+        a = strip_furas_taxonomy_suffix(left)
+        b = strip_furas_taxonomy_suffix(right)
         return _title_similarity(a, b) >= .92
     if field == "reference_number":
         return normalize_reference(str(left)) == normalize_reference(str(right))
@@ -100,7 +120,11 @@ def _source_facts(row) -> dict:
         str(attrs.get("SUBMUNICIPALITYARNAME") or "").strip(),
     ) if x)
     area = parse_number(row.raw_area)
-    furas_months = parse_number(str(attrs.get("DURATION") or ""))
+    # User decision D1 (app/furas_duration.py): only an Investment's DURATION is months; a temporary
+    # rental's is not stated by the source and is never converted or compared.
+    from .furas_duration import MONTHS, decide as furas_duration_decision
+    furas_decision = furas_duration_decision(attrs)
+    furas_months = furas_decision["months"] if furas_decision and furas_decision["status"] == MONTHS else None
     duration_years = (furas_months / 12) if furas_months is not None else parse_number(details.get("مدة العقد"))
     deadline = (row.raw_dates or {}).get("deadline")
     published = raw.get("publication_date")

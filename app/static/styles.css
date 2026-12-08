@@ -246,3 +246,4 @@ td small{font-size:var(--font-size-caption)}.detail-head h2{font-size:var(--fs-t
 .relist-toggle input{margin:0}
 .relist-count{color:#64748b;font-variant-numeric:tabular-nums}
 .relist-badge{background:#fff4e5;color:#8a4b00;border:1px solid #f5c98a}
+.source-pending-chip{display:inline-block;margin-top:5px;padding:3px 8px;border-radius:20px;background:var(--color-gold-soft);color:var(--ahda-qara);font-size:var(--font-size-caption);font-weight:700;white-space:nowrap}

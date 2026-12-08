@@ -369,3 +369,17 @@ def test_apply_links_links_only_the_approved_row_and_refuses_bad_plans(db, monke
     other = db.scalar(select(SourceOpportunity).where(SourceOpportunity.source_opportunity_id == "f-other"))
     assert other.master_opportunity_id is None
     assert db.scalar(select(func.count(AuditEvent.id)).where(AuditEvent.event_type == "FURAS_PROMOTION_LINK")) == 1
+
+
+# ----------------------------------------------------------------- admin indicator "<n> بانتظار الترحيل"
+
+def test_pending_promotion_count_uses_the_promotion_query_in_the_al_ahsa_scope(db):
+    master = _master(db, "done-2", "منجز ٢")
+    _furas_row(db, "p-1", 2001, "أولى")
+    _furas_row(db, "p-2", 2002, "ثانية")
+    _furas_row(db, "p-out", 2003, "خارج النطاق", city=OUT_OF_SCOPE)
+    _furas_row(db, "p-done", 2004, "منجز ٢", master=master)
+    db.commit()
+    assert furas_promotion.pending_promotion_count(db, db.furas) == 2
+    candidates = {row.source_opportunity_id for row in db.scalars(furas_promotion.unpromoted_rows_query(db.furas))}
+    assert candidates == {"p-1", "p-2", "p-out"}          # the command's own query; the scope gate drops p-out

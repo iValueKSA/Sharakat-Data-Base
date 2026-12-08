@@ -1,6 +1,7 @@
 """Conservative, audited resolution of an explicitly delegated review backlog."""
 from __future__ import annotations
 
+import os
 from datetime import datetime, timezone
 from typing import Any
 
@@ -329,6 +330,23 @@ def apply_ledger(db: Session, ledger: list[dict[str, Any]], *, expected_versions
     return results
 
 
+POST_SYNC_MODES = ("strict", "off")
+
+
+def post_sync_auto_resolution_mode() -> str:
+    """POST_SYNC_AUTO_RESOLUTION: "strict" (default) or "off". Any other value is treated as "strict"."""
+    value = os.getenv("POST_SYNC_AUTO_RESOLUTION", "strict").strip().casefold()
+    return value if value in POST_SYNC_MODES else "strict"
+
+
+def is_strict_safe(decision: dict[str, Any]) -> bool:
+    """A conflict whose master already shows the competing value: closing it changes nothing a reader sees."""
+    return (decision.get("review_type") in {"field_conflict", "taxonomy_conflict"}
+            and decision.get("resolution_class") == "K_SUPERSEDED_OR_STALE_REVIEW"
+            and decision.get("action") == "supersede"
+            and "current_value" in (decision.get("evidence") or {}))
+
+
 def resolve_post_sync_reviews(db: Session, *, source_id: int, job_id: int) -> dict[str, int]:
     """Resolve the current source's actionable queue under the accepted SYSTEM policy."""
     from .main import _review_version_token, _workbench_recommendation
@@ -419,11 +437,26 @@ def resolve_post_sync_reviews(db: Session, *, source_id: int, job_id: int) -> di
         decision["version_token"]=versions[key]
         ledger.append(decision)
 
-    # Source-recheck dispositions are also resolved conservatively without changing business data.
-    eligible=[{key:value for key,value in item.items() if key!="version_token"} for item in ledger]
+    # POST_SYNC_AUTO_RESOLUTION (2026-12-08): the blanket "keep current" never runs after a sync. "strict" (default)
+    # closes only items the master already settles (its value equals the competing value) plus the condition-based
+    # A/B/C rules of app/stale_review_rules.py; "off" closes nothing. Every other item stays OPEN for a reviewer.
+    mode=post_sync_auto_resolution_mode()
+    eligible=[{key:value for key,value in item.items() if key!="version_token"} for item in ledger
+              if mode=="strict" and is_strict_safe(item)]
     results=apply_ledger(db,eligible,expected_versions=versions,actor="SYSTEM",
                          allow_active_job_id=job_id,commit=False,mark_pilot_superseded=False) if eligible else {
                              "resolved":0,"no_change":0,"canonical_changes":0,"superseded":0,"merges":0}
+    if mode=="strict":
+        from .stale_review_rules import apply_plan as apply_stale_plan, build_plan as build_stale_plan
+        # Only conflicts that passed the guards above (e.g. RCU review-required lifecycle values stay human).
+        eligible_conflicts={int(item["id"]) for item in source_items if item["domain"] in ("field_conflict","taxonomy_conflict")}
+        closed_now={int(item["review_id"]) for item in eligible if item["review_type"] in ("field_conflict","taxonomy_conflict")}
+        stale_plan=[item for item in build_stale_plan(db,source_id=source_id)
+                    if item["conflict_id"] in eligible_conflicts and item["conflict_id"] not in closed_now]
+        stale_closed=apply_stale_plan(db,stale_plan,actor="SYSTEM:post_sync_strict") if stale_plan else 0
+        results["resolved"]+=stale_closed
+        results["superseded"]+=sum(1 for item in stale_plan if item["status"]=="SUPERSEDED")
+        results["no_change"]+=sum(1 for item in stale_plan if item["status"]!="SUPERSEDED")
     left_open=0
     for model in (OpportunityConflict,LocationReview,QualificationReview,DuplicateCandidate):
         if model is OpportunityConflict:

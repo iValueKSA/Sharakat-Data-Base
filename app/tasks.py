@@ -16,7 +16,7 @@ from .celery_app import celery_app
 from .database import SessionLocal
 from .models import Source, SyncJob, AlertEvent, SystemSetting, Opportunity, SourceOpportunity, SystemEvent
 from .status_lifecycle import local_today, parse_deadline, AVAILABLE, PUBLISHED, EXPIRED, CANCELLED, AWARDED, REMOVED
-from .sync_lifecycle import (TERMINAL_SYNC_JOB_STATES,
+from .sync_lifecycle import (TERMINAL_SYNC_JOB_STATES,failure_reason,
     source_runtime_profiles, stale_threshold_for, transition_sync_job)
 from .geography_flags import flag_enabled
 
@@ -102,7 +102,7 @@ def enqueue_source(source_key: str, trigger_type: str = "manual", correlation_id
         with SessionLocal() as db:
             queued=db.get(SyncJob,job_id)
             if queued and transition_sync_job(db,queued,target_state="FAILED",target_status="FAILED",finished_at=now(),
-                    allowed_from={"QUEUED"},values={"error_message":type(exc).__name__}):db.commit()
+                    allowed_from={"QUEUED"},values={"error_message":failure_reason(exc)}):db.commit()
         client.eval("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",1,reservation,reservation_token)
         emit_alert("WORKER_OFFLINE","HIGH",{"source_key":source_key,"error_type":type(exc).__name__},source_id)
         raise
@@ -210,7 +210,7 @@ def sync_source_task(self, source_key: str, trigger_type: str="scheduled", corre
                 SyncJob.source_id==source_id,SyncJob.job_state=="RUNNING").order_by(SyncJob.id.desc()).limit(1))
             target="RETRYING" if retry else "FAILED"
             transitioned=bool(job and transition_sync_job(db,job,target_state=target,target_status=target,
-                finished_at=None if retry else now(),allowed_from={"RUNNING"},values={"heartbeat_at":now(),"error_message":str(exc)}))
+                finished_at=None if retry else now(),allowed_from={"RUNNING"},values={"heartbeat_at":now(),"error_message":failure_reason(exc)}))
             if transitioned:db.commit()
         if not job:
             raise

@@ -9,6 +9,16 @@ from sqlalchemy import update
 from .models import SyncJob
 
 
+def failure_reason(exc: BaseException) -> str:
+    """A failure reason that is never empty: the class name, then the message when there is one.
+
+    A timeout often has an empty message, which left ncp's failed job with no reason.
+    """
+    text = str(exc).strip()
+    name = type(exc).__name__
+    return f"{name}: {text}" if text else name
+
+
 ACTIVE_SYNC_JOB_STATES=frozenset({"QUEUED","RUNNING","RETRYING"})
 TERMINAL_SYNC_JOB_STATES=frozenset({"ABANDONED","FAILED","COMPLETED","COMPLETED_WITH_WARNINGS","CANCELLED","SKIPPED_ALREADY_RUNNING"})
 SYNC_JOB_TRANSITIONS={

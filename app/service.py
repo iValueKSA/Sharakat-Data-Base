@@ -14,17 +14,11 @@ from .database import SessionLocal
 logger = logging.getLogger("sharakat.service")
 
 
-def failure_reason(exc: BaseException) -> str:
-    """A failure reason that is never empty: the class name, then the message when there is one.
-
-    A timeout often has an empty message, which left ncp's failed job with no reason.
-    """
-    text = str(exc).strip()
-    name = type(exc).__name__
-    return f"{name}: {text}" if text else name
+from .sync_lifecycle import failure_reason  # re-exported: tests and callers import it from here
 from .models import Source, Opportunity, SourceOpportunity, SourceOpportunityDatasetMembership, SourceObservation, SourceOpportunityTaxonomy, OpportunityLocation, QualificationReview, SyncJob, SourceError, ChangeHistory, SystemEvent, AuditEvent, FieldProvenance, DuplicateCandidate, OpportunityConflict, SourceContentItem, LocationReview, TaxonomyMapping, OrganizationAlias, SourceLimitation, ModonLocation, NcpProjectEvent, AlertEvent, OpportunityAssetFacilityType, GeographicReferenceDataset, GeographicReferenceUnit
 from .filter_canonicalization import canonical_value, comparison_key
 from .standardization import STANDARDIZATION_VERSION, canonical_identity, standardize_opportunity
+from .owner_entities import canonical_owner_name, is_alias_of_canonical
 from .normalization import normalize_arabic, comparison_title, normalize_reference
 from .asset_facility_types import standardize_asset_facility_types
 from .entity_resolution import compare_source_records, values_equivalent
@@ -640,10 +634,20 @@ def apply_sector_phase2_after_ingestion(db:Session, master:Opportunity, *, sourc
                 master.updated_at=detected_at; master.last_updated_at=detected_at
                 db.add(ChangeHistory(opportunity_id=master.id,changed_field="sector",previous_value=previous,
                     new_value=target,source_id=source.id,detected_at=detected_at))
+                # Full per-item provenance, in the same shape as a governed classification: the data-quality
+                # coverage check reads the item, not the payload head, so an official correction must carry its
+                # own engine version and positive evidence or the master reads as "never classified".
+                positive_evidence=[{"sector_id":official_id,"field":f"{item['source_key']}:source_sector",
+                                    "signal":item["raw_value"],"rule_key":"P2_OFFICIAL_SOURCE_SUPERSEDES_INFERENCE",
+                                    "weight":10.0,"duplicate_representation":False}
+                                   for item in official_evidence]
                 db.add(SystemEvent(event_type="SECTOR_INFERENCE_PHASE2_OFFICIAL_OVERRIDE",created_at=detected_at,
-                    payload={"engine_version":SECTOR_P2_ENGINE_VERSION,"classifications":[{
+                    payload={"engine_version":GOVERNED_SECTOR_ENGINE_VERSION,"classifications":[{
                         "master_id":master.id,"sector":target,"classification_origin":"SOURCE_EXPLICIT",
-                        "rule_key":"P2_OFFICIAL_SOURCE_SUPERSEDES_INFERENCE","evidence_fields":official_evidence,
+                        "engine_version":GOVERNED_SECTOR_ENGINE_VERSION,
+                        "rule_key":"P2_OFFICIAL_SOURCE_SUPERSEDES_INFERENCE",
+                        "positive_evidence":positive_evidence,
+                        "evidence_fields":official_evidence,
                         "superseded_sector":previous,"inference_timestamp":detected_at.isoformat()}]}))
         elif len(explicit)>1 and not db.scalar(select(OpportunityConflict.id).where(
                 OpportunityConflict.opportunity_id==master.id,OpportunityConflict.field_name=="sector",
@@ -738,6 +742,9 @@ def _safe_record(db,source,raw,counts,owner_alias_registry=None,allow_master_cre
         if alias:
             owner_alias=alias
             master_owner=alias.canonical_name_ar
+    # 2026-12-08: the Master projection always carries the canonical spelling of the owner entity. The source record
+    # keeps the raw value it was published with (raw.owner is never changed).
+    master_owner=canonical_owner_name(master_owner) if master_owner else master_owner
     values=normalized_record(raw)
     # Canonical Master projection only. Keep RawOpportunity and SourceOpportunity
     # owner/status/location evidence exactly as received from the source.
@@ -760,7 +767,14 @@ def _safe_record(db,source,raw,counts,owner_alias_registry=None,allow_master_cre
         fields["publication_date"]={"raw":attributes.get("STARTDATE"),"canonical_id":None,"canonical_label":None,
             "mapping_status":"UNVERIFIED","rule":"furas_dates_raw_only_v1",
             "review_flags":["UNVERIFIED_DATE_FIELD_SEMANTICS"]}
-        if attributes.get("DURATION") not in (None, ""):
+        # User decision D1 (app/furas_duration.py): an Investment's bare DURATION is months as the Furas page
+        # shows it; a TemporaryRental's is not stated by the source ("غير واضح المدة", never converted).
+        # Neither opens a review item. Any other case keeps the unverified-review projection below.
+        from .furas_duration import MONTHS, apply_to_standardization
+        duration_decision=apply_to_standardization(standardization,attributes)
+        if duration_decision and duration_decision["status"]==MONTHS:
+            values["contract_duration_years"]=duration_decision["years"]
+        if attributes.get("DURATION") not in (None, "") and duration_decision is None:
             fields["contract_duration_years"]={"raw":attributes.get("DURATION"),"normalized":None,
                 "canonical_id":None,"canonical_label":None,"mapping_status":"REVIEW_REQUIRED",
                 "rule":"furas_duration_unit_and_semantics_unverified_v1",
@@ -980,6 +994,16 @@ def _safe_record(db,source,raw,counts,owner_alias_registry=None,allow_master_cre
             field_changed=new is not None and getattr(master,key)!=new
             if field_changed:
                 previous=getattr(master,key)
+                # A stored owner spelling that is a registered alias of the incoming canonical name is the same
+                # entity, not a competing value: the Master is moved onto the canonical name. Without this, a
+                # Master created before the alias was registered keeps its old spelling for ever, because every
+                # later sync reads the two as equivalent and skips the field (2026-12-08).
+                if (key=="opportunity_owner" and is_alias_of_canonical(previous)
+                        and new==canonical_owner_name(new) and values_equivalent(key,previous,new)):
+                    master_business_changed=_assign_if_changed(master,key,new) or master_business_changed
+                    db.add(ChangeHistory(opportunity_id=master.id,changed_field=key,previous_value=str(previous),
+                        new_value=str(new),source_id=source.id,detected_at=now))
+                    continue
                 same_source_value = not old or old.source_title == raw.title
                 if same_source_value and values_equivalent(key,previous,new):
                     continue
@@ -1110,6 +1134,15 @@ def _safe_record(db,source,raw,counts,owner_alias_registry=None,allow_master_cre
         queue_conflict_idempotently(db,opportunity_id=master.id,field_name="investment_value",
             conflict_type="STANDARDIZATION_REVIEW",selected_value=str(master.investment_value or ""),
             conflicting_value=str(investment_size),source_id=source.id,source_record_id=record.id,detected_at=now)
+    # 2026-12-08: a standardized contract duration above 99 years is not shown (standardization clears it) and is
+    # opened for review here, in every future sync, with the raw value and the reason. Idempotent per master/record.
+    duration_issue=[i for i in standardization.get("issues",[]) if i.get("code")=="DURATION_OUT_OF_RANGE"]
+    if duration_issue:
+        raw_duration=(standardization.get("fields") or {}).get("contract_duration_years",{}).get("raw")
+        queue_conflict_idempotently(db,opportunity_id=master.id,field_name="contract_duration_years",
+            conflict_type="DURATION_OUT_OF_RANGE",selected_value="غير محدد",
+            conflicting_value=f"{raw_duration} (مدة العقد أكبر من 99 سنة: قيمة غير صالحة، لن تُعرض، وتحتاج مراجعة)",
+            source_id=source.id,source_record_id=record.id,detected_at=now)
     prior_asset_assignments=db.scalars(select(OpportunityAssetFacilityType).where(OpportunityAssetFacilityType.source_record_id==record.id)).all()
     prior_by_id={item.canonical_id:item for item in prior_asset_assignments}
     prior_asset_ids=set(prior_by_id)
@@ -1444,6 +1477,16 @@ async def _sync_furas_checkpointed(db:Session,source:Source,job:SyncJob,counts:d
                 finished_at=finished,allowed_from={"RUNNING"},values={"heartbeat_at":finished}):
             raise SyncJobFinalizationConflict(f"Sync job {job.id} was finalized by another writer")
         if outcome=="SUCCESS":
+            # FURAS_AUTO_PROMOTION=gated: the duplicate-gated promotion of this complete sync's Al-Ahsa rows. A failure
+            # here never fails the sync: its writes are rolled back to the savepoint and the error is recorded.
+            from .furas_promotion import auto_promote_after_sync
+            savepoint=db.begin_nested()
+            try:
+                metrics["FURAS_AUTO_PROMOTION"]=auto_promote_after_sync(db,source,job,checkpoint,now=NOW())
+                savepoint.commit()
+            except Exception as exc:
+                savepoint.rollback()
+                metrics["FURAS_AUTO_PROMOTION"]={"ran":False,"error":f"{type(exc).__name__}: {exc}"[:300]}
             from .authority_sector import classify_all as classify_authority_sectors
             metrics["AUTHORITY_SECTOR_COUNTS"]=classify_authority_sectors(db,now=NOW())
             from .data_quality import evaluate_data_quality
@@ -1466,11 +1509,18 @@ def reconcile_status_lifecycle(db:Session,checked_at=None):
     checked_at=checked_at or NOW();updated_sources=0;updated_masters=0;reviews=0
     rows=db.scalars(select(SourceOpportunity)).all()
     affected_masters=set()
+    # SYNC_REMOVAL_RECONCILIATION_ENABLED=false (workstations, or a live release decision) means misses are
+    # recorded only: the miss counter must not drive any status change here either (2026-12-08: this hourly
+    # task removed 63 Al-Ahsa records on DEV while the switch was off). Date-based closures still apply.
+    removal_enabled=removal_reconciliation_enabled()
     for row in rows:
         source=row.source
         threshold=max(1,int(source.missing_confirmation_threshold or 3))
-        if (row.missing_successful_checks or 0)>=threshold:
+        threshold_reached=(row.missing_successful_checks or 0)>=threshold
+        if threshold_reached and removal_enabled:
             projected_source="أزيلت من المصدر";flags=[]
+        elif threshold_reached and row.canonical_status=="أزيلت من المصدر":
+            projected_source=row.canonical_status;flags=[]   # switch off: an existing removal is neither redone nor reopened
         else:
             dates=row.raw_dates if isinstance(row.raw_dates,dict) else {}
             projected_source,flags=resolve_source_state(source.source_key,row.canonical_status,row.raw_status,dates.get("deadline"),now=checked_at)

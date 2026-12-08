@@ -136,7 +136,7 @@ def test_future_sync_canonicalizes_master_but_preserves_source_owner_status_and_
     collect(db,sources[0],source_raw)
     master=db.scalars(select(Opportunity)).one()
     source_record=db.scalars(select(SourceOpportunity)).one()
-    assert master.opportunity_owner=="أمانة محافظة الأحساء"
+    assert master.opportunity_owner=="أمانة الأحساء"   # canonical spelling (2026-12-08)
     assert master.sector=="أخرى"
     assert master.activity=="أخرى"
     assert master.opportunity_type is None
@@ -238,14 +238,15 @@ def test_location_review_is_written_to_separate_queue(monkeypatch):
     assert completed_job.job_state=="COMPLETED"
     assert len(lifecycle_seen)==1
     assert lifecycle_seen[0].status=="SUCCESS" and lifecycle_seen[0].job_state=="COMPLETED" and lifecycle_seen[0].finished_at is not None
-    assert review.status=="REJECTED" and review.source_record_id==source_record.id
+    # POST_SYNC_AUTO_RESOLUTION=strict (default, 2026-12-08): a location review is not a conflict the master already
+    # settles nor a stale-review rule, so the post-sync resolver leaves it for a reviewer.
+    assert review.status=="PENDING" and review.source_record_id==source_record.id
     assert source_record.master_opportunity_id is None
     assert result["location_review_count"]==1
     from app.models import AuditEvent
-    system_review_audit=db.scalar(select(AuditEvent).where(AuditEvent.entity_type=="location_review",
-        AuditEvent.entity_id==str(review.id),AuditEvent.event_type=="REVIEW_LOCATION_REJECTED"))
-    assert system_review_audit and system_review_audit.request_metadata["actor"]=="SYSTEM"
-    assert result["source_metrics"]["REVIEWS_AUTO_RESOLVED"]==1
+    assert db.scalar(select(AuditEvent).where(AuditEvent.entity_type=="location_review",
+        AuditEvent.entity_id==str(review.id))) is None
+    assert result["source_metrics"]["REVIEWS_AUTO_RESOLVED"]==0
     db.close();engine.dispose()
 
 def test_investsaudi_exact_furas_link_supplies_locality_and_merges_across_taxonomy(monkeypatch):

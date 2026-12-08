@@ -19,18 +19,39 @@ SCOPED_BY_DESIGN = {
     "invest-saudi": "مصدر وطني يُصفّى على نطاق الأحساء",
     "zatca-elan": "منافسات هيئة الزكاة والضريبة والجمارك في منافذ الأحساء",
     "umm-al-qura-watchlist": "إعلانات أم القرى لجهات مختارة تخص الأحساء",
+    # 2026-12-08: these four stopped being "بحاجة لإعداد" and became heuristic listing sources
+    # (app/heuristic_listing.py). They are read on every sync and filtered to the Al-Ahsa scope, so they belong on
+    # the Al-Ahsa sources page from the first sync, before they have contributed a Master.
+    "chamber-alahsa": "غرفة الأحساء",
+    "chamber-eastern": "غرفة الشرقية: تُقرأ إعلاناتها وتُصفّى على نطاق الأحساء",
+    "sar-railways": "الخطوط الحديدية السعودية: تُقرأ إعلاناتها وتُصفّى على نطاق الأحساء",
+    "ncvc-alahsa": "المركز الوطني لتنمية الغطاء النباتي: تُقرأ إعلاناته وتُصفّى على نطاق الأحساء",
 }
 
 
-# Scheduled syncs run only for the in-scope sources (owner decision). One place: change this tuple to change the
-# schedule. Other sources stay in the database, with their data and their history; they are just not scheduled.
+# Owner decision 2026-12-08: these sources are DISABLED (enabled = false), not only hidden. seed_sources() never
+# changes `enabled` on an existing row, so scripts/disable_out_of_scope_sources.py applies this list to each database
+# (dry-run first, audited, idempotent). Their rows and records are kept.
+REPO_DISABLED_SOURCES = ("rcjy-investment-opportunities", "rcu-investment-opportunities")
+
+
+# Owner decision 2026-12-08: EVERY enabled opportunity source is on the Beat schedule, and no disabled source is.
+# A source that is enabled but unscheduled is never synced and silently goes stale, so the two lists must not drift:
+# tests/test_sync_fix.py asserts this tuple equals the repo's enabled source definitions
+# (DEFAULT_SOURCES with an adapter, minus the bootstrap-gated and REPO_DISABLED ones). To stop scheduling a source,
+# disable it (REPO_DISABLED_SOURCES) instead of removing it from here. The national sources below are filtered to
+# the Al-Ahsa scope inside their adapters, so scheduling them adds no out-of-scope data.
 SCHEDULED_SOURCE_KEYS = ("furas", "alahsa-opportunities", "ahda", "invest-saudi", "kfu", "ncp",
                          "zatca-elan", "umm-al-qura-watchlist",
                          "health-cluster-alahsa", "ksau-hs-alahsa", "national-guard-alahsa", "chamber-alahsa",
-                         "chamber-eastern", "sar-railways", "ncvc-alahsa")
+                         "chamber-eastern", "sar-railways", "ncvc-alahsa",
+                         # national sources, filtered to Al-Ahsa by their adapters
+                         "modon", "nhc", "pif", "mwan")
 
 
 def scheduled_in_scope(source_key: str) -> bool:
+    if source_key in REPO_DISABLED_SOURCES:
+        return False
     return source_key in SCHEDULED_SOURCE_KEYS
 
 

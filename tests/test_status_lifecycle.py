@@ -123,7 +123,7 @@ def test_published_status_adjudication_preserves_expiry_removal_cancellation_and
 
 def test_status_api_dashboard_filters_search_pagination_details_and_exports_agree(monkeypatch):
     # This test covers aggregation over every Master; the archive rule has its own tests (test_archive_rule.py).
-    monkeypatch.setattr(main, "archive_condition", lambda view: true())
+    monkeypatch.setattr(main, "archive_condition", lambda view, *args, **kwargs: true())
     engine=create_engine("sqlite://",connect_args={"check_same_thread":False},poolclass=StaticPool)
     Base.metadata.create_all(engine);factory=sessionmaker(bind=engine,expire_on_commit=False)
     monkeypatch.setattr(main,"SessionLocal",factory);monkeypatch.setattr(main,"engine",engine)

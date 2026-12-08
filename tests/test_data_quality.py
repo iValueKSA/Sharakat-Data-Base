@@ -690,6 +690,52 @@ def test_a_pipeline_event_with_an_unapproved_engine_fails_the_pipeline_gate(dq_d
     assert gates["SECTOR_PIPELINE_NOT_EXECUTED"]["status"] == "FAIL"
 
 
+def test_a_sector_its_official_source_corrected_counts_as_classified(dq_db):
+    """The official value supersedes the inference (app/service.py); that correction covers the master too."""
+    _pipeline_event(dq_db)
+    corrected = master(dq_db, "NEW-F")
+    corrected.sector = "العقارات والإنشاءات"
+    _governed_event(dq_db, [_governed_item(corrected.id, "تجاري")])          # the superseded inference
+    gates = _sector_gates(dq_db)
+    assert gates["NEW_MASTER_WITH_UNSPECIFIED_SECTOR"]["observed"] == 1      # not covered yet
+
+    dq_db.add(SystemEvent(event_type="SECTOR_INFERENCE_PHASE2_OFFICIAL_OVERRIDE",
+                          created_at=datetime.now(timezone.utc),
+                          payload={"engine_version": "ahda-governed-sector-classifier-1.0.0", "classifications": [{
+                              "master_id": corrected.id, "sector": "العقارات والإنشاءات",
+                              "classification_origin": "SOURCE_EXPLICIT",
+                              "engine_version": "ahda-governed-sector-classifier-1.0.0",
+                              "rule_key": "P2_OFFICIAL_SOURCE_SUPERSEDES_INFERENCE",
+                              "positive_evidence": [{"sector_id": "sector:real_estate_construction",
+                                                     "field": "invest-saudi:source_sector",
+                                                     "signal": "Real Estate & Construction", "weight": 10.0}],
+                              "evidence_fields": [{"source_key": "invest-saudi", "raw_value": "Real Estate & Construction"}],
+                              "inference_timestamp": "2026-12-06T14:18:07+00:00"}]}))
+    dq_db.flush()
+    gates = _sector_gates(dq_db)
+    assert gates["NEW_MASTER_WITH_UNSPECIFIED_SECTOR"]["observed"] == 0
+    assert gates["SECTOR_PIPELINE_NOT_EXECUTED"]["status"] == "PASS"
+
+
+def test_an_override_event_without_its_own_provenance_does_not_cover_a_master(dq_db):
+    """The shape written before 2026-12-08: engine version only at the payload head, no positive evidence."""
+    _pipeline_event(dq_db)
+    corrected = master(dq_db, "NEW-G")
+    corrected.sector = "العقارات والإنشاءات"
+    dq_db.add(SystemEvent(event_type="SECTOR_INFERENCE_PHASE2_OFFICIAL_OVERRIDE",
+                          created_at=datetime.now(timezone.utc),
+                          payload={"engine_version": "ahda-sector-controlled-relaxation-1.0.1", "classifications": [{
+                              "master_id": corrected.id, "sector": "العقارات والإنشاءات",
+                              "classification_origin": "SOURCE_EXPLICIT",
+                              "rule_key": "P2_OFFICIAL_SOURCE_SUPERSEDES_INFERENCE",
+                              "evidence_fields": [{"source_key": "invest-saudi", "raw_value": "Real Estate & Construction"}],
+                              "inference_timestamp": "2026-12-06T14:18:07+00:00"}]}))
+    dq_db.flush()
+    gates = _sector_gates(dq_db)
+    assert gates["NEW_MASTER_WITH_UNSPECIFIED_SECTOR"]["observed"] == 1
+    assert corrected.id in gates["NEW_MASTER_WITH_UNSPECIFIED_SECTOR"]["sample_ids"]
+
+
 def test_approved_engine_versions_match_the_engines_own_constants():
     from app.authority_sector import CLASSIFIER_VERSION
     from app.data_quality import APPROVED_SECTOR_ENGINE_VERSIONS

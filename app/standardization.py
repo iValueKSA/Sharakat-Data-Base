@@ -128,6 +128,9 @@ _OPPORTUNITY_TYPE_MODEL_KEYS = {comparison_key(value) for value in (
 )}
 _OPPORTUNITY_TYPE_CANONICALS = {
     comparison_key("تأجير مؤقت"): ("opportunity_type:temporary_rental", "تأجير مؤقت"),
+    # Owner decision 2026-12-08: Furas' OPPORTUNITYTYPE "Investment" is the approved label "استثمار". Registering
+    # it here is what makes it a type of its own in the filters, the counts and the exports, instead of "غير محدد".
+    comparison_key("استثمار"): ("opportunity_type:investment", "استثمار"),
 }
 _INVESTMENT_MODEL_LABELS = {
     "lease": "التأجير",
@@ -254,13 +257,15 @@ _TECHNICAL_ACTIVITY_ENUMS = {comparison_key(value) for value in (
     "WASTE_SECTOR_INVESTMENT", "PIPELINE_REFERENCE", "SECTOR_INFORMATION",
     "PROCUREMENT_LIKE",
 )}
+# Owner decision 2026-12-08: the canonical name is "أمانة الأحساء" (one spelling in the Master projection, the
+# filters and the exports). app/owner_entities.py holds the same decision for display-only values.
 _OWNER_ALIASES = {
-    **{comparison_key(x): ("al_ahsa_municipality", "أمانة محافظة الأحساء")
+    **{comparison_key(x): ("al_ahsa_municipality", "أمانة الأحساء")
        for x in ("أمانة الأحساء", "أمانة محافظة الأحساء", "Al Ahsa Municipality")},
     comparison_key("the Ministry of Municipalities"): ("momah", "وزارة البلديات والإسكان"),
 }
 _OWNER_UNSPECIFIED_KEYS = {comparison_key(x) for x in ("غير محدد", "غير محددة", "جهة غير محددة", MISSING_LABEL, "N/A", "None", "Unknown")}
-_OWNER_ALIASES[comparison_key("أمانة الأحساء")] = ("al_ahsa_municipality", "أمانة محافظة الأحساء")
+_OWNER_ALIASES[comparison_key("أمانة الأحساء")] = ("al_ahsa_municipality", "أمانة الأحساء")
 _OWNER_ALIASES[comparison_key("وزارة البلديات والإسكان")] = ("momah", "وزارة البلديات والإسكان")
 _LOCATION_ALIASES = {
     comparison_key(x): ("al_ahsa_governorate", "الأحساء")
@@ -524,6 +529,8 @@ def parse_area_sqm(value: object, *, source_key: str, source_payload: dict | Non
     return None
 
 
+MAX_CONTRACT_YEARS = 99   # 2026-12-08: a longer contract duration is invalid and goes to review
+
 def parse_contract_duration_years(value: object) -> float | None:
     """Normalize only explicit years or months; never guess from a bare number."""
     if value is None:
@@ -597,8 +604,17 @@ def standardize_field(dimension: str, value: object, *, source_key: str = "") ->
         dimension in {"opportunity_type", "type"}
         and key == comparison_key("تأجير مؤقت")
     )
+    source_scoped_investment = (
+        dimension in {"opportunity_type", "type"}
+        and str(source_key or "").casefold() == "furas"
+        and key == comparison_key("Investment")
+    )
     if source_scoped_temporary_rental:
         identity = {"id": "opportunity_type:temporary_rental", "label": "تأجير مؤقت"}
+    if source_scoped_investment:
+        # 2026-12-08: Furas publishes OPPORTUNITYTYPE "Investment" on every investment; it is the source's own
+        # type field, so it is mapped for Furas only (the same rule as TemporaryRental above).
+        identity = {"id": "opportunity_type:investment", "label": "استثمار"}
     if dimension == "investment_model":
         key = comparison_key(cleaned)
         if not cleaned:
@@ -621,6 +637,8 @@ def standardize_field(dimension: str, value: object, *, source_key: str = "") ->
     if dimension in {"opportunity_type", "type"} and cleaned:
         if source_scoped_temporary_rental:
             rule = "approved_furas_opportunity_type_v11"
+        elif source_scoped_investment:
+            rule = "approved_furas_investment_type_v1"
         elif approved_canonical_type:
             rule = "approved_canonical_opportunity_type_v11"
         elif key in _OPPORTUNITY_TYPE_REVIEW_KEYS:
@@ -643,7 +661,7 @@ def standardize_field(dimension: str, value: object, *, source_key: str = "") ->
         rule = "unchanged"
     canonical_identifier = identity["id"] if identity else ("sector:unspecified" if unmapped_sector else canonical_id(dimension, cleaned))
     if dimension in {"opportunity_type", "type"}:
-        mapping_status = ("MAPPED" if source_scoped_temporary_rental or approved_canonical_type else
+        mapping_status = ("MAPPED" if source_scoped_temporary_rental or source_scoped_investment or approved_canonical_type else
                           "MISSING" if not cleaned or (key in _OPPORTUNITY_TYPE_NON_TYPES and key not in _OPPORTUNITY_TYPE_REVIEW_KEYS)
                           else "REVIEW_REQUIRED")
     else:
@@ -653,7 +671,7 @@ def standardize_field(dimension: str, value: object, *, source_key: str = "") ->
     if dimension in {"opportunity_type", "type"}:
         # The general identity helper reserves "أخرى" separately, but the
         # standardizer never approves it without a source-scoped mapping.
-        if source_scoped_temporary_rental or approved_canonical_type:
+        if source_scoped_temporary_rental or source_scoped_investment or approved_canonical_type:
             canonical = identity["label"]
             canonical_identifier = identity["id"]
         else:
@@ -895,15 +913,23 @@ def standardize_opportunity(values: dict[str, Any], *, source_key: str = "", sou
         else:
             parsed = parse_numeric(raw_candidate)
         valid = parsed is not None
+        # 2026-12-08: a contract duration above MAX_CONTRACT_YEARS is not a duration (a source row repeated its area
+        # in the duration cell). It is not shown, and it is reported as a review item instead.
+        out_of_range = field == "contract_duration_years" and valid and parsed > MAX_CONTRACT_YEARS
+        if out_of_range:
+            valid = False
+            parsed = None
+            issues.append({"field": field, "code": "DURATION_OUT_OF_RANGE", "source_key": source_key})
         if field in {"land_area_sqm", "investment_value", "contract_duration_years"}:
             result[field] = parsed if valid else None
         elif raw_numeric is not None and isinstance(raw_numeric, str):
             result[field] = parsed if valid else None
-        if value is not None and (not valid or (field in {"land_area_sqm", "investment_value", "contract_duration_years"} and parsed < 0)):
+        if value is not None and not out_of_range and (not valid or (field in {"land_area_sqm", "investment_value", "contract_duration_years"} and parsed < 0)):
             issues.append({"field": field, "code": "INVALID_NUMERIC_PRESERVED", "source_key": source_key})
         fields[field] = {"raw": raw_numeric if raw_numeric is not None else value, "normalized": parsed if valid else None,
                          "canonical_id": None, "canonical_label": parsed if valid else None,
                          "mapping_status": "VALID" if valid else ("MISSING" if raw_numeric is None and value is None else "REVIEW_REQUIRED"),
-                         "rule": "source_unit_verified_numeric_v2" if valid else "preserve_unverified_measure"}
+                         "rule": ("source_unit_verified_numeric_v2" if valid else
+                                  "duration_out_of_range_review_v1" if out_of_range else "preserve_unverified_measure")}
     return {"values": result, "metadata": {"version": STANDARDIZATION_VERSION, "source_key": source_key,
             "fields": fields, "issues": issues}, "issues": issues}

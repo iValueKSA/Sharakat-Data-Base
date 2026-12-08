@@ -149,15 +149,17 @@ def test_anonymous_appendix_request_is_401_on_both_paths():
 
 # ----------------------------------------------------------------- owner normalization (display only)
 def test_exact_owner_aliases_map_to_the_canonical_name():
-    assert canonical_owner_name("أمانة الأحساء") == "أمانة محافظة الأحساء"
-    assert canonical_owner_name("أمانة محافظة الأحساء") == "أمانة محافظة الأحساء"
-    assert canonical_owner_name("  أمانة الأحساء  ") == "أمانة محافظة الأحساء"
+    assert canonical_owner_name("أمانة محافظة الأحساء") == "أمانة الأحساء"
+    assert canonical_owner_name("أمانة الاحساء") == "أمانة الأحساء"
+    assert canonical_owner_name("  أمانة محافظة الأحساء  ") == "أمانة الأحساء"
 
 
 def test_empty_owner_is_one_unspecified_entity_and_unknown_names_are_kept():
     assert canonical_owner_name(None) == UNSPECIFIED_OWNER
     assert canonical_owner_name("") == UNSPECIFIED_OWNER
-    assert canonical_owner_name("أمانة الاحساء") == "أمانة الاحساء"   # no fuzzy matching
+    # No fuzzy matching: only the spellings registered in CANONICAL_OWNER_ALIASES are mapped (2026-12-08 the
+    # municipality's own spellings were registered, so an unrelated name is still kept exactly as it is).
+    assert canonical_owner_name("أمانة الأحساء التجارية") == "أمانة الأحساء التجارية"
     assert canonical_owner_name("وزارة الاستثمار") == "وزارة الاستثمار"
 
 

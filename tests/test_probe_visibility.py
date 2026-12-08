@@ -38,4 +38,17 @@ def test_admin_sees_every_probe_only_source_marked_visible_for_admin(client, mon
     keys = _keys_for(client, monkeypatch, "admin")
     assert set(PROBE_ONLY) <= set(keys)
     assert all(keys[key]["al_ahsa_scope"]["visible"] for key in PROBE_ONLY)
-    assert "بحاجة لإعداد" in keys["chamber-alahsa"]["al_ahsa_scope"]["reason"]
+    # Only the sources that still have no parser are "بحاجة لإعداد"; the heuristic listing sources are not.
+    assert "بحاجة لإعداد" in keys["health-cluster-alahsa"]["al_ahsa_scope"]["reason"]
+    from app.new_sources import HEURISTIC_LISTING_KEYS
+    assert not set(HEURISTIC_LISTING_KEYS) & set(PROBE_ONLY)
+
+
+@pytest.mark.parametrize("role", [None, "viewer", "analyst", "admin"])
+def test_furas_pending_promotion_count_is_returned_to_admins_only(client, monkeypatch, role):
+    keys = _keys_for(client, monkeypatch, role)
+    furas = keys.get("furas")
+    if role == "admin":
+        assert furas is not None and furas["pending_promotion_count"] == 0     # seeded sources, no Furas rows yet
+    else:
+        assert all("pending_promotion_count" not in item for item in keys.values())

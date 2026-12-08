@@ -39,6 +39,7 @@ from .opportunity_kind import KIND_LABELS, KINDS, OPEN, OPEN_NO_DEADLINE_TEXT, T
 from .archive_rule import ARCHIVE_VIEW_LABELS, archive_condition, resolve_archive_view
 from .rcu_review_safety import rcu_conflict_source_value_is_promotable
 from .availability import available_condition, is_available, review_condition
+from .furas_duration import display_duration
 from .status_filter import ADMIN_ONLY_GROUPS, AVAILABLE as STATUS_AVAILABLE, group_condition, is_group
 from . import status_filter
 from .models import OpportunityRelisting
@@ -1161,6 +1162,8 @@ def list_source_review_items(status:str="PENDING",limit:int=100,x_admin_token:st
             "title":row.title,"reason_code":row.reason_code,"status":row.status,"url":(row.payload_json or {}).get("url"),
             "owner":(row.payload_json or {}).get("owner"),"location":(row.payload_json or {}).get("location"),
             "deadline":(row.payload_json or {}).get("deadline"),
+            # Why this item may already exist: collected when it was staged (app/new_sources.py duplicate_evidence).
+            "duplicate_evidence":(row.payload_json or {}).get("duplicate_evidence") or [],
             "first_seen_at":row.first_seen_at.isoformat() if row.first_seen_at else None,"master_id":row.master_id} for row in rows]}
 
 class SourceReviewApprovePayload(BaseModel):
@@ -1628,9 +1631,14 @@ def schedules(x_admin_token:str|None=Header(default=None)):
             # SQLite returns naive datetimes, PostgreSQL aware ones: compare only aware UTC values.
             success=_utc_aware(source.last_successful_sync)
             attempted=_utc_aware(source.last_attempted_sync)
-            next_run=(attempted or now)+timedelta(minutes=interval)
-            stale=bool(success and (now-success).total_seconds()>2*interval*60)
-            result.append({"source_key":source.source_key,"enabled":source.enabled,"interval_minutes":interval,"last_run":dt(attempted),"last_success":dt(success),"next_run":dt(next_run),"current_job":latest.id if latest and latest.job_state in ("QUEUED","RUNNING","RETRYING") else None,"last_job_state":latest.job_state if latest else None,"health":"STALE" if stale else source.technical_health})
+            # Beat enqueues a source only when it is enabled AND on the schedule (app/tasks.py enqueue_due_sources).
+            # Anything else has no next run and cannot go stale: showing a computed time for a disabled source is a
+            # false promise that it will sync.
+            from .source_scope import scheduled_in_scope
+            scheduled=bool(source.enabled) and scheduled_in_scope(source.source_key or "")
+            next_run=(attempted or now)+timedelta(minutes=interval) if scheduled else None
+            stale=bool(scheduled and success and (now-success).total_seconds()>2*interval*60)
+            result.append({"source_key":source.source_key,"enabled":source.enabled,"scheduled":scheduled,"interval_minutes":interval,"last_run":dt(attempted),"last_success":dt(success),"next_run":dt(next_run) if next_run else None,"current_job":latest.id if latest and latest.job_state in ("QUEUED","RUNNING","RETRYING") else None,"last_job_state":latest.job_state if latest else None,"health":"STALE" if stale else source.technical_health})
         paused=db.scalar(select(SystemSetting).where(SystemSetting.key=="pause_all_scheduled_syncs"))
         maintenance=db.scalar(select(SystemSetting).where(SystemSetting.key=="maintenance_mode"))
         return {"paused":bool(paused and paused.value=="true"),"maintenance_mode":bool(maintenance and maintenance.value=="true"),"sources":result}
@@ -2518,6 +2526,9 @@ def sources(request:Request, scope:str="al_ahsa"):
                 SourceOpportunity,SourceOpportunity.master_opportunity_id==Opportunity.id).where(
                 SourceOpportunity.source_id==source.id,visible)) or 0
             item.update(_archive_basis())
+            if caller_is_admin and source.source_key=="furas":
+                from .furas_promotion import pending_promotion_count
+                item["pending_promotion_count"]=pending_promotion_count(db,source)
             result.append(item)
         return result
 
@@ -2735,10 +2746,15 @@ def review_queue(x_admin_token:str|None=Header(default=None),domain:str=Query("a
     if domain!="all" and domain not in domains:raise HTTPException(422,"Unsupported review domain")
     if status_filter not in ("OPEN","RESOLVED","ALL"):raise HTTPException(422,"Unsupported review status")
     def wanted(raw):return status_filter=="ALL" or (status_filter=="OPEN" and raw in ("PENDING","OPEN")) or (status_filter=="RESOLVED" and raw not in ("PENDING","OPEN"))
+    def status_sql(column):
+        """The status filter in SQL, applied before LIMIT so older open items are never cut off by newer resolved ones."""
+        if status_filter=="OPEN":return column.in_(("PENDING","OPEN"))
+        if status_filter=="RESOLVED":return column.not_in(("PENDING","OPEN"))
+        return sql_true()
     now=utcnow();items=[]
     with SessionLocal() as db:
         if domain in ("all","duplicate"):
-            for row in db.scalars(select(DuplicateCandidate).order_by(DuplicateCandidate.created_at.desc()).limit(limit)).all():
+            for row in db.scalars(select(DuplicateCandidate).where(status_sql(DuplicateCandidate.status)).order_by(DuplicateCandidate.created_at.desc()).limit(limit)).all():
                 if not wanted(row.status):continue
                 a=db.get(Opportunity,row.left_opportunity_id);b=db.get(Opportunity,row.right_opportunity_id);created=row.created_at
                 items.append({"id":row.id,"domain":"duplicate","status":"OPEN" if row.status=="PENDING" else "RESOLVED","source_status":row.status,
@@ -2746,7 +2762,7 @@ def review_queue(x_admin_token:str|None=Header(default=None),domain:str=Query("a
                     "reason_key":"DUPLICATE_IDENTITY_AMBIGUITY","reason":"candidate_match","reason_label":"هل هاتان الفرصتان في الأصل فرصة واحدة؟",
                     "evidence":{"confidence_score":row.confidence_score,"explanation":row.explanation_json or {}},"url":None})
         if domain in ("all","location"):
-            for row in db.scalars(select(LocationReview).order_by(LocationReview.created_at.desc()).limit(limit)).all():
+            for row in db.scalars(select(LocationReview).where(status_sql(LocationReview.status)).order_by(LocationReview.created_at.desc()).limit(limit)).all():
                 if not wanted(row.status):continue
                 source=db.get(Source,row.source_id);record=db.get(SourceOpportunity,row.source_record_id) if row.source_record_id else None;created=row.created_at
                 items.append({"id":row.id,"domain":"location","status":"OPEN" if row.status=="PENDING" else "RESOLVED","source_status":row.status,
@@ -2755,7 +2771,7 @@ def review_queue(x_admin_token:str|None=Header(default=None),domain:str=Query("a
                     "source":source.source_name_ar if source else None,"source_record_id":row.source_record_id,
                     "evidence":{"location":row.source_location,"evidence":row.evidence,"description":row.description,"score":row.confidence_score},"url":record.source_url if record else None})
         if domain in ("all","qualification"):
-            for row in db.scalars(select(QualificationReview).order_by(QualificationReview.created_at.desc()).limit(limit)).all():
+            for row in db.scalars(select(QualificationReview).where(status_sql(QualificationReview.status)).order_by(QualificationReview.created_at.desc()).limit(limit)).all():
                 if not wanted(row.status):continue
                 source=db.get(Source,row.source_id);record=db.get(SourceOpportunity,row.source_record_id) if row.source_record_id else None;created=row.created_at
                 items.append({"id":row.id,"domain":"qualification","status":"OPEN" if row.status=="PENDING" else "RESOLVED","source_status":row.status,
@@ -2764,7 +2780,10 @@ def review_queue(x_admin_token:str|None=Header(default=None),domain:str=Query("a
                     "source":source.source_name_ar if source else None,"source_record_id":row.source_record_id,
                     "evidence":{"proposed_type":row.proposed_type},"url":row.source_url})
         if domain in ("all","field_conflict","taxonomy_conflict"):
-            query=select(OpportunityConflict).order_by(OpportunityConflict.detected_at.desc()).limit(limit)
+            query=select(OpportunityConflict).where(status_sql(OpportunityConflict.status))
+            if domain=="taxonomy_conflict":query=query.where(OpportunityConflict.conflict_type=="TAXONOMY_CONFLICT")
+            elif domain=="field_conflict":query=query.where(OpportunityConflict.conflict_type!="TAXONOMY_CONFLICT")
+            query=query.order_by(OpportunityConflict.detected_at.desc()).limit(limit)
             for row in db.scalars(query).all():
                 case_domain="taxonomy_conflict" if row.conflict_type=="TAXONOMY_CONFLICT" else "field_conflict"
                 if domain not in ("all",case_domain) or not wanted(row.status):continue
@@ -3093,8 +3112,8 @@ def _workbench_detail(db, item:dict, *, include_raw:bool=False):
                 "activity":master.activity,"sub_activity":master.sub_activity,"location":master.location_description,
                 "city":master.city,"district":master.district,"latitude":master.latitude,"longitude":master.longitude,
                 "area":master.land_area_sqm,"area_unit":"m²" if master.land_area_sqm is not None else None,
-                "investment_value":master.investment_value,"currency":master.currency,"duration":master.contract_duration_years,
-                "duration_unit":"year" if master.contract_duration_years is not None else None,"deadline":master.submission_deadline,
+                "investment_value":master.investment_value,"currency":master.currency,**display_duration(master),
+               "deadline":master.submission_deadline,
                 "updated_at":dt(master.updated_at)})
     item["masters"]=masters
     if domain=="duplicate":
@@ -3857,7 +3876,7 @@ def resolve_qualification_review(review_id:int,action:str,payload:ReviewDecision
 
 @app.get("/api/export.csv")
 def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",price_class:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str=""):
-    headers=["اسم الفرصة","الجهة المالكة","القطاع","النشاط","النشاط الفرعي","القطاع الفرعي","نوع الفرصة","المدينة","الحي / الموقع","المواقع التفصيلية","مرحلة المشروع","نموذج الاستثمار","نوع الأصل أو الموقع","المساحة (م²)","القيمة الاستثمارية","العملة","مدة العقد (سنة)","تاريخ النشر","آخر موعد للتقديم","الحالة","الرقم المرجعي الرسمي","معرّفات المصدر التقنية","المصدر الرئيسي","عدد المصادر","المصادر","رابط الفرصة","الدولة","المنطقة","المحافظة","المدينة / الموقع","الحي","حالة الموقع الجغرافي"]
+    headers=["اسم الفرصة","الجهة المالكة","القطاع","النشاط","النشاط الفرعي","القطاع الفرعي","نوع الفرصة","المدينة","الحي / الموقع","المواقع التفصيلية","مرحلة المشروع","نموذج الاستثمار","نوع الأصل أو الموقع","المساحة (م²)","القيمة الاستثمارية","العملة","مدة العقد","تاريخ النشر","آخر موعد للتقديم","الحالة","الرقم المرجعي الرسمي","معرّفات المصدر التقنية","المصدر الرئيسي","عدد المصادر","المصادر","رابط الفرصة","الدولة","المنطقة","المحافظة","المدينة / الموقع","الحي","حالة الموقع الجغرافي"]
     # Technical source ids are internal: investors and viewers get the export without that column (decided here, not in the lazy generator).
     internal=requester_sees_internal_detail()
     technical_column=headers.index("معرّفات المصدر التقنية")
@@ -3903,7 +3922,7 @@ def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_a
                 safe_location=o.location_description if geo.get("confirmed") else None
                 source_link=resolve_preferred_source_link(o.source_records)
                 source_external_ids=" | ".join(r.source_opportunity_id if ":" in r.source_opportunity_id else f"{r.source.source_key}:{r.source_opportunity_id}" for r in o.source_records)
-                values=[o.title_ar,canonical_value("owner",o.opportunity_owner),canonical_value("sector",o.sector),canonical_value("activity",o.activity),canonical_value("sub_activity",o.sub_activity),o.subsector,canonical_value("opportunity_type",o.opportunity_type),safe_city,safe_location,details["locations"],details["stages"],canonical_value("investment_model",o.investment_model),asset_facility_type_display(o),o.land_area_sqm,o.investment_value,o.currency if o.investment_value is not None else None,o.contract_duration_years,o.publication_date,o.submission_deadline,canonical_value("status",o.status),o.reference_number,source_external_ids,canonical_value("publication_platform",o.primary_publication_platform),len(o.source_records)," | ".join(r.source.source_name_ar for r in o.source_records),source_link.get("url") or "",geo.get("country"),geo.get("region"),geo.get("governorate"),geo.get("display_location"),geo.get("district"),geo.get("status_ar")]
+                values=[o.title_ar,canonical_value("owner",o.opportunity_owner),canonical_value("sector",o.sector),canonical_value("activity",o.activity),canonical_value("sub_activity",o.sub_activity),o.subsector,canonical_value("opportunity_type",o.opportunity_type),safe_city,safe_location,details["locations"],details["stages"],canonical_value("investment_model",o.investment_model),asset_facility_type_display(o),o.land_area_sqm,o.investment_value,o.currency if o.investment_value is not None else None,display_duration(o)["duration_text"],o.publication_date,o.submission_deadline,canonical_value("status",o.status),o.reference_number,source_external_ids,canonical_value("publication_platform",o.primary_publication_platform),len(o.source_records)," | ".join(r.source.source_name_ar for r in o.source_records),source_link.get("url") or "",geo.get("country"),geo.get("region"),geo.get("governorate"),geo.get("display_location"),geo.get("district"),geo.get("status_ar")]
                 chunk=io.StringIO();csv.writer(chunk).writerow([spreadsheet_safe(v) for v in public_row(values)]);yield chunk.getvalue()
     return StreamingResponse(generate(),media_type="text/csv; charset=utf-8",headers={"Content-Disposition":"attachment; filename=al-ahsa-opportunities.csv"})
 
@@ -4245,4 +4264,10 @@ def opp_json(o, geography=None):
     for r in o.source_records:
         link=resolve_source_link(r,r.source)
         sources.append({"name":r.source.source_name_ar,"publication_platform":r.source.source_name_ar,"publishing_entity":source_publishing_entity(r),"source_operator":r.source.organization_name,"url":link["url"],"historical_url":link["historical_url"],"checked_url":link["checked_url"],"link_health":link["link_health"],"link_checked_at":link["checked_at"],"url_repaired":link["url_repaired"],"key":r.source.source_key,"source_external_id":r.source_opportunity_id,"title":r.source_title,"raw_location":r.raw_location,"raw_status":r.raw_status,"canonical_status":canonical_value("status",r.canonical_status),"status_review_flags":((((r.standardized_data_json or {}).get("fields") or {}).get("status") or {}).get("review_flags") or []),"project_stage":(r.raw_data_json or {}).get("project_stage"),"investment_model":((((r.standardized_data_json or {}).get("fields") or {}).get("investment_model") or {}).get("canonical_label") if (((r.standardized_data_json or {}).get("fields") or {}).get("investment_model") or {}).get("mapping_status") == "MAPPED" else None),"qualification_reason":(r.raw_data_json or {}).get("qualification_reason"),"location_scope":(r.raw_data_json or {}).get("location_scope"),"opportunity_locations":[x.location_name for x in r.opportunity_locations] or (r.raw_data_json or {}).get("opportunity_locations",[])})
-    return {**_kind_fields(o),"id":o.id,"canonical_id":o.canonical_id,"title":o.title_ar,"owner":canonical_value("owner",canonical_owner_name(o.opportunity_owner)),"owner_source":o.opportunity_owner,"sector":authority_label_for(o),"source_sector":canonical_value("sector",o.sector),"activity":canonical_value("activity",o.activity),"sub_activity":canonical_value("sub_activity",o.sub_activity) if o.sub_activity else None,"subsector":canonical_value("subsector",o.subsector) if o.subsector else None,"type":canonical_value("opportunity_type",o.opportunity_type),"investment_model":canonical_value("investment_model",o.investment_model),"asset_facility_types":asset_types,"asset_facility_type":(" | ".join(item["label"] for item in asset_types) if asset_types else ASSET_FACILITY_TYPE_MISSING_LABEL),"city":display_city,"location":o.location_description if confirmed else None,"geography":{**geography,"status_ar":location_status_ar},"area":o.land_area_sqm,"area_unit":"m²" if o.land_area_sqm is not None else None,"investment_value":o.investment_value,"currency":o.currency if o.investment_value is not None else None,"duration":o.contract_duration_years,"duration_unit":"year" if o.contract_duration_years is not None else None,"deadline":o.submission_deadline,"status":canonical_status,"lifecycle_status":lifecycle_status(o.status),"reference":o.reference_number,"source_facts":source_fact_summary(o),"sources":sources,"source_count":len(o.source_records),"confidence":o.location_confidence_score,"first_seen":dt(o.first_seen_at),"updated_at":dt(o.last_updated_at)}
+    from .deadline_display import display_deadline
+    shown_deadline=display_deadline(o.submission_deadline,[r for r in o.source_records if r.source is not None])
+    kind_fields=_kind_fields(o)
+    if shown_deadline!=o.submission_deadline:
+        # Stale-only deadline: the card says "الموعد غير محدد"; kind and availability are unchanged.
+        kind_fields["deadline_label"]=deadline_label_for(kind_fields["kind"],shown_deadline,o.status)
+    return {**kind_fields,"id":o.id,"canonical_id":o.canonical_id,"title":o.title_ar,"owner":canonical_value("owner",canonical_owner_name(o.opportunity_owner)),"owner_source":o.opportunity_owner,"sector":authority_label_for(o),"source_sector":canonical_value("sector",o.sector),"activity":canonical_value("activity",o.activity),"sub_activity":canonical_value("sub_activity",o.sub_activity) if o.sub_activity else None,"subsector":canonical_value("subsector",o.subsector) if o.subsector else None,"type":canonical_value("opportunity_type",o.opportunity_type),"investment_model":canonical_value("investment_model",o.investment_model),"asset_facility_types":asset_types,"asset_facility_type":(" | ".join(item["label"] for item in asset_types) if asset_types else ASSET_FACILITY_TYPE_MISSING_LABEL),"city":display_city,"location":o.location_description if confirmed else None,"geography":{**geography,"status_ar":location_status_ar},"area":o.land_area_sqm,"area_unit":"m²" if o.land_area_sqm is not None else None,"investment_value":o.investment_value,"currency":o.currency if o.investment_value is not None else None,**display_duration(o),"deadline":shown_deadline,"status":canonical_status,"lifecycle_status":lifecycle_status(o.status),"reference":o.reference_number,"source_facts":source_fact_summary(o),"sources":sources,"source_count":len(o.source_records),"confidence":o.location_confidence_score,"first_seen":dt(o.first_seen_at),"updated_at":dt(o.last_updated_at)}

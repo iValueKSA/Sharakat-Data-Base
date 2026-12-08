@@ -1555,8 +1555,21 @@ def evaluate_data_quality(db: Session, *, scope: str = "full", trigger: str = "m
     pipeline_time=pipeline_event.created_at if pipeline_event else None
     # Per-master coverage: a master is covered only by its OWN governed item, from an approved engine version,
     # whose sector is the current sector and that carries evidence. An old pipeline event does not cover anyone.
+    # A sector the master's own official source states supersedes an inference (app/service.py
+    # apply_sector_phase2_after_ingestion). That correction is a classification of this master's current sector,
+    # with its own evidence, so it covers the master exactly like a governed classification. Without it, every
+    # master whose source later published its sector read as "new master that was never classified".
+    # SECTOR_SOURCE_VALUE_RECORDED is the same evidence written down for a sector that came from the source
+    # without an event (scripts/classify_masters_missing_sector.py): the source value, its field and its engine.
+    official_override_events=db.scalars(select(SystemEvent).where(
+        SystemEvent.event_type.in_(("SECTOR_INFERENCE_PHASE2_OFFICIAL_OVERRIDE", "SECTOR_SOURCE_VALUE_RECORDED"))
+    ).order_by(SystemEvent.id)).all()
+    official_override_rows=[item for event in official_override_events
+                            for item in ((event.payload or {}).get("classifications") or [])
+                            if item.get("master_id") in current_by_id
+                            and current_by_id[item["master_id"]].sector==item.get("sector")]
     covered_ids=set()
-    for item in governed_rows:
+    for item in governed_rows+official_override_rows:
         if item.get("engine_version") in APPROVED_SECTOR_ENGINE_VERSIONS and item.get("positive_evidence") \
                 and item.get("evidence_fields") and item.get("rule_key") and item.get("inference_timestamp"):
             covered_ids.add(item.get("master_id"))

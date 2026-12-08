@@ -45,7 +45,7 @@ BRAND = {
 HEADERS = [
     "اسم الفرصة", "الجهة المالكة", "القطاع", "النشاط", "النشاط الفرعي", "القطاع الفرعي", "نوع الفرصة",
     "المدينة", "الحي / الموقع", "المواقع التفصيلية", "مرحلة المشروع",
-    "نموذج الاستثمار", "المساحة (م²)", "القيمة الاستثمارية", "العملة", "مدة العقد (سنة)",
+    "نموذج الاستثمار", "المساحة (م²)", "القيمة الاستثمارية", "العملة", "مدة العقد",
     "تاريخ النشر", "آخر موعد للتقديم", "الحالة", "الرقم المرجعي الرسمي", "معرّفات المصدر التقنية",
     "المصدر الرئيسي", "عدد المصادر", "المصادر", "رابط الفرصة", "نوع الأصل أو الموقع",
     "الدولة", "المنطقة", "المحافظة", "المدينة / الموقع", "الحي", "حالة الموقع الجغرافي",
@@ -299,6 +299,9 @@ def build_opportunities_workbook(
     return workbook
 
 
+from .furas_duration import display_duration  # D1: months for Furas investments, "غير واضح المدة" for rentals
+
+
 def _opportunity_export_values(opportunity, source_fact_summary, spreadsheet_safe, canonicalize, geography_for, include_source_ids=True):
     details = source_fact_summary(opportunity)
     geography = geography_for(opportunity) or {}
@@ -319,7 +322,7 @@ def _opportunity_export_values(opportunity, source_fact_summary, spreadsheet_saf
         opportunity.land_area_sqm,
         opportunity.investment_value,
         opportunity.currency if opportunity.investment_value is not None else None,
-        opportunity.contract_duration_years,
+        display_duration(opportunity)["duration_text"],
         _excel_date(opportunity.publication_date),
         _excel_date(opportunity.submission_deadline),
         canonicalize("status", opportunity.status),

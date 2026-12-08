@@ -1,7 +1,7 @@
 """Review before publish for the new online sources (database-backed; temporary SQLite from tests/conftest.py)."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import func, select
@@ -23,9 +23,14 @@ def db():
         session.rollback()
 
 
+def _days_from_now(days: int) -> str:
+    """A deadline relative to today, so the fixtures never expire with the calendar (was "2026-12-08 10:00")."""
+    return (datetime.now(timezone.utc) + timedelta(days=days)).strftime("%Y-%m-%d 10:00")
+
+
 def _raw(external_id: str, title: str) -> RawOpportunity:
     return RawOpportunity(external_id=external_id, title=title, url="https://zatca.gov.sa/x", owner="هيئة الزكاة والضريبة والجمارك",
-                          location="منفذ سلوى", deadline="2026-12-08 10:00", status="Announced",
+                          location="منفذ سلوى", deadline=_days_from_now(30), status="Announced",
                           reference=external_id.split(":", 1)[-1], description=title,
                           raw={"opportunity_type": "منافسة"}, location_source_filtered=True)
 
@@ -125,7 +130,7 @@ def test_approve_refuses_an_item_whose_deadline_has_passed_since_it_was_staged(d
     """Expired items never become Masters: the approve path checks the deadline again."""
     source = db.scalar(select(Source).where(Source.source_key == ns.ZATCA_KEY))
     raw = _raw("zatca:TEST-6/1448", "منفذ سلوى - منتهية")
-    raw.deadline = "2026-12-06 10:00"
+    raw.deadline = _days_from_now(-2)
     ns.gate_review_record(db, source, raw, ns.base_counts(), _safe_record)
     db.commit()
     item = db.scalar(select(SourceReviewItem).where(SourceReviewItem.external_id == "zatca:TEST-6/1448"))
@@ -144,3 +149,87 @@ def test_approve_needs_no_reason_and_the_review_list_reports_location_and_auto_p
     item = db.scalar(select(SourceReviewItem).where(SourceReviewItem.external_id == "zatca:TEST-7/1448"))
     result = ns.approve_review_item(db, item.id, actor_id=1, actor_role="admin")
     assert result["status"] == "APPROVED"
+
+
+# ---------------------------------------------------------------- possible-duplicate evidence on a staged item
+
+def _existing_master_from_another_source(db, *, title: str, location: str, owner: str, reference: str, canonical_id="AH-DUP-1"):
+    """A live Master linked to a record of a different source, so the cross-source comparison can reach it."""
+    other = db.scalar(select(Source).where(Source.source_key == "furas"))
+    now = datetime.now(timezone.utc)
+    master = Opportunity(canonical_id=canonical_id, title_ar=title, normalized_title=title,
+                         primary_publication_platform="furas", status="متاحة", submission_deadline=_days_from_now(30),
+                         location_confidence_score=1, location_detection_method="fixture", location_evidence="fixture",
+                         data_quality_score=1, manual_review_required=False, first_seen_at=now, last_seen_at=now,
+                         last_updated_at=now, created_at=now, updated_at=now)
+    db.add(master)
+    db.flush()
+    db.add(SourceOpportunity(source_id=other.id, master_opportunity_id=master.id, source_opportunity_id=f"FURAS-{canonical_id}",
+                             source_title=title, normalized_source_title=title, source_url=f"https://furas.momah.gov.sa/ar/opportunity/{canonical_id}",
+                             raw_status="متاح", canonical_status="متاحة", first_seen_at=now, last_seen_at=now,
+                             content_hash=(canonical_id + "d" * 64)[:64], parser_version="test", source_owner=owner, raw_location=location,
+                             official_source_id_original=reference, official_source_id_normalized=reference,
+                             raw_data_json={"opportunity_type": "منافسة"}))
+    db.flush()
+    return master
+
+
+def test_a_staged_item_keeps_the_possible_duplicate_match_the_savepoint_rolls_back(db):
+    """The gate's savepoint discards everything written inside it, so the match is stored with the review item."""
+    title = "فرصة تأجير واستثمار في منفذ سلوى قطعة 114 مخطط 55"
+    master = _existing_master_from_another_source(db, title=title, location="منفذ سلوى", owner="هيئة الزكاة والضريبة والجمارك",
+                                                  reference="DUP-9/1448")
+    source = db.scalar(select(Source).where(Source.source_key == ns.ZATCA_KEY))
+    before = _masters(db)
+    counts = ns.base_counts()
+
+    staged = ns.gate_review_record(db, source, _raw("zatca:DUP-9/1448", title), counts, _safe_record)
+    db.commit()
+
+    assert staged is True and _masters(db) == before          # still nothing public
+    item = db.scalar(select(SourceReviewItem).where(SourceReviewItem.external_id == "zatca:DUP-9/1448"))
+    evidence = (item.payload_json or {}).get("duplicate_evidence")
+    assert evidence, "the possible-duplicate match must be persisted with the staged item"
+    match = evidence[0]
+    assert match["master_id"] == master.id and match["master_canonical_id"] == "AH-DUP-1"
+    assert match["score"] >= ns.CANDIDATE_SCORE and match["matched_source_key"] == "furas"
+    assert match["matching_fields"], "the reviewer must see which fields match"
+    assert "title_similarity" in match["matching_fields"]
+    assert item.reason_code == "NEW_MASTER_PENDING_APPROVAL_POSSIBLE_DUPLICATE"
+    assert counts["review_possible_duplicate_count"] == 1
+    # the master the savepoint created is never offered as its own duplicate
+    assert all(row["master_id"] != item.master_id for row in evidence)
+    # and the reviewer's own list carries it (GET /api/admin/source-review-items)
+    import app.main as main
+    monkey = main.review_write_auth
+    main.review_write_auth = lambda *a, **k: None
+    try:
+        listed = {row["external_id"]: row for row in main.list_source_review_items()["items"]}
+    finally:
+        main.review_write_auth = monkey
+    assert listed["zatca:DUP-9/1448"]["duplicate_evidence"][0]["master_id"] == master.id
+
+
+def test_a_later_sighting_does_not_erase_the_recorded_duplicate_match(db):
+    title = "فرصة تأجير واستثمار في منفذ البطحاء قطعة 7 مخطط 12"
+    _existing_master_from_another_source(db, title=title, location="منفذ البطحاء", owner="هيئة الزكاة والضريبة والجمارك",
+                                         reference="DUP-10/1448", canonical_id="AH-DUP-2")
+    source = db.scalar(select(Source).where(Source.source_key == ns.ZATCA_KEY))
+    raw = _raw("zatca:DUP-10/1448", title)
+    ns.gate_review_record(db, source, raw, ns.base_counts(), _safe_record)
+    db.commit()
+    ns.gate_review_record(db, source, raw, ns.base_counts(), _safe_record)   # next sync sees it again
+    db.commit()
+    item = db.scalar(select(SourceReviewItem).where(SourceReviewItem.external_id == "zatca:DUP-10/1448"))
+    assert (item.payload_json or {}).get("duplicate_evidence")
+
+
+def test_a_staged_item_with_no_similar_master_carries_no_duplicate_evidence(db):
+    source = db.scalar(select(Source).where(Source.source_key == ns.ZATCA_KEY))
+    counts = ns.base_counts()
+    ns.gate_review_record(db, source, _raw("zatca:SOLO-1/1448", "تشغيل مواقف في منفذ الخفجي"), counts, _safe_record)
+    db.commit()
+    item = db.scalar(select(SourceReviewItem).where(SourceReviewItem.external_id == "zatca:SOLO-1/1448"))
+    assert (item.payload_json or {}).get("duplicate_evidence") in (None, [])
+    assert item.reason_code == "NEW_MASTER_PENDING_APPROVAL"
+    assert "review_possible_duplicate_count" not in counts

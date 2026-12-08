@@ -38,7 +38,7 @@ def test_confirmed_canonical_dimensions_and_unmapped_values():
     assert canonical_value("sector", "فرصة استثمارية") == "غير محدد"
     assert canonical_id("sector", "فرصة استثمارية") == "sector:unspecified"
     assert canonical_value("activity", "اخرى") == canonical_value("activity", "أخرى")
-    assert canonical_identity("owner", "امانة الاحساء") == {"id": "al_ahsa_municipality", "label": "أمانة محافظة الأحساء"}
+    assert canonical_identity("owner", "امانة الاحساء") == {"id": "al_ahsa_municipality", "label": "أمانة الأحساء"}
     assert canonical_value("owner", "هيئة تطوير الأحساء") != canonical_value("owner", "أمانة الأحساء")
     assert canonical_id("owner", "أمانة تجريبية") != canonical_id("owner", "امانة تجريبية")
     assert canonical_value("activity", "أخرى") != canonical_value("activity", "غير محدد")
@@ -82,7 +82,7 @@ def test_standardize_opportunity_is_idempotent_and_retains_raw_provenance():
     standardized = standardize_opportunity(values, source_key="fixture", source_record=raw)
     again = standardize_opportunity(standardized["values"], source_key="fixture", source_record=raw)
     assert standardized["values"] == again["values"]
-    assert standardized["values"]["opportunity_owner"] == "أمانة محافظة الأحساء"
+    assert standardized["values"]["opportunity_owner"] == "أمانة الأحساء"
     assert standardized["values"]["sector"] == "أخرى"
     assert standardized["values"]["status"] == "Unknown"
     assert standardized["metadata"]["version"] == STANDARDIZATION_VERSION
@@ -237,3 +237,20 @@ def test_standardization_does_not_relabel_unknown_area_or_duration_as_canonical(
     assert result["values"]["contract_duration_years"] is None
     assert result["metadata"]["fields"]["land_area_sqm"]["mapping_status"]=="REVIEW_REQUIRED"
     assert result["metadata"]["fields"]["contract_duration_years"]["mapping_status"]=="REVIEW_REQUIRED"
+
+
+def test_contract_duration_above_99_years_is_out_of_range_review_not_shown():
+    # 2026-12-08: master 833 / record 3557 (alahsa-opportunities) carried its area "2763٫05 م²" in the duration cell.
+    raw = {"contract_text": "2763٫05 سنة", "raw": {}}
+    result = standardize_opportunity({"contract_duration_years": 2763.05}, source_key="alahsa-opportunities", source_record=raw)
+    assert result["values"]["contract_duration_years"] is None
+    field = result["metadata"]["fields"]["contract_duration_years"]
+    assert field["mapping_status"] == "REVIEW_REQUIRED" and field["rule"] == "duration_out_of_range_review_v1"
+    codes = [i["code"] for i in result["issues"] if i["field"] == "contract_duration_years"]
+    assert codes == ["DURATION_OUT_OF_RANGE"]
+
+
+def test_contract_duration_of_99_years_or_less_is_kept():
+    raw = {"contract_text": "99 سنة", "raw": {}}
+    result = standardize_opportunity({"contract_duration_years": 99}, source_key="alahsa-opportunities", source_record=raw)
+    assert result["values"]["contract_duration_years"] == 99

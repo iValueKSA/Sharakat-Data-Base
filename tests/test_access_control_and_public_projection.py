@@ -285,6 +285,28 @@ def test_schedules_do_not_fail_on_naive_sqlite_datetimes(client_and_factory):
     assert response.json()["sources"][0]["last_success"].startswith("2026-12-03T06:00:00")
 
 
+def test_schedules_show_no_next_run_for_a_disabled_or_unscheduled_source(client_and_factory):
+    """A disabled source is never enqueued by Beat, so a computed next_run would be a false promise."""
+    client, factory, _master = client_and_factory
+    with factory.begin() as db:
+        for key, enabled in (("rcjy-investment-opportunities", False), ("waha-development", True)):
+            db.add(Source(source_key=key, source_name_ar=key, organization_name=key, base_url="https://x.test",
+                          opportunities_url="https://x.test/list", source_type="official", enabled=enabled,
+                          technical_health="HEALTHY", coverage_status="UNKNOWN_COVERAGE",
+                          last_attempted_sync=datetime(2026, 12, 2, 6, 0),
+                          last_successful_sync=datetime(2026, 12, 2, 6, 0)))
+    rows = {row["source_key"]: row for row in
+            client.get("/api/admin/schedules", cookies=_cookies(factory, "admin")).json()["sources"]}
+
+    assert rows["furas"]["scheduled"] is True and rows["furas"]["next_run"]          # enabled and scheduled
+    disabled = rows["rcjy-investment-opportunities"]
+    assert disabled["enabled"] is False and disabled["scheduled"] is False
+    assert disabled["next_run"] is None and disabled["health"] != "STALE"
+    unscheduled = rows["waha-development"]                                           # enabled, but has no adapter
+    assert unscheduled["scheduled"] is False and unscheduled["next_run"] is None
+    assert disabled["last_run"].startswith("2026-12-02T06:00:00")                    # history is still reported
+
+
 def test_utc_normalisation_accepts_naive_and_aware_values():
     naive = datetime(2026, 12, 3, 6, 0)
     aware = datetime(2026, 12, 3, 9, 0, tzinfo=timezone.utc)

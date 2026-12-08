@@ -280,7 +280,14 @@ def test_every_new_source_is_registered_with_an_adapter_and_scheduled_by_one_lis
     for key in na.NEW_ADAPTERS:
         assert key in ADAPTERS
         assert key in SCHEDULED_SOURCE_KEYS
-    assert set(ns.REVIEW_SOURCE_KEYS) <= set(na.NEW_ADAPTERS)
+    # Every review-gated source has an adapter. Most are new-source adapters; NHC's lives in app/adapters.py
+    # and gained heuristic extraction on 2026-12-08, so the registry to check is ADAPTERS.
+    assert set(ns.REVIEW_SOURCE_KEYS) <= set(ADAPTERS)
+    # The four pages that the shared heuristic adapter reads are scheduled and are no longer probe-only. NHC keeps
+    # its own adapter and its own place in the schedule, which this change did not touch.
+    from app.heuristic_listing import LISTING_SOURCES
+    for key in LISTING_SOURCES:
+        assert key in SCHEDULED_SOURCE_KEYS and key not in na.PROBE_ONLY, key
 
 
 def test_new_public_sources_are_tender_kind():

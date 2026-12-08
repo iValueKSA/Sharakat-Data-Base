@@ -49,7 +49,17 @@ including HTTPS, start at boot and external databases, use the native runtime's 
    * `SYNC_REMOVAL_RECONCILIATION_ENABLED`: **an explicit release decision**. `true` lets confirmed
      repeated misses (guarded by the population-drop and second-scan checks) mark records removed from
      source; `false` records misses only. Unset means `true` in the application. Native workstations
-     always run with `false`. Record the chosen value in the release log.
+     always run with `false`. Record the chosen value in the release log. Since 2026-12-08 the hourly
+     status-lifecycle task honours it too: with `false` the miss counter changes no status.
+   * `POST_SYNC_AUTO_RESOLUTION`: `strict` (default) or `off`. After a successful sync, `strict` closes only
+     review items the master already settles plus the condition-based stale-review rules
+     (`app/stale_review_rules.py`); `off` closes nothing. The blanket "keep current" never runs automatically.
+   * `FURAS_AUTO_PROMOTION`: `gated` (default) or `off`. After each successful, complete Furas sync, `gated`
+     promotes that sync's Al-Ahsa rows behind the duplicate gate: a row becomes a new opportunity only with no
+     reference match (raw or normalized), no same normalized title and no cross-source candidate scoring ≥ 0.75;
+     a certain match is linked and anything else opens a review item (`FURAS_PROMOTION_MATCH_REVIEW`). One audit
+     event per created, linked or queued row. `off` leaves promotion to the manual `promote-furas` command, which
+     runs the same gate (`--dry-run` first, then `--apply --plan … --backup-id …`).
    * `ATTACHMENT_DIR=/var/lib/sharakat/attachments`
    * the bootstrap admin
    * SMTP settings

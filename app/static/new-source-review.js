@@ -7,7 +7,15 @@
 (function () {
   "use strict";
   const LIST = "/api/admin/source-review-items";
-  const REVIEW_KEYS = ["zatca-elan", "umm-al-qura-watchlist"];
+  // Every review-gated source (app/new_sources.py REVIEW_SOURCE_KEYS), including the heuristic listing sources.
+  const REVIEW_KEYS = ["zatca-elan", "umm-al-qura-watchlist", "chamber-alahsa", "chamber-eastern", "sar-railways",
+    "ncvc-alahsa", "nhc"];
+  const MATCH_FIELD_LABELS = {
+    title_similarity: "تشابه العنوان", location_similarity: "تشابه الموقع", area_similarity: "تشابه المساحة",
+    owner_match: "الجهة المالكة نفسها", plot_match: "رقم القطعة نفسه", plan_match: "رقم المخطط نفسه",
+    duration_match: "مدة العقد نفسها", deadline_match: "الموعد النهائي نفسه",
+    same_normalized_reference: "الرقم المرجعي نفسه",
+  };
   const MIN_REASON = 8;
   const ui = { active: null, items: [], autoPublish: {} };
   const num = value => Number(value || 0).toLocaleString("ar-SA-u-nu-latn");
@@ -65,9 +73,39 @@
         el("td", { class: "nsr-decide" },
           el("button", { type: "button", class: "button button-dark", onclick: () => openDecision(item, "approve") }, "اعتماد ونشر"),
           el("button", { type: "button", class: "button button-quiet", onclick: () => openDecision(item, "reject") }, "رفض"))));
+      const evidenceRow = duplicateRow(item);
+      if (evidenceRow) rows.push(evidenceRow);
       if (ui.active && ui.active.item.id === item.id) rows.push(decisionRow(ui.active));
     }
     $("newSourceReviewRows").replaceChildren(...rows);
+  }
+
+  // The possible-duplicate match recorded when the item was staged: matched master, score, matching fields.
+  function duplicateRow(item) {
+    const matches = item.duplicate_evidence || [];
+    if (!matches.length) return null;
+    const percent = value => `${Math.round(Number(value || 0) * 100)}%`;
+    const blocks = matches.map(match => {
+      const fields = Object.entries(match.matching_fields || {}).map(([key, value]) => {
+        const label = MATCH_FIELD_LABELS[key] || key;
+        return el("li", { text: typeof value === "number" ? `${label}: ${percent(value)}` : label });
+      });
+      return el("div", { class: "nsr-dup-match" },
+        el("p", { class: "nsr-dup-head" },
+          el("strong", { text: match.certain_match ? "مطابقة مؤكدة محتملة" : "تشابه محتمل" }),
+          el("span", { text: ` — درجة التشابه ${percent(match.score)} مع فرصة قائمة: ` }),
+          el("span", { class: "nsr-dup-master", dir: "auto",
+            text: `${match.master_canonical_id || match.master_id} — ${match.master_title || ""}` }),
+          match.matched_source_key ? el("span", { class: "nsr-muted", text: ` (سجل من ${sourceName(match.matched_source_key)})` }) : null),
+        fields.length ? el("ul", { class: "nsr-dup-fields" }, ...fields) : null,
+        (match.contradicting_evidence || []).length
+          ? el("p", { class: "nsr-muted", text: `فروق: ${match.contradicting_evidence.join(" · ")}` }) : null,
+        match.matched_source_url ? el("a", { href: match.matched_source_url, target: "_blank",
+          rel: "noopener noreferrer", class: "nsr-link" }, "فتح سجل الفرصة القائمة") : null);
+    });
+    return el("tr", { class: "nsr-dup-row", "data-review-duplicates": item.id }, el("td", { colspan: "7" },
+      el("div", { class: "nsr-dup", role: "note", "aria-label": "تشابه محتمل مع فرصة قائمة" },
+        el("p", { class: "nsr-dup-lead", text: "قبل الاعتماد: قد تكون هذه الفرصة مكررة." }), ...blocks)));
   }
 
   function openDecision(item, kind) {

@@ -381,29 +381,25 @@ def test_resolver_is_idempotent_after_terminal_resolution(monkeypatch):
         engine.dispose()
 
 
-def test_post_sync_resolver_closes_source_backlog_with_system_audit_and_is_idempotent(monkeypatch):
+def test_post_sync_resolver_never_runs_blanket_keep_current(monkeypatch):
+    # 2026-12-08: an undecided conflict used to be closed as "keep current" after every sync (70 such closures
+    # on DEV, master 246 among them). Under POST_SYNC_AUTO_RESOLUTION=strict (default) it stays OPEN.
+    monkeypatch.delenv("POST_SYNC_AUTO_RESOLUTION", raising=False)
     factory, engine, source_id, _, _, review_id = fixture(monkeypatch)
     try:
         with factory() as db:
             started=datetime.now(timezone.utc)+timedelta(seconds=1)
             job=SyncJob(source_id=source_id,started_at=started,status="RUNNING",job_state="RUNNING")
             db.add(job);db.commit();job_id=job.id
+        for _ in range(2):
+            with factory() as db:
+                result=resolve_post_sync_reviews(db,source_id=source_id,job_id=job_id)
+                assert result["reviews_auto_resolved"]==0
+                assert result["reviews_left_open"]==1
+                db.commit()
         with factory() as db:
-            result=resolve_post_sync_reviews(db,source_id=source_id,job_id=job_id)
-            assert result["reviews_auto_resolved"]==1
-            assert result["reviews_left_open"]==0
-            db.commit()
-        with factory() as db:
-            audit=db.scalar(select(AuditEvent).where(AuditEvent.entity_id==str(review_id),
-                AuditEvent.event_type=="REVIEW_FIELD_KEEP"))
-            assert db.get(OpportunityConflict,review_id).status=="RESOLVED_KEEP"
-            assert audit and audit.request_metadata["actor"]=="SYSTEM"
-            prior_audits=db.query(AuditEvent).filter_by(entity_id=str(review_id),event_type="REVIEW_FIELD_KEEP").count()
-            repeated=resolve_post_sync_reviews(db,source_id=source_id,job_id=job_id)
-            assert repeated["reviews_auto_resolved"]==0 and repeated["reviews_left_open"]==0
-            db.commit()
-        with factory() as db:
-            assert db.query(AuditEvent).filter_by(entity_id=str(review_id),event_type="REVIEW_FIELD_KEEP").count()==prior_audits
+            assert db.get(OpportunityConflict,review_id).status=="OPEN"
+            assert db.query(AuditEvent).filter_by(entity_id=str(review_id)).count()==0
     finally:
         engine.dispose()
 

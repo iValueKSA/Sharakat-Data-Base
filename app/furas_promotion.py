@@ -3,15 +3,18 @@
 Rows reach this step only because the checkpoint capture stored them with
 allow_master_creation=False. Promotion decides, per row, one of four outcomes:
 
-- CREATE  no exact evidence links the row to a Master and no Master has the same
-          normalized title -> a new Master through the validated record path
-          (_safe_record with match_existing=False, so no fuzzy matching runs).
-- LINK    exact evidence names exactly one Master: the same Furas OBJECTID on a
-          linked record, the same normalized official reference on a Master from
-          another source, or an active approved alias.
-- REVIEW  exact evidence names several Masters, or the normalized title equals an
-          existing Master without exact evidence (for example a re-tender series).
-          A review item is written; the platform never guesses.
+- CREATE  (verdict NEW) the duplicate gate finds nothing: no reference match (raw or
+          normalized, on any Master or linked record), no Master with the same normalized
+          title, and no cross-source candidate scoring >= 0.75 under the platform's own
+          entity-resolution comparison -> a new Master through the validated record path
+          (_safe_record with match_existing=False).
+- LINK    (verdict DUPLICATE) a certain match names exactly one Master: the same Furas
+          OBJECTID on a linked record, the same reference, an active approved alias, or one
+          cross-source candidate the platform would auto-merge (auto_merge_safe, score >= 0.90).
+- REVIEW  (verdict POSSIBLE DUPLICATE) anything else the gate finds: several Masters, the
+          same normalized title, a reference shared with a different Furas lot, or a
+          cross-source candidate >= 0.75 that is not certain. A review item is written
+          (FURAS_PROMOTION_MATCH_REVIEW); the platform never guesses.
 - BLOCKED a gate refused the row: identity quarantine, alias lookup-only,
           outside the Al-Ahsa CITY_ID scope, or unusable raw data.
 
@@ -23,18 +26,20 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import urllib.parse
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from .adapters import FurasAdapter, furas_raw_from_feature
+from .entity_resolution import compare_source_records
 from .furas_identity_quarantine import resolve_or_quarantine_furas_national
 from .furas_listing import PROXY, FurasLookupError, _get_json, layer_url
 from .models import Opportunity, QualificationReview, Source, SourceIdentityAlias, SourceOpportunity
-from .normalization import normalize_arabic
+from .normalization import normalize_arabic, normalize_reference
 from .security import audit
 from .source_identity_aliases import resolve_source_identity
 from .status_lifecycle import local_today
@@ -43,6 +48,11 @@ ACTOR = "system:furas-promotion"
 CREATE, LINK, REVIEW, BLOCKED = "CREATE", "LINK", "REVIEW", "BLOCKED"
 OUTCOMES = (CREATE, LINK, REVIEW, BLOCKED)
 REVIEW_PROPOSED_TYPE = "FURAS_PROMOTION_MATCH_REVIEW"
+VERDICTS = {CREATE: "NEW", LINK: "DUPLICATE", REVIEW: "POSSIBLE DUPLICATE", BLOCKED: "BLOCKED"}
+CANDIDATE_SCORE = .75          # the sync's own duplicate-candidate threshold (service._safe_record)
+CERTAIN_SCORE = .90            # the sync's own auto-merge threshold
+AUTO_ACTOR = "SYSTEM:furas_auto_promotion"
+AUTO_MODES = ("off", "gated")
 
 
 def _attributes(row: SourceOpportunity) -> dict:
@@ -109,6 +119,8 @@ def _exact_link_targets(db, source, row, oid) -> dict[int, str]:
             SourceOpportunity.source_reference_number_normalized == normalized_ref)).all()
         for other in cross:
             targets.setdefault(other.master_opportunity_id, "SAME_OFFICIAL_REFERENCE")
+    for master_id, kind in _reference_targets(db, source, row, oid).items():
+        targets.setdefault(master_id, kind)
     alias = db.scalar(select(SourceIdentityAlias).where(
         SourceIdentityAlias.source_id == source.id, SourceIdentityAlias.alias_provider_id == row.source_opportunity_id,
         SourceIdentityAlias.status == "ACTIVE"))
@@ -117,6 +129,66 @@ def _exact_link_targets(db, source, row, oid) -> dict[int, str]:
         if target is not None and target.master_opportunity_id:
             targets.setdefault(target.master_opportunity_id, "APPROVED_ALIAS")
     return targets
+
+
+def _other_furas_lot(db, source, master_id: int, oid) -> bool:
+    """True when the Master's links are all Furas rows with a different OBJECTID: under the Furas identity rule it is
+    a different lot, so sharing a title or a reference with it is not certain evidence."""
+    links = db.scalars(select(SourceOpportunity).where(SourceOpportunity.master_opportunity_id == master_id)).all()
+    return (bool(links) and all(link.source_id == source.id for link in links) and oid is not None
+            and all(str(_attributes(link).get("OBJECTID")) != str(oid) for link in links))
+
+
+def _reference_targets(db, source, row, oid) -> dict[int, str]:
+    """Masters sharing the row's reference, raw or normalized, on the Master itself or on any linked record."""
+    raw_ref = (row.source_reference_number or "").strip()
+    norm_refs = sorted({value for value in ((row.source_reference_number_normalized or "").strip(),
+                                            (normalize_reference(raw_ref) or "") if raw_ref else "") if value})
+    if not raw_ref and not norm_refs:
+        return {}
+    found: set[int] = set()
+    master_terms, record_terms = [], []
+    if norm_refs:
+        master_terms.append(Opportunity.reference_number_normalized.in_(norm_refs))
+        record_terms.append(SourceOpportunity.source_reference_number_normalized.in_(norm_refs))
+    if raw_ref:
+        master_terms.append(Opportunity.reference_number == raw_ref)
+        record_terms.append(SourceOpportunity.source_reference_number == raw_ref)
+    found.update(db.scalars(select(Opportunity.id).where(Opportunity.merged_into_id.is_(None), or_(*master_terms))).all())
+    found.update(m for m in db.scalars(select(SourceOpportunity.master_opportunity_id).where(
+        SourceOpportunity.id != row.id, SourceOpportunity.master_opportunity_id.is_not(None), or_(*record_terms))).all())
+    return {master_id: ("SAME_REFERENCE_OTHER_FURAS_LOT" if _other_furas_lot(db, source, master_id, oid)
+                        else "SAME_REFERENCE") for master_id in sorted(found)}
+
+
+def _cross_source_candidates(db, source, row) -> dict[int, dict]:
+    """The platform's duplicate comparison against every record of another source linked to a live Master.
+
+    Returns master_id -> best comparison for masters reaching the sync's candidate signal (score >= 0.75, a strong
+    composite match, or the same identifier). Same-source fuzzy matching stays prohibited, as in the sync."""
+    best: dict[int, dict] = {}
+    priors = db.scalars(select(SourceOpportunity).join(Opportunity, Opportunity.id == SourceOpportunity.master_opportunity_id)
+                        .where(SourceOpportunity.source_id != source.id, Opportunity.merged_into_id.is_(None))).all()
+    for prior in priors:
+        if prior.source is None:
+            continue
+        features = compare_source_records(prior, row)
+        score = features["current_duplicate_score"]
+        if not (score >= CANDIDATE_SCORE or features["strong_composite_match"] or features["exact_identifier_match"]):
+            continue
+        master_id = prior.master_opportunity_id
+        if master_id not in best or score > best[master_id]["current_duplicate_score"]:
+            best[master_id] = features
+    return best
+
+
+def _candidate_evidence(master_id: int, features: dict) -> str:
+    text = f"master {master_id} score {features['current_duplicate_score']:.2f}"
+    if features.get("positive_evidence"):
+        text += ": " + "; ".join(features["positive_evidence"])
+    if features.get("contradicting_evidence"):
+        text += " | against: " + "; ".join(features["contradicting_evidence"])
+    return text
 
 
 def _same_title_masters(db, source, row, oid) -> list[int]:
@@ -130,14 +202,7 @@ def _same_title_masters(db, source, row, oid) -> list[int]:
         return []
     candidates = db.scalars(select(Opportunity.id).where(
         Opportunity.merged_into_id.is_(None), Opportunity.normalized_title == row.normalized_source_title)).all()
-    matches = []
-    for master_id in candidates:
-        links = db.scalars(select(SourceOpportunity).where(SourceOpportunity.master_opportunity_id == master_id)).all()
-        furas_only = bool(links) and all(link.source_id == source.id for link in links)
-        if furas_only and oid is not None and all(str(_attributes(link).get("OBJECTID")) != str(oid) for link in links):
-            continue
-        matches.append(master_id)
-    return matches
+    return [master_id for master_id in candidates if not _other_furas_lot(db, source, master_id, oid)]
 
 
 def same_title_within_batch(entries: list[dict], source) -> list[dict]:
@@ -159,6 +224,21 @@ def same_title_within_batch(entries: list[dict], source) -> list[dict]:
     return entries
 
 
+def unpromoted_rows_query(source):
+    """The candidate query promote-furas starts from: Furas rows of this source that have no Master yet."""
+    return select(SourceOpportunity).where(SourceOpportunity.source_id == source.id,
+                                           SourceOpportunity.master_opportunity_id.is_(None)).order_by(SourceOpportunity.id)
+
+
+def pending_promotion_count(db, source) -> int:
+    """Admin indicator "<n> بانتظار الترحيل": the promotion candidate query restricted to the Al-Ahsa CITY_ID scope.
+
+    No network call, so the live public-listing check of the command is not repeated here: the count is an upper
+    bound of what a dry-run selects (the dry-run still decides CREATE / LINK / REVIEW / BLOCKED)."""
+    return sum(1 for row in db.scalars(unpromoted_rows_query(source)).all()
+               if str(_attributes(row).get("CITY_ID") or "").strip() in FurasAdapter.ahsa_city_ids)
+
+
 def classify(db, source, public_ids: set[int], approved_links: dict[int, int] | None = None) -> list[dict]:
     """Read-only plan: one entry per public-listing Furas row that has no Master.
 
@@ -166,9 +246,7 @@ def classify(db, source, public_ids: set[int], approved_links: dict[int, int] | 
     Such a row becomes LINK with evidence OWNER_APPROVED_LINK, and only if the master exists and the gates pass.
     """
     approved_links = approved_links or {}
-    rows = db.scalars(select(SourceOpportunity).where(
-        SourceOpportunity.source_id == source.id, SourceOpportunity.master_opportunity_id.is_(None)).order_by(
-        SourceOpportunity.id)).all()
+    rows = db.scalars(unpromoted_rows_query(source)).all()
     plan = []
     for row in rows:
         oid = _attributes(row).get("OBJECTID")
@@ -196,21 +274,39 @@ def classify(db, source, public_ids: set[int], approved_links: dict[int, int] | 
             plan.append(entry)
             continue
         targets = _exact_link_targets(db, source, row, oid)
-        if len(targets) == 1:
+        uncertain = {m: kind for m, kind in targets.items() if kind == "SAME_REFERENCE_OTHER_FURAS_LOT"}
+        if len(targets) == 1 and not uncertain:
             (master_id, evidence), = targets.items()
             entry.update(outcome=LINK, master_ids=[master_id], evidence=evidence, reason="EXACT_EVIDENCE")
-        elif len(targets) > 1:
+        elif targets:
             entry.update(outcome=REVIEW, master_ids=sorted(targets), evidence="; ".join(sorted(set(targets.values()))),
-                         reason="EXACT_EVIDENCE_NAMES_SEVERAL_MASTERS")
+                         reason="REFERENCE_SHARED_WITH_ANOTHER_FURAS_LOT" if len(targets) == 1
+                         else "EXACT_EVIDENCE_NAMES_SEVERAL_MASTERS")
         else:
             same_title = _same_title_masters(db, source, row, oid)
+            candidates = _cross_source_candidates(db, source, row)
+            certain = {m: f for m, f in candidates.items()
+                       if f["auto_merge_safe"] and f["current_duplicate_score"] >= CERTAIN_SCORE}
+            evidence = "; ".join(_candidate_evidence(m, f) for m, f in sorted(candidates.items()))
             if same_title:
-                entry.update(outcome=REVIEW, master_ids=sorted(same_title),
-                             reason="SAME_NORMALIZED_TITLE_WITHOUT_EXACT_EVIDENCE")
+                entry.update(outcome=REVIEW, master_ids=sorted(set(same_title) | set(candidates)),
+                             reason="SAME_NORMALIZED_TITLE_WITHOUT_EXACT_EVIDENCE",
+                             evidence=("same normalized title as masters " + ", ".join(map(str, sorted(same_title)))
+                                       + ("; " + evidence if evidence else "")))
+            elif len(candidates) == 1 and len(certain) == 1:
+                (master_id, _features), = certain.items()
+                entry.update(outcome=LINK, master_ids=[master_id], reason="CERTAIN_CROSS_SOURCE_MATCH",
+                             evidence=evidence)
+            elif candidates:
+                entry.update(outcome=REVIEW, master_ids=sorted(candidates), reason="CROSS_SOURCE_CANDIDATE",
+                             evidence=evidence)
             else:
-                entry.update(outcome=CREATE, reason="NO_EXACT_EVIDENCE_NO_SAME_TITLE")
+                entry.update(outcome=CREATE, reason="NO_REFERENCE_TITLE_OR_CANDIDATE_MATCH")
         plan.append(entry)
-    return same_title_within_batch(plan, source)
+    plan = same_title_within_batch(plan, source)
+    for entry in plan:
+        entry["verdict"] = VERDICTS[entry["outcome"]]
+    return plan
 
 
 def summarize(plan: list[dict]) -> dict:
@@ -220,12 +316,17 @@ def summarize(plan: list[dict]) -> dict:
     return counts
 
 
-def apply(db, source, public_ids: set[int], *, now=None) -> dict:
-    """Owner-approved real run. Re-classifies first; idempotent (linked rows are skipped)."""
+def apply(db, source, public_ids: set[int], *, now=None, actor: str = ACTOR, extra: dict | None = None,
+          details: list | None = None, plan: list[dict] | None = None) -> dict:
+    """Gated run: CREATE (NEW), LINK (certain match) and REVIEW (possible duplicate) rows, one AuditEvent each.
+
+    Re-classifies first unless a freshly computed plan is passed; idempotent (linked rows are skipped, an existing
+    review item is not written twice). BLOCKED rows are never written. details, when given, collects what was done.
+    """
     from .service import _safe_record  # validated record path; imported here to avoid a cycle
     now = now or datetime.now(timezone.utc)
     done = {CREATE: 0, LINK: 0, REVIEW: 0, BLOCKED: 0}
-    for entry in classify(db, source, public_ids):
+    for entry in (plan if plan is not None else classify(db, source, public_ids)):
         row = db.get(SourceOpportunity, entry["source_record_id"])
         if row is None or row.master_opportunity_id is not None:
             continue
@@ -250,10 +351,13 @@ def apply(db, source, public_ids: set[int], *, now=None) -> dict:
         else:
             continue
         audit(db, "FURAS_PROMOTION_" + outcome, None, "source_opportunity", str(row.id), before=None,
-              after={"outcome": outcome, "master_ids": entry["master_ids"]},
-              metadata={"actor": ACTOR, "reason": entry["reason"], "evidence": entry["evidence"],
-                        "objectid": entry["objectid"], "applied_at": now.isoformat()})
+              after={"outcome": outcome, "verdict": VERDICTS[outcome], "master_ids": entry["master_ids"]},
+              metadata={"actor": actor, "reason": entry["reason"], "evidence": entry["evidence"],
+                        "objectid": entry["objectid"], "applied_at": now.isoformat(), **(extra or {})})
         done[outcome] += 1
+        if details is not None:
+            details.append({"source_record_id": row.id, "source_opportunity_id": row.source_opportunity_id,
+                            "objectid": entry["objectid"], "outcome": outcome, "master_ids": entry["master_ids"]})
     from .authority_sector import classify_all as classify_authority_sectors
     classify_authority_sectors(db, now=now)   # authority sector for new Masters; outcome counts stay unchanged
     db.flush()
@@ -262,6 +366,78 @@ def apply(db, source, public_ids: set[int], *, now=None) -> dict:
 
 class PromotionRefused(RuntimeError):
     """The apply was refused; nothing was written."""
+
+
+def _plan_key(plan: list[dict]) -> set[tuple]:
+    return {(e["source_record_id"], e["outcome"], tuple(e.get("master_ids") or ())) for e in plan if e["outcome"] != BLOCKED}
+
+
+def apply_gated(db, source, public_ids: set[int], planned: list[dict], *, backup_id: str, now=None) -> dict:
+    """Manual --apply: the dry-run plan through the duplicate gate (create NEW, link certain, queue possible).
+
+    Refuses (and rolls back) unless the live classification still gives exactly the dry run's outcome per row."""
+    if not backup_id or not backup_id.strip():
+        raise PromotionRefused("a backup id is required")
+    now = now or datetime.now(timezone.utc)
+    fresh = classify(db, source, public_ids)
+    if _plan_key(fresh) != _plan_key(planned):
+        db.rollback()
+        raise PromotionRefused("the database or the public listing changed since the dry run; re-run the dry run")
+    details: list[dict] = []
+    counts = apply(db, source, public_ids, now=now, extra={"backup_id": backup_id}, details=details, plan=fresh)
+    for item in details:
+        if item["outcome"] == CREATE and not item["master_ids"]:
+            db.rollback()
+            raise PromotionRefused(f"record {item['source_record_id']} was not linked to a new master; rolled back")
+    db.commit()
+    return {"counts": counts, "details": details, "backup_id": backup_id,
+            "created": [{"source_record_id": d["source_record_id"], "source_opportunity_id": d["source_opportunity_id"],
+                         "objectid": d["objectid"], "master_id": d["master_ids"][0]}
+                        for d in details if d["outcome"] == CREATE],
+            "linked": [{"source_record_id": d["source_record_id"], "source_opportunity_id": d["source_opportunity_id"],
+                        "objectid": d["objectid"], "master_id": d["master_ids"][0]}
+                       for d in details if d["outcome"] == LINK]}
+
+
+def auto_promotion_mode() -> str:
+    """FURAS_AUTO_PROMOTION: gated (default) or off. Anything else means gated, the safe documented default."""
+    value = (os.environ.get("FURAS_AUTO_PROMOTION") or "gated").strip().lower()
+    return value if value in AUTO_MODES else "gated"
+
+
+def public_ids_from_checkpoint(checkpoint: dict | None) -> set[int]:
+    """The sync's own public listing: its immutable membership snapshot minus the members that vanished during it."""
+    checkpoint = checkpoint or {}
+    snapshot = checkpoint.get("snapshot_object_ids")
+    if not isinstance(snapshot, list):
+        return set()
+    missing = {str(v) for v in checkpoint.get("missing_object_ids") or []}
+    found = set()
+    for value in snapshot:
+        if str(value) in missing:
+            continue
+        try:
+            found.add(int(value))
+        except (TypeError, ValueError):
+            continue
+    return found
+
+
+def auto_promote_after_sync(db, source, job, checkpoint: dict | None, *, now=None) -> dict:
+    """After a SUCCESSFUL, COMPLETE Furas sync: the gated promotion of its Al-Ahsa rows. Anything else does nothing.
+
+    Uses the sync's own listing (no network call). Runs inside the sync's transaction; the caller commits."""
+    mode = auto_promotion_mode()
+    if mode == "off":
+        return {"mode": mode, "ran": False, "reason": "FURAS_AUTO_PROMOTION=off"}
+    if source is None or source.source_key != "furas" or job is None or job.status != "SUCCESS" or job.pagination_complete is not True:
+        return {"mode": mode, "ran": False, "reason": "not a successful complete Furas sync"}
+    public_ids = public_ids_from_checkpoint(checkpoint)
+    if not public_ids:
+        return {"mode": mode, "ran": False, "reason": "no listing membership in the sync checkpoint"}
+    details: list[dict] = []
+    counts = apply(db, source, public_ids, now=now, actor=AUTO_ACTOR, extra={"sync_job_id": job.id}, details=details)
+    return {"mode": mode, "ran": True, **counts}
 
 
 def apply_creates(db, source, public_ids: set[int], planned: list[dict], *, backup_id: str, now=None) -> dict:
@@ -365,7 +541,8 @@ def write_plan_xlsx(plan: list[dict], path: Path) -> Path:
     sheet = book.active
     sheet.title = "خطة الترقية"
     sheet.sheet_view.rightToLeft = True
-    headers = ["معرف فرص", "رقم الكائن", "العنوان", "النتيجة", "السبب", "الدليل", "السجل الموجود", "معرف السجل المصدر"]
+    headers = ["معرف فرص", "رقم الكائن", "العنوان", "النتيجة", "السبب", "الدليل", "السجل الموجود", "معرف السجل المصدر",
+               "الحكم"]
     sheet.append(headers)
     for cell in sheet[1]:
         cell.font = Font(bold=True)
@@ -373,8 +550,8 @@ def write_plan_xlsx(plan: list[dict], path: Path) -> Path:
     for entry in sorted(plan, key=lambda item: (item["outcome"], item["source_opportunity_id"])):
         sheet.append([entry["source_opportunity_id"], entry["objectid"], entry["title"], labels[entry["outcome"]],
                       entry["reason"], entry["evidence"], ", ".join(str(m) for m in entry["master_ids"]),
-                      entry["source_record_id"]])
-    for column, width in zip("ABCDEFGH", (26, 14, 60, 22, 40, 28, 18, 18)):
+                      entry["source_record_id"], entry.get("verdict") or VERDICTS[entry["outcome"]]])
+    for column, width in zip("ABCDEFGHI", (26, 14, 60, 22, 40, 60, 18, 18, 20)):
         sheet.column_dimensions[column].width = width
     sheet.freeze_panes = "A2"
     summary = book.create_sheet("الملخص")
@@ -393,7 +570,8 @@ def plan_json(plan: list[dict]) -> str:
 
 
 def main(argv=None) -> int:
-    """Dry run writes files only. --apply creates Masters for the CREATE rows of an earlier dry-run plan, after a backup."""
+    """Dry run writes files only. --apply runs an earlier dry-run plan through the duplicate gate, after a backup:
+    NEW rows become Masters, certain matches are linked, possible duplicates go to review."""
     from .database import SessionLocal
     parser = argparse.ArgumentParser(prog="python -m app.furas_promotion")
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -430,10 +608,13 @@ def main(argv=None) -> int:
         planned = json.loads(Path(args.plan).read_text(encoding="utf-8"))["rows"]
         with SessionLocal() as db:
             source = db.scalar(select(Source).where(Source.source_key == "furas"))
-            result = apply_creates(db, source, public_ids, planned, backup_id=args.backup_id)
+            result = apply_gated(db, source, public_ids, planned, backup_id=args.backup_id)
         out.mkdir(parents=True, exist_ok=True)
-        (out / "revert.json").write_text(json.dumps(revert_file(result), ensure_ascii=False, indent=1), encoding="utf-8")
-        print(json.dumps({"created": len(result["created"]), "backup_id": args.backup_id,
+        revert = {**revert_file(result), **revert_links_file(result),
+                  "review_items_opened": [d["source_record_id"] for d in result["details"] if d["outcome"] == REVIEW]}
+        (out / "revert.json").write_text(json.dumps(revert, ensure_ascii=False, indent=1), encoding="utf-8")
+        print(json.dumps({"created": result["counts"][CREATE], "linked": result["counts"][LINK],
+                          "review_items_opened": result["counts"][REVIEW], "backup_id": args.backup_id,
                           "revert": str(out / "revert.json")}, ensure_ascii=False))
         return 0
     approved = {}
@@ -448,6 +629,10 @@ def main(argv=None) -> int:
     (out / "plan.json").write_text(plan_json(plan), encoding="utf-8")
     print(json.dumps({"public_objectids": len(public_ids), "rows": len(plan), "counts": summarize(plan),
                       "plan_xlsx": str(out / "plan.xlsx")}, ensure_ascii=False))
+    for entry in plan:
+        print(json.dumps({"source_record_id": entry["source_record_id"], "objectid": entry["objectid"],
+                          "verdict": entry["verdict"], "outcome": entry["outcome"], "reason": entry["reason"],
+                          "master_ids": entry["master_ids"], "evidence": entry["evidence"]}, ensure_ascii=False))
     return 0
 
 
