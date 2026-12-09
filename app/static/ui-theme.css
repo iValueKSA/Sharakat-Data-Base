@@ -642,8 +642,8 @@ a.ov-click:hover, button.ov-click:hover { background: rgba(195,152,83,.08); }
 /* ---- Al-Ahsa entity map (overview hero) and the split bar (D6). Tokens only for type; brand colours via tokens. */
 .map-hero { position: relative; margin: 0 0 14px; padding: 18px 20px 16px; border: 1px solid var(--ui-line); border-radius: 14px;
   background: radial-gradient(120% 90% at 70% 0%, rgba(18,78,92,.55), rgba(8,14,22,.96) 70%); overflow: hidden; }
-.mh-head { display: grid; gap: 4px; margin-bottom: 10px; }
-.mh-head h1 { margin: 0; font-size: var(--fs-title); color: #eafdfc; font-weight: 700; }
+.mh-head { display: grid; gap: 4px; margin-bottom: 4px; justify-items: center; text-align: center; }
+.mh-head h1 { margin: 0; font-size: var(--fs-title); color: #ffffff; font-weight: 700; text-shadow: 0 0 16px rgba(47,240,226,.35); }
 .mh-head p { margin: 0; font-size: var(--fs-label); color: var(--ui-muted); }
 .mh-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: stretch; }
 .mh-canvas { position: relative; min-height: 460px; height: min(78vh, 760px); border-radius: 12px; overflow: hidden; background: rgba(4,10,16,.6); }

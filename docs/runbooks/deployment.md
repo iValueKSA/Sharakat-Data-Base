@@ -121,6 +121,54 @@ release, ship a forward fix instead (see [rollback.md](rollback.md)).
 * Read-only stack check (staging): `sudo -u sharakat env $(cat /etc/sharakat/platform.env | xargs) /opt/sharakat/venv/bin/python scripts/verify_production_stack.py`,
   run from `/opt/sharakat/current` (see [staging.md](staging.md)).
 
+## Document collection (booklets and draft contracts)
+
+The collection engine only ever links to official source pages and documents (link-only, no hosted copies).
+Publication passes the strict gates in `app/document_collection/publication.py` (G0–G7); a flag never bypasses a gate.
+
+| Flag (`platform.env`) | Stays `false` until | Effect when `true` |
+|---|---|---|
+| `DOCUMENT_COLLECTION_ENGINE_ENABLED` | the owner approves collection | the engine may run |
+| `DOCUMENT_COLLECTION_MANUAL_ENABLED` | the same | manual runs (`collect-documents`) may run |
+| `DOCUMENT_COLLECTION_STAGING_ENABLED` | the same | candidates are staged for review |
+| `DOCUMENT_AUTO_PUBLISH_ENABLED` | the owner approves auto-publication | a candidate that passes every gate is published automatically |
+
+Auto-publication also needs `DOCUMENT_AUTO_PUBLISH_SOURCES` (an explicit source allowlist, for example `furas`) and
+`DOCUMENT_AUTO_PUBLISH_MAX_PER_RUN` (a cap; empty means 0, which publishes nothing). `AUTO_PUBLISH_ABSOLUTE_MAX_PER_RUN`
+(200) is a hard ceiling in code.
+
+Recommended live values after the owner's approval:
+
+```
+DOCUMENT_COLLECTION_ENGINE_ENABLED=true
+DOCUMENT_COLLECTION_MANUAL_ENABLED=true
+DOCUMENT_COLLECTION_STAGING_ENABLED=true
+DOCUMENT_AUTO_PUBLISH_ENABLED=true
+DOCUMENT_AUTO_PUBLISH_SOURCES=furas
+DOCUMENT_AUTO_PUBLISH_MAX_PER_RUN=25
+```
+
+Notes:
+
+* `DOCUMENT_COLLECTION_AUTO_APPROVAL_ENABLED` and `DOCUMENT_COLLECTION_AUTO_PUBLICATION_ENABLED` are reported by the
+  capability endpoint but gate nothing. Leave them `false`.
+* Booklet scope (2026-12-10): a run takes only records whose Master is currently AVAILABLE and whose Furas record
+  states RFPPRICE (0 included), excluding temporary rentals, Masters that already have an approved booklet or a
+  candidate, and records with a recorded persistent 404 (never retried on every sync). At most
+  `DOCUMENT_BOOKLET_404_RECHECK_DAYS` (default 30): a recorded 404 expires after that many days, then the record is
+  eligible again. A Master with two Furas records (same OBJECTID) gets one record per run: the most recently seen one
+  without an unexpired 404.
+  `DOCUMENT_BOOKLET_RUN_CAP` records per run (default 25, never above 25). The manual run's deadline is
+  `DOCUMENT_BOOKLET_TIME_BUDGET_SECONDS` (default 600, 60 to 3600). The post-sync run uses the same condition and cap.
+* Yazan: do NOT enable the `DOCUMENT_COLLECTION_*` flags on live until this narrowed version is deployed.
+* `DOCUMENT_COLLECTION_SCHEDULED_ENABLED` must be `true` for the post-sync collection after each successful sync
+  (`enqueue_booklet_collection` in `app/tasks.py`). It stays `false` until the owner decides on automatic collection.
+* Rollback: set `DOCUMENT_AUTO_PUBLISH_ENABLED=false` (stops the next decision; published rows are untouched), then
+  the three engine flags to `false`. Restart the platform after any change, so the API and the runner read them.
+* A draft contract (`DRAFT_CONTRACT`) is a second document type with its own gate: it needs a direct download
+  (`CONTRACT_REQUIRES_DIRECT_DOWNLOAD`) and a route-verified contract type. A page that only offers a listing
+  redirect stays held for review.
+
 ## Repository guard
 
 Data, large files and secrets must never reach GitHub. [`scripts/repo_guard.py`](../../scripts/repo_guard.py)

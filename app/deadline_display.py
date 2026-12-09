@@ -14,7 +14,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Iterable
 
-from .source_currency import record_is_current
+from .source_currency import currency_moment, record_is_current
 
 
 def _raw_deadline_day(record) -> str:
@@ -27,7 +27,7 @@ def display_deadline(deadline: str | None, records: Iterable, now: datetime | No
     """The deadline to display for a Master with this stored `deadline` and these source records."""
     if not deadline:
         return deadline
-    now = now or datetime.now(timezone.utc)
+    now = now or currency_moment()          # the one currency clock (app/source_currency.py)
     records = list(records)
     current = [record for record in records if record_is_current(record, record.source, now)]
     if not current or any(_raw_deadline_day(record) for record in current):

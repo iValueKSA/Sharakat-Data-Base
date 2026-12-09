@@ -60,15 +60,53 @@ def redis_client():
     return redis.Redis.from_url(os.getenv("REDIS_URL", "redis://127.0.0.1:6379/0"), decode_responses=True)
 
 
+
+def enqueue_booklet_collection(source_key:str,*,job_id:int|None=None)->dict:
+    """After a successful sync, send this source's booklet-less records through the EXISTING collection engine.
+
+    A Master carries its booklet price from its own source record, but the booklet LINK is produced by the
+    document-collection engine. Nothing enqueued that engine after ingestion, so every record ingested after the
+    one-off 2026-11-23 run kept its price and never got a booklet (2026-12-09). The engine, its gates and its
+    link-only policy are untouched here: this only hands it the records that meet the condition.
+
+    Fail-closed: the existing feature flags decide. While DOCUMENT_COLLECTION_SCHEDULED_ENABLED (or the engine,
+    manual and staging flags) are off, this does nothing at all, exactly as before.
+    """
+    from .document_collection.config import feature_flags
+    flags=feature_flags()
+    if not (flags.scheduled_collection and flags.manual_tasks_allowed()):
+        return {"status":"DISABLED","reason":"DOCUMENT_COLLECTION_SCHEDULED_ENABLED and the engine, manual and "
+                                            "staging flags must all be true","source_key":source_key}
+    try:
+        from .document_collection.registry import adapter_for
+        if adapter_for(source_key) is None:
+            return {"status":"NO_ADAPTER","source_key":source_key}
+        from .document_collection.engine import MAX_ALLOWLIST_SIZE
+        from .document_collection.runner import missing_booklet_targets
+        from .document_collection.tasks import collect_allowlisted_batch
+        with SessionLocal() as db:
+            targets=missing_booklet_targets(db,source_key)
+        if not targets:
+            return {"status":"NOTHING_TO_COLLECT","source_key":source_key}
+        queued=0
+        for start in range(0,len(targets),MAX_ALLOWLIST_SIZE):
+            collect_allowlisted_batch.delay(targets[start:start+MAX_ALLOWLIST_SIZE])
+            queued+=len(targets[start:start+MAX_ALLOWLIST_SIZE])
+        return {"status":"QUEUED","source_key":source_key,"records":queued,"job_id":job_id}
+    except Exception:
+        import logging
+        logging.getLogger("app.document_collection").exception("post_sync_booklet_collection_enqueue_failed",
+            extra={"source_key":source_key,"job_id":job_id})
+        return {"status":"ENQUEUE_FAILED","source_key":source_key}
+
+
 def emit_alert(event_type: str, severity: str, payload: dict, source_id: int | None = None):
-    stable=json.dumps({"type":event_type,"source_id":source_id,"payload":payload},sort_keys=True,ensure_ascii=False,default=str)
-    fingerprint=hashlib.sha256(stable.encode()).hexdigest()
+    """One ongoing alert per condition: a repeat counts an occurrence instead of opening a new row (app/alerts.py)."""
+    from .alerts import record_alert
     with SessionLocal() as db:
-        if db.scalar(select(AlertEvent.id).where(AlertEvent.fingerprint==fingerprint)):
-            return
-        db.add(AlertEvent(fingerprint=fingerprint,event_type=event_type,severity=severity,source_id=source_id,
-                          payload=payload,status="OPEN",created_at=now()))
+        result=record_alert(db,event_type,severity,payload,source_id,now=now())
         db.commit()
+        return result
 
 
 def recent_unsuccessful_sync_count(db, source_id: int, limit: int = 3) -> int:
@@ -192,6 +230,11 @@ def sync_source_task(self, source_key: str, trigger_type: str="scheduled", corre
                 emit_alert(event,"HIGH" if consecutive>=3 else "WARNING",{"source_key":source_key,"status":result.get("status"),"consecutive_unsuccessful_runs":consecutive,"job_id":job.id if job else None},source_id)
             elif prior_count>0 and (result.get("raw_count",0)==0 or result.get("unique_records",0)==0):
                 emit_alert("PARSER_BROKEN","HIGH",{"source_key":source_key,"status":"UNEXPECTED_ZERO_RECORDS","previous_count":prior_count},source_id)
+            elif result.get("status") not in ("DISABLED_OR_UNKNOWN","SKIPPED_ALREADY_RUNNING","STALE_FINALIZER_IGNORED","JOB_NOT_ACTIVE","CANCELLED"):
+                # The source delivered again: close what it had open (app/alerts.py). Nothing is deleted.
+                from .alerts import resolve_source_alerts_on_recovery
+                resolve_source_alerts_on_recovery(db,source_id,now=now())
+                db.commit()
         post_sync_dq_recorded=bool((result.get("source_metrics") or {}).get("POST_SYNC_DQ_RUN_ID"))
         if (result.get("status") not in ("FAILED","BLOCKED","DISABLED_OR_UNKNOWN","SKIPPED_ALREADY_RUNNING","STALE_FINALIZER_IGNORED","JOB_NOT_ACTIVE")
                 and not post_sync_dq_recorded):
@@ -200,6 +243,7 @@ def sync_source_task(self, source_key: str, trigger_type: str="scheduled", corre
             except Exception:
                 import logging
                 logging.getLogger("app.data_quality").exception("post_sync_data_quality_failed",extra={"source_key":source_key,"job_id":queued_job_id})
+            enqueue_booklet_collection(source_key,job_id=queued_job_id)
         return result
     except Retry:
         raise
@@ -394,12 +438,11 @@ def run_data_quality(*,scope="full",trigger="scheduled",source_id=None,job_id=No
     if failed:
         keys=sorted({gate["gate_key"] for gate in failed})
         samples=sorted({str(sample) for gate in failed for sample in gate.get("sample_ids",[])})[:20]
-        payload={"gate_keys":keys,"sample_ids":samples,"scope":scope,"source_id":source_id,"job_id":job_id}
-        fingerprint=hashlib.sha256(json.dumps({"type":"DATA_QUALITY_FAILURE","gate_keys":keys,"sample_ids":samples},sort_keys=True).encode()).hexdigest()
-        with SessionLocal() as db:
-            if not db.scalar(select(AlertEvent.id).where(AlertEvent.fingerprint==fingerprint)):
-                db.add(AlertEvent(fingerprint=fingerprint,event_type="DATA_QUALITY_FAILURE",severity="HIGH",source_id=source_id,payload=payload,status="OPEN",created_at=now()))
-                db.commit()
+        # One ongoing data-quality alert per scope, counting its occurrences: which gates failed and which rows
+        # they sampled describe the latest run, so they belong to the occurrence, not to the alert's identity.
+        payload={"status":f"DATA_QUALITY_{scope.upper()}","gate_keys":keys,"sample_ids":samples,"scope":scope,
+                 "source_id":source_id,"job_id":job_id}
+        emit_alert("DATA_QUALITY_FAILURE","HIGH",payload,source_id)
     return result
 
 

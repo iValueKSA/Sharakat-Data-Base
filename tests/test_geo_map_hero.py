@@ -22,6 +22,7 @@ MAP_CSS = (STATIC / "geo-map.css").read_text(encoding="utf-8")
 APP_JS = (STATIC / "app.js").read_text(encoding="utf-8")
 DATA_JS = (STATIC / "data-dashboard.js").read_text(encoding="utf-8")
 INDEX = (STATIC / "index.html").read_text(encoding="utf-8")
+CSS = (STATIC / "ui-theme.css").read_text(encoding="utf-8")
 NOW = datetime(2026, 12, 4, 6, 0, tzinfo=timezone.utc)
 INSIDE = (49.58, 25.38)       # lon, lat: Hofuf (inside the governorate boundary)
 INSIDE_B = (49.6, 25.4)
@@ -170,3 +171,62 @@ def test_boundary_source_note_records_the_hashes_of_the_derived_files():
     for name in ("saudi-arabia-national.geojson", "alahsa-governorate.geojson"):
         digest = hashlib.sha256((STATIC / "geo" / name).read_bytes()).hexdigest()
         assert digest in note, f"SOURCE note does not record the SHA-256 of {name}"
+
+
+def test_title_anchor_sits_at_the_top_centre_of_the_map_and_lines_are_hidden_on_narrow_screens():
+    """Old-design map label (2026-12-09): one centred title, a glowing anchor under it, thin teal lines to the pins."""
+    assert "const ANCHOR_TOP_PX = 14" in MAP_JS
+    assert "x: container.clientWidth / 2, y: ANCHOR_TOP_PX" in MAP_JS          # inside the clipped canvas
+    assert "const narrowScreen = () => !!(global.innerWidth && global.innerWidth < 720)" in MAP_JS
+    assert "const anchor = config.arcAnchor && !narrowScreen() ? anchorPoint() : null" in MAP_JS
+    # the lines are drawn whether or not motion is reduced; only the moving pulses depend on it
+    assert "if (anchor && arcTo.length) {" in MAP_JS
+    assert "if (anchor && !reduce && arcTo.length) {" in MAP_JS
+    assert "ctx.strokeStyle = \"rgba(47,240,226,0.34)\"; ctx.lineWidth = 0.9" in MAP_JS   # thin teal, semi-transparent
+
+
+def test_title_is_the_single_centred_heading_above_the_map():
+    assert INDEX.count('id="map-hero-title"') == 1
+    assert ".mh-head { display: grid; gap: 4px; margin-bottom: 4px; justify-items: center; text-align: center; }" in CSS
+    assert "geo-map.js?v=geo-map-16" in INDEX
+
+
+
+def test_national_fan_goes_to_every_city_pin_and_al_ahsa_fan_to_the_boundary_samples():
+    """Owner (2026-12-10): national view = the city pins (sourced coordinates); Al-Ahsa view = boundary samples."""
+    assert "const fanPlane = state.mode === \"alahsa\" ? (state.boundaryFan || []) : (state.mode === \"national\" ? state.pins : []);" in MAP_JS
+    assert "const arcTo = fanPlane.map(p => project(p.x, p.y, 0));" in MAP_JS
+    assert "const BOUNDARY_FAN_COUNT = 20;" in MAP_JS
+    assert "state.boundaryFan = evenlySpacedAlongRing(outer, BOUNDARY_FAN_COUNT);" in MAP_JS
+    assert "const townPlane" not in MAP_JS, "the town fan is removed"
+    assert "global.GeoMapSampling = { evenlySpacedAlongRing };" in MAP_JS
+
+
+def test_boundary_sampler_is_defined_once_and_pure():
+    body = MAP_JS[MAP_JS.index("function evenlySpacedAlongRing"):]
+    body = body[:body.index("global.GeoMapSampling")]
+    assert "document." not in body and "state." not in body, "the sampler reads no DOM and no state"
+    assert MAP_JS.count("function evenlySpacedAlongRing") == 1
+
+
+def test_narrow_screens_move_the_toolbar_below_the_gold_pill_and_hide_the_inset():
+    css = (STATIC / "geo-map.css").read_text(encoding="utf-8")
+    assert "@media (max-width: 720px) {" in css
+    assert ".gm-toolbar { top: auto; bottom: 10px; }" in css
+    assert ".gm-inset { display: none; }" in css
+
+
+def test_region_file_loads_with_thirteen_regions_and_its_source_note():
+    import json
+    regions = json.loads((STATIC / "geo" / "saudi-arabia-regions.geojson").read_text(encoding="utf-8"))
+    assert regions["type"] == "FeatureCollection"
+    assert len(regions["features"]) == 13
+    assert all(f["geometry"]["type"] in ("Polygon", "MultiPolygon") for f in regions["features"])
+    note = (STATIC / "geo" / "SOURCE-saudi-arabia-regions.md").read_text(encoding="utf-8")
+    assert "SAU-ADM1-25081817" in note and "ODbL 1.0" in note and "70e26e3d2fe046223b52fc30db8931c74e75676efc4a8df695e5c52d35d12a6f" in note
+
+
+def test_region_borders_are_drawn_in_the_national_view_and_credited():
+    assert 'const REGIONS_URL = "/static/geo/saudi-arabia-regions.geojson";' in MAP_JS
+    assert "if (state.mode === \"national\" && state.regionRings) {" in MAP_JS
+    assert "geoBoundaries gbOpen SAU ADM1" in MAP_JS and "ODbL 1.0" in MAP_JS   # attribution text in the map entity

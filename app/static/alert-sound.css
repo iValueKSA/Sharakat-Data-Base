@@ -1,0 +1,14 @@
+/* صوت التنبيهات: the header toggle. Dark theme with the AHDA gold accent, like the other header buttons. */
+.alert-sound-toggle { position: relative; }
+.alert-sound-toggle .alert-sound-glyph { font-size: 15px; line-height: 1; filter: grayscale(1); opacity: .72; }
+.alert-sound-toggle:hover .alert-sound-glyph { opacity: 1; }
+.alert-sound-toggle.is-on { border-color: var(--brand-gold, #c9a227); }
+.alert-sound-toggle.is-on .alert-sound-glyph { filter: none; opacity: 1; }
+.alert-sound-toggle.is-on::after {
+  content: ""; position: absolute; inset-block-start: 6px; inset-inline-end: 6px; width: 6px; height: 6px;
+  border-radius: 999px; background: var(--brand-gold, #c9a227);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .alert-sound-toggle.is-on::after { animation: alert-sound-pulse 2.4s ease-in-out infinite; }
+}
+@keyframes alert-sound-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }

@@ -53,16 +53,18 @@
       title: "محافظة الأحساء",
       boundaryUrl: "/static/geo/alahsa-governorate.geojson",
       terrainUrl: "/static/map/terrain-2560.webp",
-      attribution: "حدود إدارية مرجعية: geoBoundaries / OpenStreetMap، CC BY-SA 2.0 (2021)، وليست حدودًا رسمية.",
+      attribution: "حدود إدارية مرجعية: geoBoundaries / OpenStreetMap، CC BY-SA 2.0 (2021). حدود مناطق المملكة: geoBoundaries gbOpen SAU ADM1 (OpenStreetMap contributors، ODbL 1.0، 2026-11-06)، وليست حدودًا رسمية.",
     },
   };
   // National outline (Natural Earth, Saudi point-of-view, public domain; see geo/SOURCE-saudi-arabia-national.md)
   // and the main-city pin list (display only; only active pins are clickable).
   const NATIONAL_URL = "/static/geo/saudi-arabia-national.geojson";
+  const REGIONS_URL = "/static/geo/saudi-arabia-regions.geojson";   // 13 administrative regions (geoBoundaries ADM1)
   const PINS_URL = "/static/geo/city-pins.json";
 
   const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
-  const reducedMotion = () => !!(global.matchMedia && global.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const ANCHOR_TOP_PX = 14;   // distance of the title's anchor point from the top of the map
+const reducedMotion = () => !!(global.matchMedia && global.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
   // ---------- pure core: framing, projection, clustering (checked by the in-browser self-test) ----------
 
@@ -234,6 +236,36 @@
     };
     return { rings: rings.map(decimate), toPlane, bounds: robustBounds(coords.map(c => toPlane(c[0], c[1])), 0) };
   }
+
+  // Points spaced evenly by perimeter along a closed ring of plane points. Pure: no DOM, no state.
+  // Returns `count` points; each lies on a segment of the ring (the ring is closed here if it is not already).
+  function evenlySpacedAlongRing(ring, count) {
+    if (!ring || ring.length < 2 || !(count > 0)) return [];
+    const first = ring[0], last = ring[ring.length - 1];
+    const pts = (first.x === last.x && first.y === last.y) ? ring.slice() : ring.concat([first]);
+    const lengths = [];
+    let total = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const len = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+      lengths.push(len);
+      total += len;
+    }
+    if (!(total > 0)) return [];
+    const out = [];
+    let seg = 0, acc = 0;
+    for (let k = 0; k < count; k++) {
+      const target = (k / count) * total;
+      while (seg < lengths.length - 1 && acc + lengths[seg] < target) { acc += lengths[seg]; seg++; }
+      const f = lengths[seg] > 0 ? Math.min(1, Math.max(0, (target - acc) / lengths[seg])) : 0;
+      out.push({ x: pts[seg].x + (pts[seg + 1].x - pts[seg].x) * f, y: pts[seg].y + (pts[seg + 1].y - pts[seg].y) * f });
+    }
+    return out;
+  }
+  // Test hook (read-only): the sampler, so its spacing and on-boundary rules can be checked in the browser.
+  global.GeoMapSampling = { evenlySpacedAlongRing };
+
+  // Al-Ahsa fan: this many points, evenly spaced along the official boundary (computed once per loaded boundary).
+  const BOUNDARY_FAN_COUNT = 20;
 
   // ---------- mount ----------
   function mount(container, options = {}) {
@@ -426,7 +458,20 @@
         ctx.fillStyle = "rgba(14,28,41,0.92)"; ctx.fill("evenodd");
         // Glowing brand-gold edge.
         ctx.save(); if (!light) { ctx.shadowColor = "rgba(212,176,122,0.75)"; ctx.shadowBlur = 14; }
-        ctx.strokeStyle = PALETTE.goldSoft; ctx.lineWidth = 1.6;
+        // National view: thin glowing lines for the 13 administrative regions, under the outline.
+      if (state.mode === "national" && state.regionRings) {
+        const strokeRegions = (width, alpha) => {
+          ctx.strokeStyle = `rgba(47,240,226,${alpha})`; ctx.lineWidth = width;
+          state.regionRings.forEach(ring => {
+            ctx.beginPath();
+            ring.forEach((p, i) => { const q = project(p.x, p.y, plateZ); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); });
+            ctx.closePath(); ctx.stroke();
+          });
+        };
+        strokeRegions(3, 0.07);
+        strokeRegions(0.8, 0.42);
+      }
+      ctx.strokeStyle = PALETTE.goldSoft; ctx.lineWidth = 1.6;
         plane.rings.forEach(ring => { ctx.beginPath(); ring.forEach((p, i) => { const q = project(p.x, p.y, plateZ); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); ctx.stroke(); });
         ctx.restore();
       }
@@ -452,19 +497,30 @@
       ctx.drawImage(staticCanvas, 0, 0, w, h);
 
       // Light arcs from the title to every cluster (hero only; they never leave the oasis).
-      const anchor = config.arcAnchor ? anchorPoint() : null;
+      const anchor = config.arcAnchor && !narrowScreen() ? anchorPoint() : null;
       const tops = state.mode === "alahsa" ? state.clusters.map((c, index) => ({ c, index, p: project(c.x, c.y, kmForPx(pillarPx(c, t, index), sc)) })) : [];
-      // Arcs: to the pillars inside Al-Ahsa; in the national view only to the Al-Ahsa pin.
-      const ahsaPin = state.pins.find(pin => pin.active);
-      const arcTo = state.mode === "alahsa" ? tops.map(({ p }) => p) : (ahsaPin && state.mode === "national" ? [project(ahsaPin.x, ahsaPin.y, 0)] : []);
-      if (anchor && !reduce && arcTo.length) {
-        ctx.save(); ctx.setLineDash([3, 9]); ctx.lineDashOffset = -t * 14;
-        ctx.strokeStyle = "rgba(47,240,226,0.22)"; ctx.lineWidth = 1;
+      // Arcs: national view to every city pin (sourced coordinates from city-pins.json); Al-Ahsa view to the
+      // boundary samples (state.boundaryFan, computed once). Plane points are projected per frame.
+      const fanPlane = state.mode === "alahsa" ? (state.boundaryFan || []) : (state.mode === "national" ? state.pins : []);
+      const arcTo = fanPlane.map(p => project(p.x, p.y, 0));
+      if (anchor && arcTo.length) {
+        ctx.save();
+        // Thin teal lines with a soft halo: a wide faint stroke under a thin brighter one, drawn once per frame.
         arcTo.forEach(p => {
           const cx = (anchor.x + p.x) / 2, cy = Math.min(anchor.y, p.y) - 70;
-          ctx.beginPath(); ctx.moveTo(anchor.x, anchor.y); ctx.quadraticCurveTo(cx, cy, p.x, p.y); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(anchor.x, anchor.y); ctx.quadraticCurveTo(cx, cy, p.x, p.y);
+          ctx.strokeStyle = "rgba(47,240,226,0.07)"; ctx.lineWidth = 3; ctx.stroke();
+          ctx.strokeStyle = "rgba(47,240,226,0.34)"; ctx.lineWidth = 0.9; ctx.stroke();
         });
-        ctx.setLineDash([]);
+        // The glowing anchor point under the title.
+        const glow = ctx.createRadialGradient(anchor.x, anchor.y, 0, anchor.x, anchor.y, 9);
+        glow.addColorStop(0, "rgba(47,240,226,0.9)"); glow.addColorStop(1, "rgba(47,240,226,0)");
+        ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(anchor.x, anchor.y, 9, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#c9fff9"; ctx.beginPath(); ctx.arc(anchor.x, anchor.y, 1.8, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+      if (anchor && !reduce && arcTo.length) {
+        ctx.save();
         arcTo.forEach((p, i) => {
           const u = ((t * 0.12) + i * 0.137) % 1, cx = (anchor.x + p.x) / 2, cy = Math.min(anchor.y, p.y) - 70;
           const x = (1 - u) * (1 - u) * anchor.x + 2 * u * (1 - u) * cx + u * u * p.x, y = (1 - u) * (1 - u) * anchor.y + 2 * u * (1 - u) * cy + u * u * p.y;
@@ -572,15 +628,17 @@
     }
     const TAU_HALF = Math.PI * 2 / 2.8;
 
+    // The anchor is the point under the title, at the top centre of the map. It sits inside the clipped canvas,
+    // so the converging lines are visible. The title itself stays the single <h1> above the map.
     function anchorPoint() {
       if (!state.anchorRect) {
-        const el = config.arcAnchor;
-        const r = el && el.getBoundingClientRect(), own = container.getBoundingClientRect();
-        if (!r || !r.width) return null;
-        state.anchorRect = { x: r.left - own.left + r.width / 2, y: r.bottom - own.top + 6 };
+        if (!config.arcAnchor || !container.clientWidth) return null;
+        state.anchorRect = { x: container.clientWidth / 2, y: ANCHOR_TOP_PX };
       }
       return state.anchorRect;
     }
+    // Lines are decoration: hidden on narrow screens (the title stays).
+    const narrowScreen = () => !!(global.innerWidth && global.innerWidth < 720);
 
     function drawInset() {
       const plane = state.mode === "alahsa" ? state.boundary : state.nationalPlane;
@@ -925,12 +983,26 @@
       if (!response.ok) throw new Error("boundary");
       const collection = await response.json();
       state.boundary = planeOfBoundary(collection.features[0].geometry);
+      if (state.boundary && state.boundary.rings.length) {
+        // Outer ring = the longest one; computed once here, projected per frame.
+        const outer = state.boundary.rings.reduce((best, ring) => (ring.length > best.length ? ring : best), state.boundary.rings[0]);
+        state.boundaryFan = evenlySpacedAlongRing(outer, BOUNDARY_FAN_COUNT);
+      }
       if (!national) return;
-      const [natResponse, pinResponse] = await Promise.all([
-        fetch(NATIONAL_URL, { credentials: "same-origin" }), fetch(PINS_URL, { credentials: "same-origin" })]);
+      const [natResponse, pinResponse, regionResponse] = await Promise.all([
+        fetch(NATIONAL_URL, { credentials: "same-origin" }), fetch(PINS_URL, { credentials: "same-origin" }),
+        fetch(REGIONS_URL, { credentials: "same-origin" }).catch(() => null)]);
       if (!natResponse.ok || !pinResponse.ok) throw new Error("national");
       const nationalPlane = planeOfBoundary((await natResponse.json()).features[0].geometry);
       const pinConfig = await pinResponse.json();
+      // Regions are decoration: if they fail to load the national view still works without them.
+      if (regionResponse && regionResponse.ok) {
+        const regions = await regionResponse.json();
+        state.regionRings = regions.features.flatMap(feature => {
+          const plane = planeOfBoundary(feature.geometry);
+          return plane ? plane.rings : [];
+        });
+      }
       state.nationalPlane = nationalPlane;
       state.nationalBase = robustBounds(nationalPlane.rings.flat(), 0);
       // Active pins first (only they are clickable); the rest keep their list order for label priority.

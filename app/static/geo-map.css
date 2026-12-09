@@ -58,3 +58,10 @@
 .gm-pin:focus-visible { outline: 2px solid #2FF0E2; outline-offset: 2px; }
 .gm-booklet { margin: 0 0 10px; font-size: 14px; color: #dbe7ea; }
 .gm-booklet span { color: #b7c4d2; }
+
+/* Narrow screens: the toolbar moves below the map so it never sits on the Al-Ahsa gold pill; the small inset map
+   is hidden there (it shares the bottom-left corner). Desktop layout is unchanged. */
+@media (max-width: 720px) {
+  .gm-toolbar { top: auto; bottom: 10px; }
+  .gm-inset { display: none; }
+}

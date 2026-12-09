@@ -1750,6 +1750,83 @@ def alerts(x_admin_token:str|None=Header(default=None),status_filter:str=Query("
     with SessionLocal() as db:
         return [{"id":a.id,"type":a.event_type,"severity":a.severity,"source_id":a.source_id,"payload":a.payload,"status":a.status,"created_at":dt(a.created_at),"acknowledged_by":a.acknowledged_by,"resolved_at":dt(a.resolved_at)} for a in db.scalars(select(AlertEvent).where(AlertEvent.status==status_filter).order_by(AlertEvent.created_at.desc()).limit(200)).all()]
 
+ALERT_SOUND_SEVERITIES_KEY="alert_sound_severities"
+ALERT_SOUND_DEFAULT=("CRITICAL","HIGH")
+ALERT_SEVERITIES=("CRITICAL","HIGH","WARNING","INFO")
+
+def alert_sound_severities(db)->list[str]:
+    """Which severities ring. Admin-configurable through the existing SystemSetting mechanism."""
+    setting=db.scalar(select(SystemSetting).where(SystemSetting.key==ALERT_SOUND_SEVERITIES_KEY))
+    if setting is None or not (setting.value or "").strip():
+        return list(ALERT_SOUND_DEFAULT)
+    chosen=[part.strip().upper() for part in setting.value.split(",") if part.strip()]
+    return [severity for severity in ALERT_SEVERITIES if severity in chosen]
+
+def internal_read_auth(token:str|None):
+    """Admin or analyst. Viewers and visitors never reach the alert stream."""
+    identity=request_context.get().get("user")
+    if identity:
+        if identity.get("role") not in INTERNAL_ROLES:
+            raise HTTPException(403,"Insufficient permissions")
+        return identity
+    return admin_auth(token)
+
+@app.get("/api/admin/alerts/stream")
+def alerts_stream(since:str|None=None,x_admin_token:str|None=Header(default=None)):
+    """Important alerts that BECAME open after `since`: for the admin notification sound.
+
+    An occurrence of an alert that is already open is not new and never appears here: app/alerts.py leaves
+    created_at alone while an alert stays open, and refreshes it only when a resolved alert reopens.
+    """
+    internal_read_auth(x_admin_token)
+    cursor=None
+    if since:
+        try:
+            # A "+00:00" offset that reached us as a space (an unencoded query value) still means UTC.
+            cursor=datetime.fromisoformat(since.strip().replace("Z","+00:00").replace(" 00:00","+00:00"))
+        except ValueError:
+            raise HTTPException(422,"قيمة since غير صالحة")
+        if cursor.tzinfo is None: cursor=cursor.replace(tzinfo=timezone.utc)
+    now=datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        severities=alert_sound_severities(db)
+        rows=db.scalars(select(AlertEvent).where(AlertEvent.status=="OPEN",AlertEvent.severity.in_(severities))
+                        .order_by(AlertEvent.created_at.desc(),AlertEvent.id.desc()).limit(50)).all()
+        names=dict(db.execute(select(Source.id,Source.source_name_ar)).all())
+        items=[]
+        for row in rows:
+            became_open=_utc_aware(row.created_at)
+            if cursor is not None and (became_open is None or became_open<=cursor):
+                continue
+            payload=row.payload or {}
+            items.append({"id":row.id,"type":row.event_type,"severity":row.severity,
+                          "source_key":payload.get("source_key"),"source_name":names.get(row.source_id),
+                          "status_detail":payload.get("status"),"occurrences":int(payload.get("occurrences") or 1),
+                          "became_open_at":dt(became_open)})
+        return {"now":dt(now),"severities":severities,"new_count":len(items),"items":items}
+
+class AlertSoundPayload(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    severities:list[str]=Field(default_factory=list)
+
+@app.get("/api/admin/alerts/sound-settings")
+def get_alert_sound_settings(x_admin_token:str|None=Header(default=None)):
+    internal_read_auth(x_admin_token)
+    with SessionLocal() as db:
+        return {"severities":alert_sound_severities(db),"available":list(ALERT_SEVERITIES),
+                "default":list(ALERT_SOUND_DEFAULT)}
+
+@app.post("/api/admin/alerts/sound-settings")
+def set_alert_sound_settings(payload:AlertSoundPayload,x_admin_token:str|None=Header(default=None)):
+    admin_auth(x_admin_token)
+    chosen=[value.strip().upper() for value in payload.severities if value and value.strip()]
+    unknown=[value for value in chosen if value not in ALERT_SEVERITIES]
+    if unknown: raise HTTPException(422,f"مستوى تنبيه غير معروف: {', '.join(unknown)}")
+    with SessionLocal() as db:
+        set_system_setting(db,ALERT_SOUND_SEVERITIES_KEY,",".join(severity for severity in ALERT_SEVERITIES if severity in chosen))
+        db.commit()
+        return {"severities":alert_sound_severities(db)}
+
 @app.post("/api/admin/alerts/{alert_id}/{action}")
 def update_alert(alert_id:int,action:str,x_admin_token:str|None=Header(default=None)):
     identity=admin_auth(x_admin_token)

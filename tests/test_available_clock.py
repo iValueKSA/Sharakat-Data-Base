@@ -2,12 +2,24 @@
 the same Riyadh day, so they can never disagree because one of them measured the source window at 'now'."""
 from __future__ import annotations
 
+import pytest
+from datetime import datetime, timezone
+
 from sqlalchemy import select
 from sqlalchemy.dialects import sqlite
 
 from app import availability
 from app.archive_rule import archive_condition
 from app.status_lifecycle import local_today
+
+MOMENT = datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc)   # a fixed moment, so the two SQL builds in each test match
+
+
+@pytest.fixture(autouse=True)
+def _frozen_currency_clock(monkeypatch):
+    from app import archive_rule, deadline_display, source_currency
+    for module in (source_currency, archive_rule, deadline_display):
+        monkeypatch.setattr(module, "currency_moment", lambda: MOMENT)
 
 
 def _sql(condition) -> str:

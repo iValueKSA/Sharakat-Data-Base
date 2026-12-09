@@ -25,7 +25,12 @@ from pathlib import Path
 from sqlalchemy import select
 
 from ..database import SessionLocal
-from ..models import DocumentCandidate, Opportunity, Source, SourceOpportunity, SystemEvent
+from ..models import (DocumentCandidate, Opportunity, OpportunityDocument, Source, SourceOpportunity,
+                      SystemEvent)
+
+# The one document type the booklet pipeline publishes (app/document_collection/adapters/*).
+BOOKLET_DOCUMENT_TYPE = "TERMS_AND_SPECIFICATIONS_BOOKLET"
+from .booklet_scope import record_not_found, scoped_targets, time_budget_seconds
 from .config import AUTO_PUBLISH_ABSOLUTE_MAX_PER_RUN, AutoPublishPolicy, auto_publish_policy, feature_flags
 from .engine import MAX_ALLOWLIST_SIZE, collect_allowlisted
 from .engine import finalize_not_found_for_runs, rolled_back_session_factory
@@ -42,6 +47,35 @@ CSV_FIELDS = ["source_opportunity_id", "master_id", "provider_ref", "outcome", "
 
 def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def missing_booklet_targets(db, source_key: str) -> list[int]:
+    """The shared booklet scope (booklet_scope.scoped_targets): available Master, RFPPRICE present, not a rental,
+    no approved booklet, no candidate, no recorded 404, at most DOCUMENT_BOOKLET_RUN_CAP records (2026-12-10).
+
+    Previously every eligible record of the source was taken (525 on 2026-12-10). That scope was too wide and is
+    replaced here; the manual command and the post-sync run both call this function.
+
+    Earlier note (2026-12-09): a Master carries its booklet price from its source record, but the booklet link
+    is produced by this engine, which was never enqueued after ingestion.
+
+    A Master can carry a booklet price from its source record and still show no booklet, because the price comes
+    from the record's own attributes while the booklet link is produced by this engine. Collection has never been
+    enqueued after ingestion, so every record ingested after the one-off 2026-11-23 run was left without a
+    candidate. This selector states that condition instead of a hand-written id list, and the strict publication
+    gate is unchanged: these records go through exactly the same engine, gates and link-only policy.
+    """
+    return scoped_targets(db, source_key)
+
+
+def _eligible_query(db, source_key: str):
+    source = db.scalar(select(Source).where(Source.source_key == source_key))
+    if source is None or adapter_for(source_key) is None:
+        raise SystemExit(f"Source {source_key!r} has no configured document adapter")
+    return (select(SourceOpportunity.id).join(Opportunity, Opportunity.id == SourceOpportunity.master_opportunity_id)
+            .where(SourceOpportunity.source_id == source.id, SourceOpportunity.master_opportunity_id.is_not(None),
+                   Opportunity.merged_into_id.is_(None), SourceOpportunity.source_url.is_not(None),
+                   SourceOpportunity.source_opportunity_id.is_not(None)))
 
 
 def select_targets(db, source_key: str, *, limit: int | None, offset: int, ids: list[int] | None) -> list[int]:
@@ -255,6 +289,12 @@ def _run(*, source_key: str, targets: list[int], dry_run: bool, deadline_seconds
     payload.update(finished_at=_utcnow(), counters=dict(counters), review_reasons=dict(review_reasons),
                    remaining_ids=left, elapsed_seconds=round(time.monotonic() - started, 1))
     session.save()
+    if not dry_run:
+        not_found = [int(row["source_opportunity_id"]) for row in rows.values() if row.get("outcome") == "NOT_FOUND"]
+        if not_found:
+            with SessionLocal() as recording_db:
+                record_not_found(recording_db, not_found, run_id=str(payload["session_id"]))
+                recording_db.commit()
     policy = auto_publish_policy()
     ordered = ["opportunities_processed", "document_references_found", "candidates_staged", "candidates_updated",
                "candidates_unchanged", "auto_published", "would_auto_publish_dry_run", "sent_to_review",
@@ -291,10 +331,13 @@ def main(argv=None) -> int:
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--ids", help="Comma-separated SourceOpportunity IDs")
     target.add_argument("--limit", type=int, help="Number of eligible SourceOpportunity records (ordered by id)")
+    target.add_argument("--missing-booklet", action="store_true",
+                        help="Every eligible record whose Master has no approved booklet and no candidate yet")
     parser.add_argument("--offset", type=int, default=0)
     parser.add_argument("--resume", help="Resume an earlier runner session by id")
     parser.add_argument("--dry-run", action="store_true", help="Stage and evaluate gates only; never publish")
-    parser.add_argument("--deadline-seconds", type=float, default=1800.0, help="Total run deadline (default 1800)")
+    parser.add_argument("--deadline-seconds", type=float, default=None,
+                        help="Total run deadline (default: DOCUMENT_BOOKLET_TIME_BUDGET_SECONDS, 600)")
     parser.add_argument("--request-timeout", type=float, default=30.0, help="Per-request timeout seconds (1..60)")
     parser.add_argument("--rate-interval", type=float, default=2.0, help="Minimum seconds between requests per host")
     parser.add_argument("--csv", help="Write a per-opportunity CSV to this path")
@@ -308,16 +351,21 @@ def main(argv=None) -> int:
         session = Session.load(SessionLocal, args.resume)
         payload = session.payload
         result = run(source_key=payload["source_key"], targets=payload["targets"], dry_run=payload["dry_run"],
-                     deadline_seconds=args.deadline_seconds, request_timeout=args.request_timeout,
+                     deadline_seconds=args.deadline_seconds or time_budget_seconds(), request_timeout=args.request_timeout,
                      rate_interval=args.rate_interval, session=session, progress=progress)
     else:
-        if not args.source or not (args.ids or args.limit):
-            parser.error("--source and one of --ids/--limit are required (or --resume)")
+        if not args.source or not (args.ids or args.limit or args.missing_booklet):
+            parser.error("--source and one of --ids/--limit/--missing-booklet are required (or --resume)")
         ids = [int(value) for value in args.ids.split(",") if value.strip()] if args.ids else None
         with SessionLocal() as db:
-            targets = select_targets(db, args.source, limit=args.limit, offset=args.offset, ids=ids)
+            if args.missing_booklet:
+                targets = missing_booklet_targets(db, args.source)
+                print(f"selected by condition (no approved booklet, no candidate): {len(targets)} record(s)",
+                      file=sys.stderr)
+            else:
+                targets = select_targets(db, args.source, limit=args.limit, offset=args.offset, ids=ids)
         result = run(source_key=args.source, targets=targets, dry_run=args.dry_run,
-                     deadline_seconds=args.deadline_seconds, request_timeout=args.request_timeout,
+                     deadline_seconds=args.deadline_seconds or time_budget_seconds(), request_timeout=args.request_timeout,
                      rate_interval=args.rate_interval, progress=progress)
     rows = result.pop("rows", [])
     if args.csv:

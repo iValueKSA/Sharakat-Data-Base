@@ -134,8 +134,10 @@ def build_plan(db) -> dict:
 
 def apply_plan(db, plan: dict) -> dict:
     now = datetime.now(timezone.utc)
+    # review_audit_version marks this as a versioned review decision; human_decision records that the owner's D1
+    # instruction set the rule while the system applied it (2026-12-09).
     meta = {"actor": ACTOR, "actor_role": "system", "decision_kind": "RULE_BASED", "rule_version": RULE_VERSION,
-            "user_decision": "D1"}
+            "user_decision": "D1", "review_audit_version": "1", "human_decision": False}
     done = Counter()
     for item in plan["records"]:
         record = db.get(SourceOpportunity, item["source_record_id"])
@@ -182,7 +184,10 @@ def apply_plan(db, plan: dict) -> dict:
         db.add(AuditEvent(user_id=None, event_type="REVIEW_FURAS_DURATION_D1", entity_type="opportunity_conflict",
                           entity_id=str(conflict.id),
                           before_json={"status": "OPEN", "field": FIELD, "conflict_type": conflict.conflict_type},
-                          after_json={"status": conflict.status, "resolution": item["resolution"],
+                          # 2026-12-09: "decision" is what makes this a decision audit event; without it the
+                          # closure read as an unaudited one (gate HUMAN_DECISION_WITHOUT_AUDIT).
+                          after_json={"status": conflict.status, "decision": item["resolution"],
+                                      "resolution": item["resolution"],
                                       "display_text": item["display_text"], "rule": RULE, "master_id": item["master_id"],
                                       "source_record_id": item["source_record_id"]},
                           request_metadata=meta, created_at=now))

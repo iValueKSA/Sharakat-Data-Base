@@ -189,7 +189,7 @@ async function promptLogin() {
         const response = await fetch("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ email: $("loginEmail").value, password: $("loginPassword").value }) });
         if (response.status === 429) throw Error("محاولات كثيرة، حاول بعد دقائق.");
         if (!response.ok) throw Error("تعذر تسجيل الدخول. تحقق من البريد وكلمة المرور.");
-        state.user = (await response.json()).user; $("loginPassword").value = ""; dialog.close(); setUserLabel(); applyRoleVisibility(); finish(true);
+        state.user = (await response.json()).user; $("loginPassword").value = ""; dialog.close(); setUserLabel(); applyRoleVisibility(); if (window.initAlertSound) window.initAlertSound(); finish(true);
       } catch (error) { $("loginError").textContent = error.message; }
     };
   });
@@ -316,7 +316,7 @@ $("openChangePassword").onclick = () => {
 };
 $("logoutButton").onclick = async () => {
   closeAccountMenu();
-  try { await api("/api/auth/logout", { method: "POST" }); state.user = null; setUserLabel(); applyRoleVisibility(); toast("تم تسجيل الخروج"); }
+  try { await api("/api/auth/logout", { method: "POST" }); state.user = null; setUserLabel(); applyRoleVisibility(); if (window.initAlertSound) window.initAlertSound(); toast("تم تسجيل الخروج"); }
   catch (error) { toast(error.message); }
 };
 document.addEventListener("click", event => {
@@ -1351,6 +1351,7 @@ async function initialize() {
   initializePilotControls();
   try { const response = await fetch("/api/auth/me", { credentials: "same-origin" }); if (response.ok) state.user = (await response.json()).user; } catch {}
   setUserLabel(); applyRoleVisibility();
+  if (window.initAlertSound) window.initAlertSound();
   loadLastUpdate();
   if (state.user?.role === "admin") api("/api/admin/alerts/summary").then(summary => { $("alertCount").textContent = Number(summary.open_high_critical || 0).toLocaleString("en-US-u-nu-latn"); }).catch(() => {});
   ["syncAll", "syncAll2", "syncAll3", "firstSync"].forEach(id => { if ($(id)) $(id).onclick = syncAll; });

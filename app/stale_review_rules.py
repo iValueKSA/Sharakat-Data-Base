@@ -127,10 +127,14 @@ def apply_plan(db, plan: list[dict], *, actor: str | None = None) -> int:
         conflict.status = item["status"]
         db.add(AuditEvent(user_id=None, event_type=f"REVIEW_STALE_{item['status']}", entity_type="opportunity_conflict",
                           entity_id=str(conflict.id), before_json=before,
-                          after_json={"status": conflict.status, "group": item["group"], "rule": item["rule"],
+                          # 2026-12-09: "decision" is what makes this a decision audit event; without it the
+                          # closure read as an unaudited one (gate HUMAN_DECISION_WITHOUT_AUDIT).
+                          after_json={"status": conflict.status, "decision": f"STALE_{item['status']}",
+                                      "group": item["group"], "rule": item["rule"],
                                       "evidence": item["evidence"]},
                           request_metadata={"actor": actor or ACTOR, "actor_role": "system", "decision_kind": "RULE_BASED",
-                                            "rule_version": RULE_VERSION},
+                                            "rule_version": RULE_VERSION, "review_audit_version": "1",
+                                            "human_decision": False},
                           created_at=now))
         applied += 1
     return applied

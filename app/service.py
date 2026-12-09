@@ -1108,13 +1108,15 @@ def _safe_record(db,source,raw,counts,owner_alias_registry=None,allow_master_cre
                     confidence=values["location_confidence_score"]))
     if projection_flags:
         conflicting=" | ".join(sorted(set(linked_states)))
-        exists=db.scalar(select(OpportunityConflict.id).where(OpportunityConflict.opportunity_id==master.id,
-            OpportunityConflict.field_name=="status",OpportunityConflict.conflicting_value==conflicting,
-            OpportunityConflict.source_record_id==record.id,OpportunityConflict.status=="OPEN"))
-        if not exists:
-            db.add(OpportunityConflict(opportunity_id=master.id,field_name="status",conflict_type="FIELD_VALUE_CONFLICT",
-                selected_value=projected_status,conflicting_value=conflicting,source_id=source.id,
-                source_record_id=record.id,detected_at=now,status="OPEN"))
+        # 2026-12-09: this used to look only for an OPEN row with the same values, so a case a reviewer had already
+        # settled came back on the next sync with nothing material changed (gate
+        # RESOLVED_CONFLICT_REGENERATED_WITHOUT_MATERIAL_CHANGE). The shared helper compares the logical
+        # fingerprint against settled rows too, with the same normalizers every other review uses, and records a
+        # SYSTEM_REEVALUATION instead of a second case. A real change of values is a different fingerprint and
+        # still opens one.
+        queue_conflict_idempotently(db,opportunity_id=master.id,field_name="status",
+            conflict_type="FIELD_VALUE_CONFLICT",selected_value=projected_status,conflicting_value=conflicting,
+            source_id=source.id,source_record_id=record.id,detected_at=now)
     # A source-level standardization flag is actionable review evidence, not a
     # canonical duration. Keep it in the governed queue without promoting the
     # raw Furas number to years. The idempotent key is scoped to the Master and

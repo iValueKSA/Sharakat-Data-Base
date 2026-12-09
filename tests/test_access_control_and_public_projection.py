@@ -29,7 +29,10 @@ NOW = datetime(2026, 12, 3, 9, 0, tzinfo=timezone.utc)
 # Analysts decide reviews; everything else under /api/admin is administrator-only. Viewers have no admin access.
 ANALYST_PREFIXES = ("/api/admin/review-queue", "/api/admin/review-workbench", "/api/admin/document-collection",
                     "/api/admin/validation-report", "/api/admin/location-reviews", "/api/admin/conflicts",
-                    "/api/admin/duplicates", "/api/admin/qualification-reviews")
+                    "/api/admin/duplicates", "/api/admin/qualification-reviews",
+                    # Analysts watch the alert feed that drives the admin notification sound (2026-12-09);
+                    # writing the severity setting is still admin-only and is a POST, not matched here.
+                    "/api/admin/alerts/stream", "/api/admin/alerts/sound-settings")
 
 # Internal keys that must never appear in an investor-facing payload (anonymous or viewer).
 INTERNAL_KEYS = {"source_opportunity_id", "source_external_id", "provider_opportunity_reference", "source_id",
@@ -110,7 +113,8 @@ def test_every_admin_route_has_an_explicit_role_check_in_its_handler():
     missing = []
     for route in _admin_routes():
         source = inspect.getsource(route.endpoint)
-        if not any(marker in source for marker in ("admin_auth(", "review_write_auth(", 'get("role")')):
+        if not any(marker in source for marker in ("admin_auth(", "review_write_auth(",
+                                                   "internal_read_auth(", 'get("role")')):
             missing.append(route.path)
     assert missing == [], f"admin routes without a role check: {missing}"
 

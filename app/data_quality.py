@@ -737,9 +737,21 @@ def evaluate_data_quality(db: Session, *, scope: str = "full", trigger: str = "m
     merge_audit_pairs={frozenset((row.merged_opportunity_id,row.target_opportunity_id)):row for row in merge_audits}
     historical_review_audit_incomplete=[]
     human_decisions_without_audit=[]
+    # 2026-12-09: a legacy closure whose absence of an original audit event has been recorded explicitly
+    # (scripts/complete_review_decision_audit.py, marker LEGACY_DECISION_NO_ORIGINAL_AUDIT, actor SYSTEM, no
+    # invented decision) counts as acknowledged legacy, not as a silently tolerated one.
+    legacy_audit_ack={(event.entity_type,str(event.entity_id)):event for event in db.scalars(select(AuditEvent)
+        .where(AuditEvent.event_type=="LEGACY_DECISION_NO_ORIGINAL_AUDIT")).all()}
     for entity_type,row in resolved_review_rows:
         entity_id=str(row.id)
         if (entity_type,entity_id) in review_audit_keys:
+            continue
+        acknowledged=legacy_audit_ack.get((entity_type,entity_id))
+        if acknowledged is not None:
+            historical_review_audit_incomplete.append({"entity_type":entity_type,"review_id":row.id,
+                "status":row.status,"classification":"LEGACY_ACKNOWLEDGED_NO_ORIGINAL_AUDIT",
+                "acknowledgement_audit_id":acknowledged.id,
+                "resolution_timestamp":"NOT_STORED","actor":"UNKNOWN_NOT_INVENTED"})
             continue
         # MergeAudit is the canonical, reversible audit record for merge decisions;
         # it is separate from review-event auditing and must be linked by the exact pair.
