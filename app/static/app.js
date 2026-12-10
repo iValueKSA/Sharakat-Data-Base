@@ -205,7 +205,7 @@ async function api(url, options = {}) {
     if (method === "GET") throw Error(AUTH_NOTE);
     if (await promptLogin()) response = await fetch(url, { ...options, headers, credentials: "same-origin" });
   }
-  if (!response.ok) { let message = "تعذر إكمال الطلب"; try { const detail = (await response.json()).detail; if (typeof detail === "string" && detail) message = ahdaLabel("api_message", detail); } catch {} throw Error(message); }
+  if (!response.ok) { let message = "تعذر إكمال الطلب"; try { const detail = (await response.json()).detail; if (typeof detail === "string" && detail) message = ahdaLabel("api_message", detail); } catch {} const failure = Error(message); failure.status = response.status; throw failure; }
   return response.status === 204 ? null : response.json();
 }
 function applyRoleVisibility() {
@@ -219,7 +219,7 @@ function applyRoleVisibility() {
   }
   document.querySelectorAll("[data-role]").forEach(element => { element.hidden = !element.dataset.role.split(",").includes(role); });
   if (role === "viewer") document.querySelectorAll("[data-view='alerts'],[data-view='admin'],[data-view='activity']").forEach(element => { element.hidden = true; });
-  if ((state.view === "admin" && role !== "admin") || (state.view === "alerts" && role !== "admin") || (state.view === "review" && !["admin", "analyst"].includes(role))) view("overview");
+  if ((state.view === "admin" && !["admin", "analyst"].includes(role)) || (state.view === "alerts" && role !== "admin") || (state.view === "review" && !["admin", "analyst"].includes(role))) view("overview");
 }
 function setUserLabel() {
   $("userLabel").textContent = state.user ? `${state.user.display_name || state.user.email} · ${roleLabel(state.user.role)}` : "زائر";
@@ -232,7 +232,7 @@ const pageNames = { overview: "نظرة عامة", opportunities: "الفرص ا
 // Old views now live inside the four pages (or in the admin pages). Old links keep working through these redirects.
 const ROUTE_ALIASES = { "data-dashboard": ["opportunities", "analysis"], activity: ["sources", "log"], documents: ["review", "documents"], executive: ["overview"] };
 const PAGE_TABS = { opportunities: ["list", "analysis"], sources: ["sources", "log"], review: ["data", "documents"] };
-const PAGE_ROLES = { review: ["admin", "analyst"], alerts: ["admin"], admin: ["admin"] };
+const PAGE_ROLES = { review: ["admin", "analyst"], alerts: ["admin"], admin: ["admin", "analyst"] };
 const TAB_ROLES = { "sources/log": ["admin"] };
 function resolveRoute(name) { return Boolean(ROUTE_ALIASES[name] || $("view-" + name)); }
 function view(name, tab) {
@@ -261,7 +261,13 @@ function view(name, tab) {
   if (name === "review") { window.loadNewSourceReview?.(); if (active === "documents") window.loadDocumentReview?.(); else loadReview(); }
   if (name === "alerts") loadAlerts();
   if (name === "overview") loadDashboard();   // opening ?view=overview directly (or via an old link) must load the panels too
-  if (name === "admin") loadAdmin();
+  if (name === "admin") {
+    // Analysts open the same page for the alert-sound section only; the other panels are admin-only (CSS hides them).
+    const isAdmin = state.user?.role === "admin";
+    $("view-admin")?.classList.toggle("analyst-view", !isAdmin);
+    if (isAdmin) loadAdmin();
+    window.renderAlertSoundSettings?.();
+  }
 }
 // One-click PDF export from the overview. If the server has no Chrome (503), open the print view instead.
 document.querySelectorAll("[data-pdf-export]").forEach(link => link.addEventListener("click", async event => {

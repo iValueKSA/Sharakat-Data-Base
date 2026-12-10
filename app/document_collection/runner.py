@@ -49,7 +49,7 @@ def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def missing_booklet_targets(db, source_key: str) -> list[int]:
+def missing_booklet_targets(db, source_key: str, observed_404: list | None = None) -> list[int]:
     """The shared booklet scope (booklet_scope.scoped_targets): available Master, RFPPRICE present, not a rental,
     no approved booklet, no candidate, no recorded 404, at most DOCUMENT_BOOKLET_RUN_CAP records (2026-12-10).
 
@@ -65,7 +65,7 @@ def missing_booklet_targets(db, source_key: str) -> list[int]:
     candidate. This selector states that condition instead of a hand-written id list, and the strict publication
     gate is unchanged: these records go through exactly the same engine, gates and link-only policy.
     """
-    return scoped_targets(db, source_key)
+    return scoped_targets(db, source_key, observed_404=observed_404)
 
 
 def _eligible_query(db, source_key: str):
@@ -359,9 +359,17 @@ def main(argv=None) -> int:
         ids = [int(value) for value in args.ids.split(",") if value.strip()] if args.ids else None
         with SessionLocal() as db:
             if args.missing_booklet:
-                targets = missing_booklet_targets(db, args.source)
+                observed = []
+                targets = missing_booklet_targets(db, args.source, observed_404=observed)
                 print(f"selected by condition (no approved booklet, no candidate): {len(targets)} record(s)",
                       file=sys.stderr)
+                print(f"live check found a 404 on {len(observed)} sibling record(s): {sorted(set(observed))}",
+                      file=sys.stderr)
+                if observed and not args.dry_run:
+                    # Apply only: a page that answered 404 is recorded, so its link is withheld from the public page.
+                    with SessionLocal() as recording_db:
+                        record_not_found(recording_db, sorted(set(observed)), run_id="LIVE_CHECK_SIBLING_404")
+                        recording_db.commit()
             else:
                 targets = select_targets(db, args.source, limit=args.limit, offset=args.offset, ids=ids)
         result = run(source_key=args.source, targets=targets, dry_run=args.dry_run,

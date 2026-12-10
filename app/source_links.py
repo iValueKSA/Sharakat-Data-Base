@@ -98,17 +98,62 @@ def resolve_source_link(record, source=None, audited_health: str | None = None) 
             "url_repaired": bool(current_url and current_url != stored_url)}
 
 
-def resolve_preferred_source_link(records) -> dict:
-    """Return the first usable per-source link for the legacy single-URL export field."""
-    ordered = sorted(records or [], key=lambda record: (
-        getattr(getattr(record, "source", None), "priority", 99),
-        getattr(getattr(record, "source", None), "source_key", ""),
-        getattr(record, "id", 0),
-    ))
-    if not ordered:
-        return {"url": None, "link_health": MISSING}
-    resolutions = [resolve_source_link(record, getattr(record, "source", None)) for record in ordered]
-    return next((resolution for resolution in resolutions if resolution.get("url")), resolutions[0])
+def public_source_links(records, not_found_ids=frozenset()) -> list:
+    """(record, link) pairs for one Master, as the public page shows them (2026-12-10). THE shared rule.
+
+    A record with an active recorded 404 (`not_found_ids`) is never shown as working:
+      * if a working sibling of the same source exists, its link is withheld (url None);
+      * if no sibling works, its link is kept but marked UNAVAILABLE_CONFIRMED, so it is not silently dropped.
+    Within each source the most recently seen record comes first."""
+    dead = set(not_found_ids or ())
+    def recency(record):
+        seen = getattr(record, "last_seen_at", None)
+        return seen.timestamp() if seen else float("-inf")
+    ordered = sorted(list(records or []), key=lambda r: (getattr(r, "id", 0) in dead, -recency(r), -(getattr(r, "id", 0) or 0)))
+    working_sources = {getattr(r, "source_id", None) for r in ordered if getattr(r, "id", 0) not in dead}
+    pairs = []
+    for record in ordered:
+        link = resolve_source_link(record, getattr(record, "source", None))
+        if getattr(record, "id", 0) in dead:
+            if getattr(record, "source_id", None) in working_sources:
+                link = {**link, "url": None, "historical_url": link.get("historical_url") or link.get("checked_url"),
+                        "link_health": UNAVAILABLE_CONFIRMED, "url_repaired": False}
+            else:
+                link = {**link, "link_health": UNAVAILABLE_CONFIRMED}
+        pairs.append((record, link))
+    return pairs
+
+
+def preferred_official_record(records, not_found_ids=frozenset()):
+    """(record, link) for the one official link of a Master (2026-12-10). THE shared rule for exports and the
+    dashboard, the same as the public page: Furas records first, then working links before unavailable ones,
+    each in public_source_links order. Returns (None, missing link) when the Master has no record."""
+    pairs = public_source_links(records, not_found_ids)
+    if not pairs:
+        return None, {"url": None, "link_health": MISSING}
+    pairs.sort(key=lambda pair: getattr(getattr(pair[0], "source", None), "source_key", "") != "furas")
+    usable = [pair for pair in pairs if pair[1].get("url")]
+    if not usable:
+        return pairs[0]
+    working = [pair for pair in usable if pair[1].get("link_health") != UNAVAILABLE_CONFIRMED]
+    return (working or usable)[0]
+
+
+def preferred_official_link(records, not_found_ids=frozenset()) -> dict:
+    return preferred_official_record(records, not_found_ids)[1]
+
+
+def resolve_preferred_source_link(records, not_found_ids=frozenset()) -> dict:
+    """Legacy name kept for the XLSX/CSV export call sites: delegates to preferred_official_link."""
+    return preferred_official_link(records, not_found_ids)
+
+
+def export_link_text(link: dict) -> str | None:
+    """Cell text for an export: the URL; a link recorded as unavailable is printed with its marker, never dropped."""
+    url = link.get("url")
+    if not url:
+        return None
+    return f"[غير متاح] {url}" if link.get("link_health") == UNAVAILABLE_CONFIRMED else url
 
 
 def classify_http_result(*, status: int | None, identity_match: bool = False,

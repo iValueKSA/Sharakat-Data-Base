@@ -220,7 +220,10 @@ def test_only_four_pages_in_the_menu_plus_admin_pages():
 def test_role_gates_match_the_menu():
     review_nav = re.search(r'<button class="nav-item" data-view="review"[^>]*>', HTML).group(0)
     assert 'data-role="admin,analyst"' in review_nav
-    assert 'PAGE_ROLES = { review: ["admin", "analyst"], alerts: ["admin"], admin: ["admin"] }' in APP_JS
+    # Analysts open إعدادات المنصة for the alert-sound section only (2026-12-10); the other admin panels are hidden.
+    assert 'PAGE_ROLES = { review: ["admin", "analyst"], alerts: ["admin"], admin: ["admin", "analyst"] }' in APP_JS
+    admin_nav = re.search(r'<button class="nav-item" data-view="admin"[^>]*>', HTML).group(0)
+    assert 'data-role="admin,analyst"' in admin_nav
     assert 'TAB_ROLES = { "sources/log": ["admin"] }' in APP_JS
     log_tab = re.search(r'<button[^>]*data-tab-name="log"[^>]*>', HTML).group(0)
     assert 'data-role="admin"' in log_tab

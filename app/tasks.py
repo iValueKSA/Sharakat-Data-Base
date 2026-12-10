@@ -84,8 +84,15 @@ def enqueue_booklet_collection(source_key:str,*,job_id:int|None=None)->dict:
         from .document_collection.engine import MAX_ALLOWLIST_SIZE
         from .document_collection.runner import missing_booklet_targets
         from .document_collection.tasks import collect_allowlisted_batch
+        observed=[]
         with SessionLocal() as db:
-            targets=missing_booklet_targets(db,source_key)
+            targets=missing_booklet_targets(db,source_key,observed_404=observed)
+        if observed:
+            # This path queues real collection: a sibling that answered 404 is recorded so its link is withheld.
+            from .document_collection.booklet_scope import record_not_found
+            with SessionLocal() as recording_db:
+                record_not_found(recording_db,sorted(set(observed)),run_id="LIVE_CHECK_SIBLING_404")
+                recording_db.commit()
         if not targets:
             return {"status":"NOTHING_TO_COLLECT","source_key":source_key}
         queued=0

@@ -14,6 +14,8 @@ the engine, the publication gates and the link-only policy are unchanged.
 from __future__ import annotations
 
 import os
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
@@ -90,7 +92,8 @@ def active_not_found_ids(db, now: datetime | None = None) -> set[int]:
     return {key for key, stamp in latest.items() if stamp >= cutoff}
 
 
-def scoped_targets(db, source_key: str, *, cap: int | None = None, today=None, now: datetime | None = None) -> list[int]:
+def scoped_targets(db, source_key: str, *, cap: int | None = None, today=None, now: datetime | None = None,
+                   observed_404: list | None = None) -> list[int]:
     """SourceOpportunity ids that the booklet collection may take now, lowest id first, at most `cap`.
 
     One record per Master: a Master can have two Furas records for the same OBJECTID (2026-12-10: masters 693 and
@@ -121,15 +124,91 @@ def scoped_targets(db, source_key: str, *, cap: int | None = None, today=None, n
         .order_by(SourceOpportunity.id)).all()
     blocked = active_not_found_ids(db, now)
     limit = run_cap() if cap is None else min(max(int(cap), 1), MAX_RUN_CAP)
-    best: dict[int, tuple] = {}
+    per_master: dict[int, list[tuple[tuple, int, str | None]]] = {}
     for record_id, raw, url, master_id, last_seen in rows:
         if record_id in blocked or _is_temp_rental(raw or {}, url) or not has_rfpprice(raw):
             continue
         rank = (last_seen or datetime.min.replace(tzinfo=timezone.utc), -record_id)
-        if master_id not in best or rank > best[master_id][0]:
-            best[master_id] = (rank, record_id)
-    picked = sorted(record_id for _rank, record_id in best.values())
-    return picked[:limit]
+        per_master.setdefault(master_id, []).append((rank, record_id, url))
+    picked: list[int] = []
+    for candidates in per_master.values():
+        candidates.sort(reverse=True)                      # newest first
+        if len(candidates) == 1:
+            picked.append(candidates[0][1])                # no network call for single-record Masters
+            continue
+        # Multi-record Master: check each page live and use the first that answers 200. If none does, the
+        # Master is skipped this run; the checks do not add to the persistent 404 count.
+        live = pick_live_record([(rid, url) for _rank, rid, url in candidates], status_of=None,
+                                observed_404=observed_404)
+        if live is not None:
+            picked.append(live)
+    return sorted(picked)[:limit]
+
+
+LIVE_CHECK_TIMEOUT_SECONDS = 15.0
+LIVE_CHECK_USER_AGENT = "Mozilla/5.0 (Sharakat booklet selector; read-only)"
+
+
+def page_status(url: str):
+    """Read-only GET of one official page: HTTP status, or the exception name if it could not be read."""
+    try:
+        request = urllib.request.Request(url, headers={"User-Agent": LIVE_CHECK_USER_AGENT})
+        with urllib.request.urlopen(request, timeout=LIVE_CHECK_TIMEOUT_SECONDS) as response:
+            return response.status
+    except urllib.error.HTTPError as error:
+        return error.code
+    except Exception as error:  # timeouts and DNS failures are not 404s; they are simply not verified
+        return type(error).__name__
+
+
+def pick_live_record(ranked: list[tuple[int, str | None]], status_of=None, observed_404: list | None = None) -> int | None:
+    """Of a Master's records (newest first, as (id, url)), the first whose page answers 200, else None.
+    Records whose page answered 404 on the way are appended to `observed_404` (the apply path records them)."""
+    check = status_of or page_status
+    for record_id, url in ranked:
+        if not url:
+            continue
+        status = check(url)
+        if status == 200:
+            return record_id
+        if status == 404 and observed_404 is not None:
+            observed_404.append(record_id)
+    return None
+
+
+def sibling_404_plan(db, source_key: str, *, status_of=None, now: datetime | None = None) -> list[dict]:
+    """Records of multi-record Masters whose page answers 404 while a sibling of the same source answers 200.
+
+    Unlike scoped_targets this covers Masters that are already published (a published Master is not a booklet
+    target, yet its withdrawn link must not be shown). Only records without an active recorded 404 are listed.
+    Read-only: the apply step is scripts/record_sibling_404s.py."""
+    check = status_of or page_status
+    source = db.scalar(select(Source).where(Source.source_key == source_key))
+    if source is None:
+        return []
+    rows = db.execute(
+        select(SourceOpportunity.id, SourceOpportunity.source_url, SourceOpportunity.master_opportunity_id,
+               SourceOpportunity.last_seen_at)
+        .where(SourceOpportunity.source_id == source.id,
+               SourceOpportunity.master_opportunity_id.is_not(None),
+               SourceOpportunity.source_url.is_not(None))).all()
+    groups: dict[int, list] = {}
+    for record_id, url, master_id, last_seen in rows:
+        groups.setdefault(master_id, []).append((last_seen or datetime.min.replace(tzinfo=timezone.utc), record_id, url))
+    already = active_not_found_ids(db, now)
+    plan: list[dict] = []
+    for master_id, members in groups.items():
+        if len(members) < 2:
+            continue
+        results = {record_id: check(url) for _seen, record_id, url in members}
+        working = [record_id for record_id, status in results.items() if status == 200]
+        if not working:
+            continue                                   # no working sibling: nothing is withheld
+        for _seen, record_id, url in members:
+            if results[record_id] == 404 and record_id not in already:
+                plan.append({"source_opportunity_id": record_id, "master_id": master_id, "url": url,
+                             "working_sibling_ids": sorted(working)})
+    return sorted(plan, key=lambda item: item["source_opportunity_id"])
 
 
 def record_not_found(db, record_ids: list[int], *, run_id: str, now: datetime | None = None) -> int:

@@ -188,25 +188,30 @@ def test_title_anchor_sits_at_the_top_centre_of_the_map_and_lines_are_hidden_on_
 def test_title_is_the_single_centred_heading_above_the_map():
     assert INDEX.count('id="map-hero-title"') == 1
     assert ".mh-head { display: grid; gap: 4px; margin-bottom: 4px; justify-items: center; text-align: center; }" in CSS
-    assert "geo-map.js?v=geo-map-16" in INDEX
+    assert "geo-map.js?v=geo-map-17" in INDEX
 
 
 
-def test_national_fan_goes_to_every_city_pin_and_al_ahsa_fan_to_the_boundary_samples():
-    """Owner (2026-12-10): national view = the city pins (sourced coordinates); Al-Ahsa view = boundary samples."""
-    assert "const fanPlane = state.mode === \"alahsa\" ? (state.boundaryFan || []) : (state.mode === \"national\" ? state.pins : []);" in MAP_JS
+def test_fan_lines_exist_only_in_the_national_view_to_every_city_pin():
+    """Owner (2026-12-10): the fan is drawn only in the national view, from the anchor to each city pin."""
+    assert "const fanPlane = state.mode === \"national\" ? (state.pins || []) : [];" in MAP_JS
     assert "const arcTo = fanPlane.map(p => project(p.x, p.y, 0));" in MAP_JS
-    assert "const BOUNDARY_FAN_COUNT = 20;" in MAP_JS
-    assert "state.boundaryFan = evenlySpacedAlongRing(outer, BOUNDARY_FAN_COUNT);" in MAP_JS
-    assert "const townPlane" not in MAP_JS, "the town fan is removed"
-    assert "global.GeoMapSampling = { evenlySpacedAlongRing };" in MAP_JS
+    assert "if (anchor && arcTo.length) {" in MAP_JS          # static arcs
+    assert "if (anchor && !reduce && arcTo.length) {" in MAP_JS  # moving dots follow the same list
+    # The Al-Ahsa boundary fan and its sampler are removed, not hidden.
+    for gone in ("BOUNDARY_FAN_COUNT", "boundaryFan", "evenlySpacedAlongRing", "GeoMapSampling", "fanPlane.push"):
+        assert gone not in MAP_JS, gone
 
 
-def test_boundary_sampler_is_defined_once_and_pure():
-    body = MAP_JS[MAP_JS.index("function evenlySpacedAlongRing"):]
-    body = body[:body.index("global.GeoMapSampling")]
-    assert "document." not in body and "state." not in body, "the sampler reads no DOM and no state"
-    assert MAP_JS.count("function evenlySpacedAlongRing") == 1
+def test_the_view_switch_shows_the_fan_in_national_and_hides_it_in_al_ahsa():
+    # Drilling into Al-Ahsa (the pill or "الواحة كاملة") switches the mode to "alahsa", so fanPlane is empty.
+    assert 'state.mode = "alahsa"' in MAP_JS
+    assert 'flyTo(to, FLIGHT_MS, "alahsa")' in MAP_JS
+    # Returning to the national view switches the mode back, and the fan list is recomputed every frame.
+    assert 'state.mode = "national";' in MAP_JS
+    assert MAP_JS.index("const fanPlane = state.mode") < MAP_JS.index("const arcTo = fanPlane.map")
+    # No fan is built anywhere else, so nothing can keep lines on screen in the Al-Ahsa view.
+    assert MAP_JS.count("fanPlane") == 2   # declaration and the one arc list
 
 
 def test_narrow_screens_move_the_toolbar_below_the_gold_pill_and_hide_the_inset():

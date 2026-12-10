@@ -121,7 +121,7 @@ def test_with_the_flags_on_the_post_sync_enqueue_hands_the_condition_to_the_engi
     for name in ("DOCUMENT_COLLECTION_SCHEDULED_ENABLED", "DOCUMENT_COLLECTION_ENGINE_ENABLED",
                  "DOCUMENT_COLLECTION_MANUAL_ENABLED", "DOCUMENT_COLLECTION_STAGING_ENABLED"):
         monkeypatch.setenv(name, "true")
-    monkeypatch.setattr("app.document_collection.runner.missing_booklet_targets", lambda db, key: [11, 12, 13])
+    monkeypatch.setattr("app.document_collection.runner.missing_booklet_targets", lambda db, key, observed_404=None: [11, 12, 13])
     sent = []
     monkeypatch.setattr("app.document_collection.tasks.collect_allowlisted_batch.delay",
                         lambda ids: sent.append(list(ids)))

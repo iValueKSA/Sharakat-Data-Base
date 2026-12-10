@@ -12,3 +12,20 @@
   .alert-sound-toggle.is-on::after { animation: alert-sound-pulse 2.4s ease-in-out infinite; }
 }
 @keyframes alert-sound-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+
+/* "صوت التنبيهات" section in إعدادات المنصة. Analysts see only this section (the other admin panels are hidden). */
+#view-admin.analyst-view .admin-only { display: none !important; }
+#alertSoundSettings { color: var(--ui-text, #e2e8f0); }
+#alertSoundSettings .setting-row { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin: 14px 0; }
+#alertSoundSettings fieldset { border: 0; padding: 0; margin: 14px 0 0; min-width: 0; }
+#alertSoundSettings fieldset.setting-row { margin-top: 0; }
+#alertSoundSettings legend { color: var(--ui-muted, #94a3b8); font-weight: 700; font-size: 14px; padding: 0 0 6px; }
+#alertSoundSettings label { display: inline-flex; align-items: center; gap: 8px; color: var(--ui-text, #e2e8f0); cursor: pointer; }
+#alertSoundSettings label > span:first-child { color: var(--ui-muted, #94a3b8); font-weight: 700; min-width: 7em; }
+#alertSoundSettings input[type="checkbox"],
+#alertSoundSettings input[type="radio"] { accent-color: var(--brand-gold, #D4B07A); width: 16px; height: 16px; margin: 0; flex: none; }
+#alertSoundVolume { width: min(260px, 60vw); height: 6px; margin: 0; accent-color: var(--brand-gold, #D4B07A); cursor: pointer; }
+#alertSoundSettings output { min-width: 3.2em; color: var(--ui-text, #e2e8f0); font-variant-numeric: tabular-nums; font-weight: 700; }
+#alertSoundSettings .alert-sound-actions { gap: 10px; }
+#alertSoundSettings [hidden] { display: none !important; }
+#alertSoundStatus:not(:empty) { color: var(--brand-gold, #D4B07A); font-weight: 700; margin: 6px 0 0; }

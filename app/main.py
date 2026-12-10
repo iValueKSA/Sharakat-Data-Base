@@ -62,12 +62,13 @@ def _deadline_range_conditions(after, before):
     if before: conditions.append(canonical & (Opportunity.submission_deadline <= before))
     return conditions
 from .deadline_distribution import ACTIVE_OPPORTUNITY_STATUSES, DEADLINE_BUCKETS, classify_deadline_population
-from .source_links import resolve_preferred_source_link, resolve_source_link
+from .source_links import export_link_text, public_source_links, resolve_preferred_source_link, resolve_source_link
 from .documents import BOOKLET_FILTERS, document_json, investor_level_sql, not_superseded_sql, official_source_pages
 from .booklet_price import FREE, PAID, NO_BOOKLET, UNKNOWN, PRICE_CLASS_LABELS_AR, price_by_master, public_price_for, public_rent_for
 from .models import OpportunityDocumentVerification
 from .models import DocumentCandidate, DocumentCollectionRun, DocumentVerificationEvent
 from .document_collection.config import feature_flags as document_collection_feature_flags
+from .document_collection.booklet_scope import active_not_found_ids
 from .document_collection.engine import approve_candidate as approve_staged_document_candidate, reject_candidate as reject_staged_document_candidate
 from .document_collection.registry import capability_matrix as document_capability_matrix
 from .review_lifecycle import reevaluate_open_conflicts
@@ -2089,9 +2090,10 @@ def opportunities(q:str="",sector:str="",sector_values:str="",activity:str="",su
         booklets=_booklet_summary_by_master(db,row_ids)
         prices=_price_by_master(db,row_ids)
         relisted_ids=set(db.scalars(select(OpportunityRelisting.new_master_id).where(OpportunityRelisting.new_master_id.in_(row_ids))).all()) if row_ids else set()
+        dead_ids=active_not_found_ids(db)
         items=[]
         for row in rows:
-            item=opp_json(row,_opportunity_geography(db,row,pending,source_locations))
+            item=opp_json(row,_opportunity_geography(db,row,pending,source_locations),not_found_ids=dead_ids)
             item["booklet"]=booklets.get(row.id)
             item["booklet_price"]=_public_price_for(prices.get(row.id))
             item["rent_per_m2"]=public_rent_for(prices.get(row.id))
@@ -2545,7 +2547,7 @@ def opportunity_detail(opportunity_id:int):
         item=db.scalar(select(Opportunity).where(Opportunity.id==opportunity_id).options(selectinload(Opportunity.source_records).selectinload(SourceOpportunity.source)))
         if not item: raise HTTPException(404,"الفرصة غير موجودة")
         changes=db.scalars(select(ChangeHistory).where(ChangeHistory.opportunity_id==item.id).order_by(ChangeHistory.detected_at.desc())).all()
-        data=opp_json(item,_opportunity_geography(db,item))
+        data=opp_json(item,_opportunity_geography(db,item),not_found_ids=active_not_found_ids(db))
         data["documents"] = _verified_opportunity_documents(db, item)
         data["booklet_price"] = _public_price_for(_price_by_master(db, [item.id]).get(item.id))
         data["rent_per_m2"] = public_rent_for(_price_by_master(db, [item.id]).get(item.id))
@@ -3962,6 +3964,7 @@ def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_a
         return values if internal else values[:technical_column]+values[technical_column+1:]
     def generate():
         with SessionLocal() as db:
+            dead_ids=active_not_found_ids(db)
             conditions=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,source=source,owner=owner,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,price_class=price_class,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
             if deadline_status: conditions.extend(_deadline_status_conditions(db,deadline_status))
             if sector_values: conditions.append(_sector_values_filter_condition(db,sector_values))
@@ -3997,9 +4000,9 @@ def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_a
                     db,o,pending,source_locations,reference_units,reference_datasets)
                 safe_city=geo.get("display_location") or (canonical_value("location",o.city) if geo.get("confirmed") else "غير محدد")
                 safe_location=o.location_description if geo.get("confirmed") else None
-                source_link=resolve_preferred_source_link(o.source_records)
+                source_link=resolve_preferred_source_link(o.source_records,dead_ids)
                 source_external_ids=" | ".join(r.source_opportunity_id if ":" in r.source_opportunity_id else f"{r.source.source_key}:{r.source_opportunity_id}" for r in o.source_records)
-                values=[o.title_ar,canonical_value("owner",o.opportunity_owner),canonical_value("sector",o.sector),canonical_value("activity",o.activity),canonical_value("sub_activity",o.sub_activity),o.subsector,canonical_value("opportunity_type",o.opportunity_type),safe_city,safe_location,details["locations"],details["stages"],canonical_value("investment_model",o.investment_model),asset_facility_type_display(o),o.land_area_sqm,o.investment_value,o.currency if o.investment_value is not None else None,display_duration(o)["duration_text"],o.publication_date,o.submission_deadline,canonical_value("status",o.status),o.reference_number,source_external_ids,canonical_value("publication_platform",o.primary_publication_platform),len(o.source_records)," | ".join(r.source.source_name_ar for r in o.source_records),source_link.get("url") or "",geo.get("country"),geo.get("region"),geo.get("governorate"),geo.get("display_location"),geo.get("district"),geo.get("status_ar")]
+                values=[o.title_ar,canonical_value("owner",o.opportunity_owner),canonical_value("sector",o.sector),canonical_value("activity",o.activity),canonical_value("sub_activity",o.sub_activity),o.subsector,canonical_value("opportunity_type",o.opportunity_type),safe_city,safe_location,details["locations"],details["stages"],canonical_value("investment_model",o.investment_model),asset_facility_type_display(o),o.land_area_sqm,o.investment_value,o.currency if o.investment_value is not None else None,display_duration(o)["duration_text"],o.publication_date,o.submission_deadline,canonical_value("status",o.status),o.reference_number,source_external_ids,canonical_value("publication_platform",o.primary_publication_platform),len(o.source_records)," | ".join(r.source.source_name_ar for r in o.source_records),export_link_text(source_link) or "",geo.get("country"),geo.get("region"),geo.get("governorate"),geo.get("display_location"),geo.get("district"),geo.get("status_ar")]
                 chunk=io.StringIO();csv.writer(chunk).writerow([spreadsheet_safe(v) for v in public_row(values)]);yield chunk.getvalue()
     return StreamingResponse(generate(),media_type="text/csv; charset=utf-8",headers={"Content-Disposition":"attachment; filename=al-ahsa-opportunities.csv"})
 
@@ -4107,6 +4110,7 @@ def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_
             if db.get_bind().dialect.name == "postgresql":
                 db.connection(execution_options={"isolation_level":"REPEATABLE READ"})
                 db.execute(text("SET TRANSACTION READ ONLY"))
+            dead_ids=active_not_found_ids(db)
             conditions=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,source=source,owner=owner,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,price_class=price_class,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
             if deadline_status: conditions.extend(_deadline_status_conditions(db,deadline_status))
             if sector_values: conditions.append(_sector_values_filter_condition(db,sector_values))
@@ -4160,7 +4164,7 @@ def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_
                     source_fact_summary,spreadsheet_safe,generated_at,canonicalize=canonical_value,
                     geography_for=lambda opportunity:getattr(opportunity,"_xlsx_export_geography",{}),
                     applied_filters_text=applied_text,scratch_directory=export_directory,
-                    include_source_ids=internal_export)
+                    include_source_ids=internal_export,not_found_ids=dead_ids)
 
         filename=f"فرص_الأحساء_{generated_at.date().isoformat()}.xlsx"
         disposition=f"attachment; filename=al-ahsa-opportunities-{generated_at.date().isoformat()}.xlsx; filename*=UTF-8''{quote(filename)}"
@@ -4327,7 +4331,7 @@ def investor_opportunity(data: dict) -> dict:
         public["document_source_pages"] = [{key: value for key, value in page.items() if key not in INVESTOR_PAGE_HIDDEN} for page in data["document_source_pages"]]
     return public
 
-def opp_json(o, geography=None):
+def opp_json(o, geography=None, not_found_ids=frozenset()):
     from .entity_resolution import lifecycle_status
     canonical_status=canonical_value("status",o.status)
     geography=geography or resolve_master_geography(o.city,o.district)
@@ -4338,8 +4342,7 @@ def opp_json(o, geography=None):
     location_status_ar={"CONFIRMED":"موقع مؤكد","LOCATION_UNSPECIFIED":"الموقع غير محدد","LOCATION_REVIEW_REQUIRED":"الموقع قيد المراجعة"}.get(geography.get("status"),"الموقع غير محدد")
     display_city=geography.get("display_location") or ((geography.get("locality") or geography.get("governorate")) if confirmed else "غير محدد")
     sources=[]
-    for r in o.source_records:
-        link=resolve_source_link(r,r.source)
+    for r,link in public_source_links(o.source_records,not_found_ids):
         sources.append({"name":r.source.source_name_ar,"publication_platform":r.source.source_name_ar,"publishing_entity":source_publishing_entity(r),"source_operator":r.source.organization_name,"url":link["url"],"historical_url":link["historical_url"],"checked_url":link["checked_url"],"link_health":link["link_health"],"link_checked_at":link["checked_at"],"url_repaired":link["url_repaired"],"key":r.source.source_key,"source_external_id":r.source_opportunity_id,"title":r.source_title,"raw_location":r.raw_location,"raw_status":r.raw_status,"canonical_status":canonical_value("status",r.canonical_status),"status_review_flags":((((r.standardized_data_json or {}).get("fields") or {}).get("status") or {}).get("review_flags") or []),"project_stage":(r.raw_data_json or {}).get("project_stage"),"investment_model":((((r.standardized_data_json or {}).get("fields") or {}).get("investment_model") or {}).get("canonical_label") if (((r.standardized_data_json or {}).get("fields") or {}).get("investment_model") or {}).get("mapping_status") == "MAPPED" else None),"qualification_reason":(r.raw_data_json or {}).get("qualification_reason"),"location_scope":(r.raw_data_json or {}).get("location_scope"),"opportunity_locations":[x.location_name for x in r.opportunity_locations] or (r.raw_data_json or {}).get("opportunity_locations",[])})
     from .deadline_display import display_deadline
     shown_deadline=display_deadline(o.submission_deadline,[r for r in o.source_records if r.source is not None])

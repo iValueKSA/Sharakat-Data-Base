@@ -237,35 +237,6 @@ const reducedMotion = () => !!(global.matchMedia && global.matchMedia("(prefers-
     return { rings: rings.map(decimate), toPlane, bounds: robustBounds(coords.map(c => toPlane(c[0], c[1])), 0) };
   }
 
-  // Points spaced evenly by perimeter along a closed ring of plane points. Pure: no DOM, no state.
-  // Returns `count` points; each lies on a segment of the ring (the ring is closed here if it is not already).
-  function evenlySpacedAlongRing(ring, count) {
-    if (!ring || ring.length < 2 || !(count > 0)) return [];
-    const first = ring[0], last = ring[ring.length - 1];
-    const pts = (first.x === last.x && first.y === last.y) ? ring.slice() : ring.concat([first]);
-    const lengths = [];
-    let total = 0;
-    for (let i = 1; i < pts.length; i++) {
-      const len = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
-      lengths.push(len);
-      total += len;
-    }
-    if (!(total > 0)) return [];
-    const out = [];
-    let seg = 0, acc = 0;
-    for (let k = 0; k < count; k++) {
-      const target = (k / count) * total;
-      while (seg < lengths.length - 1 && acc + lengths[seg] < target) { acc += lengths[seg]; seg++; }
-      const f = lengths[seg] > 0 ? Math.min(1, Math.max(0, (target - acc) / lengths[seg])) : 0;
-      out.push({ x: pts[seg].x + (pts[seg + 1].x - pts[seg].x) * f, y: pts[seg].y + (pts[seg + 1].y - pts[seg].y) * f });
-    }
-    return out;
-  }
-  // Test hook (read-only): the sampler, so its spacing and on-boundary rules can be checked in the browser.
-  global.GeoMapSampling = { evenlySpacedAlongRing };
-
-  // Al-Ahsa fan: this many points, evenly spaced along the official boundary (computed once per loaded boundary).
-  const BOUNDARY_FAN_COUNT = 20;
 
   // ---------- mount ----------
   function mount(container, options = {}) {
@@ -499,9 +470,9 @@ const reducedMotion = () => !!(global.matchMedia && global.matchMedia("(prefers-
       // Light arcs from the title to every cluster (hero only; they never leave the oasis).
       const anchor = config.arcAnchor && !narrowScreen() ? anchorPoint() : null;
       const tops = state.mode === "alahsa" ? state.clusters.map((c, index) => ({ c, index, p: project(c.x, c.y, kmForPx(pillarPx(c, t, index), sc)) })) : [];
-      // Arcs: national view to every city pin (sourced coordinates from city-pins.json); Al-Ahsa view to the
-      // boundary samples (state.boundaryFan, computed once). Plane points are projected per frame.
-      const fanPlane = state.mode === "alahsa" ? (state.boundaryFan || []) : (state.mode === "national" ? state.pins : []);
+      // Fan lines exist only in the national view: from the anchor to every city pin (sourced coordinates from
+      // city-pins.json). Drilling into Al-Ahsa hides them completely; returning to the national view shows them again.
+      const fanPlane = state.mode === "national" ? (state.pins || []) : [];
       const arcTo = fanPlane.map(p => project(p.x, p.y, 0));
       if (anchor && arcTo.length) {
         ctx.save();
@@ -983,11 +954,6 @@ const reducedMotion = () => !!(global.matchMedia && global.matchMedia("(prefers-
       if (!response.ok) throw new Error("boundary");
       const collection = await response.json();
       state.boundary = planeOfBoundary(collection.features[0].geometry);
-      if (state.boundary && state.boundary.rings.length) {
-        // Outer ring = the longest one; computed once here, projected per frame.
-        const outer = state.boundary.rings.reduce((best, ring) => (ring.length > best.length ? ring : best), state.boundary.rings[0]);
-        state.boundaryFan = evenlySpacedAlongRing(outer, BOUNDARY_FAN_COUNT);
-      }
       if (!national) return;
       const [natResponse, pinResponse, regionResponse] = await Promise.all([
         fetch(NATIONAL_URL, { credentials: "same-origin" }), fetch(PINS_URL, { credentials: "same-origin" }),

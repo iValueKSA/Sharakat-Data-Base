@@ -238,3 +238,108 @@ def test_when_both_records_of_a_master_return_404_neither_is_selected(factory):
         db.commit()
         selected = scope.scoped_targets(db, "furas", now=NOW)
     assert not set(selected) & {r.id for r in records}
+
+
+# --- live check for multi-record Masters (2026-12-10 owner decision 3) -----------------------------------------
+@pytest.fixture(autouse=True)
+def live_pages(monkeypatch):
+    """Offline stand-in for the read-only page check: URLs map to statuses; unknown URLs answer 200."""
+    answers: dict[str, object] = {}
+    calls: list[str] = []
+
+    def fake(url):
+        calls.append(url)
+        return answers.get(url, 200)
+    monkeypatch.setattr(scope, "page_status", fake)
+    return answers, calls
+
+
+def _two_records(db, key, urls):
+    master = _master(db, key)
+    records = []
+    for n, (url, seen) in enumerate(urls):
+        records.append(SourceOpportunity(
+            source_id=db.scalar(select(Source.id)), master_opportunity_id=master.id, source_opportunity_id=f"{key}{n}",
+            source_title="x", normalized_source_title="x", source_url=url, raw_dates={},
+            raw_data_json={"RFPPRICE": "500", "OBJECTID": 7}, standardized_data_json={"fields": {}},
+            first_seen_at=NOW, last_seen_at=seen, content_hash=f"{key}{n}".ljust(64, "e"), parser_version="f"))
+    db.add_all(records); db.flush()
+    return records
+
+
+def test_multi_record_master_uses_the_newest_record_whose_page_answers_200(factory, live_pages):
+    answers, calls = live_pages
+    with factory() as db:
+        old, new = _two_records(db, "lv", [("https://furas.test/op/lv-old", datetime(2026, 11, 29, tzinfo=timezone.utc)),
+                                            ("https://furas.test/op/lv-new", datetime(2026, 12, 9, tzinfo=timezone.utc))])
+        answers["https://furas.test/op/lv-new"] = 404          # newest record is dead
+        db.commit()
+        selected = scope.scoped_targets(db, "furas", now=NOW)
+    assert old.id in selected and new.id not in selected
+    assert "https://furas.test/op/lv-new" in calls and "https://furas.test/op/lv-old" in calls
+
+
+def test_multi_record_master_with_no_live_page_is_skipped_this_run(factory, live_pages):
+    answers, _calls = live_pages
+    with factory() as db:
+        records = _two_records(db, "tm", [("https://furas.test/op/tm-a", NOW), ("https://furas.test/op/tm-b", NOW)])
+        answers["https://furas.test/op/tm-a"] = "TimeoutError"   # not a 404, not verified
+        answers["https://furas.test/op/tm-b"] = 404
+        db.commit()
+        selected = scope.scoped_targets(db, "furas", now=NOW)
+    assert not set(selected) & {r.id for r in records}
+
+
+def test_single_record_master_makes_no_network_call(factory, live_pages):
+    _answers, calls = live_pages
+    with factory() as db:
+        record = _record(db, "solo", {"RFPPRICE": "500"}, url="https://furas.test/op/solo")
+        db.commit()
+        selected = scope.scoped_targets(db, "furas", now=NOW)
+    assert record.id in selected and "https://furas.test/op/solo" not in calls
+
+
+def test_pick_live_record_returns_first_200_or_none():
+    fake = {"a": 404, "b": "TimeoutError", "c": 200, "d": 200}
+    assert scope.pick_live_record([(1, "a"), (2, "c"), (3, "d")], status_of=fake.get) == 2
+    assert scope.pick_live_record([(1, "a"), (2, "b")], status_of=fake.get) is None
+    assert scope.pick_live_record([(1, None), (2, "c")], status_of=fake.get) == 2
+
+
+def test_a_sibling_404_seen_by_the_live_check_is_reported_for_recording(factory, live_pages):
+    """The newer record answers 404 on the live check: it is reported so the apply path records it."""
+    answers, _calls = live_pages
+    with factory() as db:
+        old, new = _two_records(db, "obs", [("https://furas.test/op/obs-old", datetime(2026, 11, 29, tzinfo=timezone.utc)),
+                                             ("https://furas.test/op/obs-new", datetime(2026, 12, 9, tzinfo=timezone.utc))])
+        answers["https://furas.test/op/obs-new"] = 404
+        db.commit()
+        observed: list = []
+        selected = scope.scoped_targets(db, "furas", now=NOW, observed_404=observed)
+    assert old.id in selected and new.id not in selected
+    assert observed == [new.id]
+
+
+def test_sibling_404_plan_lists_the_dead_record_once_when_a_working_sibling_exists(factory, live_pages):
+    answers, _calls = live_pages
+    with factory() as db:
+        old, new = _two_records(db, "pub", [("https://furas.test/op/pub-old", datetime(2026, 11, 29, tzinfo=timezone.utc)),
+                                             ("https://furas.test/op/pub-new", datetime(2026, 12, 9, tzinfo=timezone.utc))])
+        answers["https://furas.test/op/pub-new"] = 404
+        db.commit()
+        plan = scope.sibling_404_plan(db, "furas", now=NOW)
+        assert [item["source_opportunity_id"] for item in plan] == [new.id]
+        assert plan[0]["working_sibling_ids"] == [old.id]
+        scope.record_not_found(db, [item["source_opportunity_id"] for item in plan], run_id="t")
+        db.commit()
+        assert scope.sibling_404_plan(db, "furas", now=NOW) == [], "idempotent: the 404 is already recorded"
+
+
+def test_sibling_404_plan_skips_masters_where_no_record_works(factory, live_pages):
+    answers, _calls = live_pages
+    with factory() as db:
+        records = _two_records(db, "allbad", [("https://furas.test/op/ab-1", NOW), ("https://furas.test/op/ab-2", NOW)])
+        answers["https://furas.test/op/ab-1"] = 404
+        answers["https://furas.test/op/ab-2"] = 404
+        db.commit()
+        assert scope.sibling_404_plan(db, "furas", now=NOW) == []
