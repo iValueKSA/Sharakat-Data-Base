@@ -884,9 +884,7 @@ async def lifespan(app:FastAPI):
     bootstrap_email=os.getenv("BOOTSTRAP_ADMIN_EMAIL")
     if bootstrap_password and bootstrap_email:
         with SessionLocal() as db:
-            if not db.scalar(select(User).where(User.email==bootstrap_email.lower())):
-                db.add(User(email=bootstrap_email.lower(),display_name="Administrator",role="admin",password_hash=hash_password(bootstrap_password),is_active=True,created_at=utcnow()))
-                db.commit()
+            ensure_bootstrap_admin(db,bootstrap_email,bootstrap_password)
     # Self-healing at startup: a sync left RUNNING by a process that died or was suspended is abandoned now (database only).
     from .sync_guard import mark_stale_jobs
     try:
@@ -974,6 +972,17 @@ async def security_and_correlation(request:Request,call_next):
         if status>=400:_request_errors+=1
         logger.info(json.dumps({"timestamp":datetime.now(timezone.utc).isoformat(),"level":"INFO","service":"api","request_id":correlation_id,"user_id":(identity or {}).get("id"),"event":"http_request","method":request.method,"path":request.url.path,"status":status,"duration_seconds":round(elapsed,4)},ensure_ascii=False))
         request_context.reset(context_token)
+
+def ensure_bootstrap_admin(db,email:str,password:str)->bool:
+    """Create the initial administrator once. The role is explicit: accounts never default to a role.
+
+    Returns True when an account was created, False when the email already exists (nothing is changed).
+    """
+    if db.scalar(select(User).where(User.email==email.lower())): return False
+    db.add(User(email=email.lower(),display_name="Administrator",role="admin",password_hash=hash_password(password),
+                is_active=True,created_at=utcnow()))
+    db.commit()
+    return True
 
 def admin_auth(token:str|None):
     identity=request_context.get().get("user")

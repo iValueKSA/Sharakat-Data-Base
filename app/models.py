@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint, text
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy import event, BigInteger, Boolean, CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint, text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, validates
 
 class Base(DeclarativeBase): pass
 
@@ -752,18 +752,39 @@ class MergeAudit(Base):
     source_document_ids: Mapped[list] = mapped_column(JSON, default=list)
     merge_history_ids: Mapped[list] = mapped_column(JSON, default=list)
 
+# Every account needs an explicit role from this list. There is deliberately no default: a missing role used to
+# become "admin" silently (2026-12-10 security fix).
+ALLOWED_USER_ROLES = ("admin", "analyst", "viewer")
+
+
+def require_user_role(value):
+    if value not in ALLOWED_USER_ROLES:
+        raise ValueError(f"user role must be one of {ALLOWED_USER_ROLES}, got {value!r}")
+    return value
+
+
 class User(Base):
     __tablename__ = "users"
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(String(255), unique=True)
     display_name: Mapped[str] = mapped_column(String(200))
-    role: Mapped[str] = mapped_column(String(40), default="admin")
+    role: Mapped[str] = mapped_column(String(40))  # required, validated below (no default)
     password_hash: Mapped[str] = mapped_column(String(255), default="")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     failed_login_count: Mapped[int] = mapped_column(Integer, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+    @validates("role")
+    def _validate_role(self, key, value):
+        return require_user_role(value)
+
+
+@event.listens_for(User, "before_insert")
+def _user_role_required_on_insert(mapper, connection, target):
+    require_user_role(target.role)
+
 
 class UserSession(Base):
     __tablename__ = "user_sessions"
