@@ -1,0 +1,184 @@
+"""Investor account lifecycle: registration, email verification, profile, deletion request and admin actions."""
+from __future__ import annotations
+
+import re
+from datetime import datetime, timedelta, timezone
+
+from fastapi import HTTPException
+from sqlalchemy import select
+
+from ..models import InvestorAccount, InvestorDeletionRequest, InvestorEmailToken
+from ..security import hash_password
+from ..security import audit as audit_event
+from . import mailer, privacy
+from .auth import email_taken, normalize_email, revoke_sessions, utcnow
+from .security import digest, new_token, password_problem
+from .settings import DELETION_GRACE_DAYS, VERIFY_HOURS
+
+NAME_MIN, NAME_MAX = 2, 200
+MOBILE_RE = re.compile(r"^(?:\+?966|0)?5\d{8}$")
+GENERIC_ACCEPTED = "إن كان البريد صالحاً فقد أُرسل رابط التأكيد إليه."
+
+
+def normalize_mobile(value: str) -> str:
+    digits = re.sub(r"[\s\-()]", "", value or "")
+    if not MOBILE_RE.match(digits):
+        raise HTTPException(422, "رقم الجوال غير صالح. مثال: 05XXXXXXXX")
+    core = digits[-9:]
+    return "0" + core
+
+
+def _name(value: str) -> str:
+    name = (value or "").strip()
+    if not (NAME_MIN <= len(name) <= NAME_MAX):
+        raise HTTPException(422, "الاسم مطلوب (حرفان على الأقل).")
+    return name
+
+
+def _organization(value) -> str | None:
+    org = (value or "").strip()
+    return org[:300] or None
+
+
+def _issue_verification(db, account: InvestorAccount) -> str:
+    token = new_token()
+    now = utcnow()
+    db.add(InvestorEmailToken(investor_id=account.id, purpose="VERIFY", token_hash=digest(token, "verify"),
+                              created_at=now, expires_at=now + timedelta(hours=VERIFY_HOURS)))
+    return token
+
+
+def register(db, *, name: str, email: str, mobile: str, organization: str | None, password: str,
+             privacy_accepted: bool, notifications_accepted: bool) -> dict:
+    """Create a PENDING account and send the verification mail. Duplicate emails get the same answer (no enumeration)."""
+    email = normalize_email(email)
+    name = _name(name)
+    mobile = normalize_mobile(mobile)
+    if not privacy_accepted:
+        raise HTTPException(422, "يلزم الموافقة على إشعار الخصوصية لإنشاء الحساب.")
+    problem = password_problem(password or "", email)
+    if problem:
+        raise HTTPException(422, problem)
+    if email_taken(db, email):
+        return {"ok": True, "message": GENERIC_ACCEPTED}
+    notice = privacy.current_notice(db)
+    account = InvestorAccount(email=email, display_name=name, mobile=mobile, organization_name=_organization(organization),
+                              password_hash=hash_password(password), status="PENDING_VERIFICATION", is_active=True,
+                              created_at=utcnow())
+    db.add(account)
+    db.flush()
+    privacy.record_consent(db, account.id, notice.id if notice else None, privacy.CONSENT_PRIVACY, True)
+    privacy.record_consent(db, account.id, notice.id if notice else None, privacy.CONSENT_NOTIFICATIONS,
+                           bool(notifications_accepted))
+    token = _issue_verification(db, account)
+    mailer.send_verification(email, name, token)
+    audit_event(db, "INVESTOR_REGISTERED", None, "investor_account", str(account.id),
+                metadata={"status": "PENDING_VERIFICATION"})
+    db.commit()
+    return {"ok": True, "message": GENERIC_ACCEPTED}
+
+
+def resend_verification(db, email: str) -> dict:
+    email = normalize_email(email)
+    account = db.scalar(select(InvestorAccount).where(InvestorAccount.email == email))
+    if account and account.status == "PENDING_VERIFICATION":
+        token = _issue_verification(db, account)
+        mailer.send_verification(email, account.display_name, token)
+        db.commit()
+    return {"ok": True, "message": GENERIC_ACCEPTED}
+
+
+def verify(db, token: str) -> InvestorAccount:
+    now = utcnow()
+    row = db.scalar(select(InvestorEmailToken).where(InvestorEmailToken.token_hash == digest(token or "", "verify")))
+    expires = row.expires_at.replace(tzinfo=timezone.utc) if row and row.expires_at.tzinfo is None else (row.expires_at if row else None)
+    if row is None or row.used_at is not None or expires <= now:
+        raise HTTPException(400, "رابط التأكيد غير صالح أو منتهي الصلاحية.")
+    account = db.get(InvestorAccount, row.investor_id)
+    if account is None or account.status not in ("PENDING_VERIFICATION", "ACTIVE"):
+        raise HTTPException(400, "رابط التأكيد غير صالح أو منتهي الصلاحية.")
+    row.used_at = now
+    account.status = "ACTIVE"
+    account.email_verified_at = account.email_verified_at or now
+    audit_event(db, "INVESTOR_EMAIL_VERIFIED", None, "investor_account", str(account.id))
+    db.commit()
+    return account
+
+
+def update_profile(db, account: InvestorAccount, *, name=None, mobile=None, organization=None) -> InvestorAccount:
+    if name is not None:
+        account.display_name = _name(name)
+    if mobile is not None:
+        account.mobile = normalize_mobile(mobile)
+    if organization is not None:
+        account.organization_name = _organization(organization)
+    account.updated_at = utcnow()
+    audit_event(db, "INVESTOR_PROFILE_UPDATED", None, "investor_account", str(account.id),
+                metadata={"fields": sorted(k for k, v in (("name", name), ("mobile", mobile), ("organization", organization)) if v is not None)})
+    db.commit()
+    return account
+
+
+def request_deletion(db, account: InvestorAccount) -> InvestorDeletionRequest:
+    """Immediate: the account stops working and its sessions end. Completed later by the retention command."""
+    now = utcnow()
+    account.status = "DELETION_REQUESTED"
+    account.is_active = False
+    account.updated_at = now
+    revoke_sessions(db, account.id)
+    request = InvestorDeletionRequest(investor_id=account.id, requested_at=now,
+                                      due_at=now + timedelta(days=DELETION_GRACE_DAYS))
+    db.add(request)
+    audit_event(db, "INVESTOR_DELETION_REQUESTED", None, "investor_account", str(account.id),
+                metadata={"due_days": DELETION_GRACE_DAYS})
+    db.commit()
+    return request
+
+
+def admin_create(db, actor_user_id: int, *, name: str, email: str, mobile: str, organization, password: str,
+                 consent_confirmed: bool) -> InvestorAccount:
+    """Manual creation by an admin: active at once (the admin attests the contact), privacy consent recorded."""
+    email = normalize_email(email)
+    name = _name(name)
+    mobile = normalize_mobile(mobile)
+    if not consent_confirmed:
+        raise HTTPException(422, "يجب تأكيد أن المستثمر وافق على إشعار الخصوصية.")
+    problem = password_problem(password or "", email)
+    if problem:
+        raise HTTPException(422, problem)
+    if email_taken(db, email):
+        raise HTTPException(409, "هذا البريد مستخدم بالفعل.")
+    now = utcnow()
+    notice = privacy.current_notice(db)
+    account = InvestorAccount(email=email, display_name=name, mobile=mobile, organization_name=_organization(organization),
+                              password_hash=hash_password(password), status="ACTIVE", is_active=True,
+                              email_verified_at=now, created_at=now, created_by_user_id=actor_user_id)
+    db.add(account)
+    db.flush()
+    privacy.record_consent(db, account.id, notice.id if notice else None, privacy.CONSENT_PRIVACY, True)
+    audit_event(db, "INVESTOR_CREATED_BY_ADMIN", actor_user_id, "investor_account", str(account.id),
+                metadata={"status": "ACTIVE"})
+    db.commit()
+    return account
+
+
+def set_active(db, actor_user_id: int, account: InvestorAccount, active: bool) -> InvestorAccount:
+    if account.status in ("DELETED", "DELETION_REQUESTED"):
+        raise HTTPException(409, "لا يمكن تغيير حالة حساب طُلب حذفه.")
+    before = {"is_active": account.is_active, "status": account.status}
+    account.is_active = bool(active)
+    account.status = "ACTIVE" if active and account.email_verified_at else ("DISABLED" if not active else account.status)
+    if not active:
+        revoke_sessions(db, account.id)
+    account.updated_at = utcnow()
+    audit_event(db, "INVESTOR_STATUS_CHANGED", actor_user_id, "investor_account", str(account.id),
+                before=before, after={"is_active": account.is_active, "status": account.status})
+    db.commit()
+    return account
+
+
+ROLE_CONVERSION_MESSAGE = "لا يمكن تحويل حساب مستثمر إلى حساب موظف أو العكس — أنشئ حساباً جديداً"
+
+
+def refuse_role_conversion() -> None:
+    raise HTTPException(409, ROLE_CONVERSION_MESSAGE)

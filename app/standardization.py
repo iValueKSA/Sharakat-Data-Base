@@ -94,6 +94,9 @@ _SECTOR_LABELS = {
 }
 _SECTOR_LABELS.update({"other": "أخرى", "unspecified": SECTOR_UNSPECIFIED_LABEL,
                        "unclassified": "غير مصنف", "multi_sector": "متعدد القطاعات"})
+# Official sector values an investor can choose from (questionnaire, 2026-12-10). Excludes the placeholders.
+SECTOR_CHOICE_LABELS = tuple(sorted({label for key, label in _SECTOR_LABELS.items()
+                                      if key not in {"unspecified", "unclassified", "multi_sector", "other"}}))
 _SECTOR_KEYS = {}
 for _sector_key, _sector_label in _SECTOR_LABELS.items():
     _sector_identity = (f"sector:{_sector_key}", _sector_label)

@@ -47,7 +47,7 @@ window.AHDAFormatters = Object.freeze({ number: formatNumberLatin, integer: form
 const safe = value => toLatinDigits(value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
 const geographyStatusMarkup = item => item?.geography?.confirmed ? "" : `<small class="geo-status">${safe(item?.geography?.status_ar || "الموقع غير محدد")}</small>`;
 const aggregatedOtherSectorValue = "__aggregated_other_sectors__";
-const roleLabel = role => ({ admin: "مسؤول", analyst: "محلل", viewer: "مشاهد" }[role] || "زائر");
+const roleLabel = role => ({ admin: "مسؤول", analyst: "محلل", viewer: "مشاهد", investor: "مستثمر" }[role] || "زائر");
 const coverageLabel = value => ahdaLabel("coverage", value);
 const ownerLabel = value => ahdaLabel("owner", value);
 const locationLabel = value => ahdaLabel("location", value);
@@ -189,7 +189,10 @@ async function promptLogin() {
         const response = await fetch("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ email: $("loginEmail").value, password: $("loginPassword").value }) });
         if (response.status === 429) throw Error("محاولات كثيرة، حاول بعد دقائق.");
         if (!response.ok) throw Error("تعذر تسجيل الدخول. تحقق من البريد وكلمة المرور.");
-        state.user = (await response.json()).user; $("loginPassword").value = ""; dialog.close(); setUserLabel(); applyRoleVisibility(); if (window.initAlertSound) window.initAlertSound(); finish(true);
+        const signedIn = (await response.json()).user;
+        $("loginPassword").value = ""; dialog.close();
+        if (signedIn && signedIn.kind === "investor") { state.user = null; setUserLabel(); if (window.investorSignedIn) window.investorSignedIn(signedIn); finish(true); return; }
+        state.user = signedIn; setUserLabel(); applyRoleVisibility(); if (window.initAlertSound) window.initAlertSound(); finish(true);
       } catch (error) { $("loginError").textContent = error.message; }
     };
   });
@@ -213,13 +216,13 @@ function applyRoleVisibility() {
   document.body.dataset.userRole = role || "";
   if (!role) {
     document.querySelectorAll("[data-role]").forEach(element => { element.hidden = true; });
-    document.querySelectorAll("[data-view='review'],[data-view='documents'],[data-view='alerts'],[data-view='admin'],[data-view='activity']").forEach(element => { element.hidden = true; });
-    if (["review", "documents", "alerts", "admin", "activity"].includes(state.view)) view("overview");
+    document.querySelectorAll("[data-view='review'],[data-view='documents'],[data-view='alerts'],[data-view='admin'],[data-view='activity'],[data-view='investors']").forEach(element => { element.hidden = true; });
+    if (["review", "documents", "alerts", "admin", "activity", "investors"].includes(state.view)) view("overview");
     return;
   }
   document.querySelectorAll("[data-role]").forEach(element => { element.hidden = !element.dataset.role.split(",").includes(role); });
   if (role === "viewer") document.querySelectorAll("[data-view='alerts'],[data-view='admin'],[data-view='activity']").forEach(element => { element.hidden = true; });
-  if ((state.view === "admin" && !["admin", "analyst"].includes(role)) || (state.view === "alerts" && role !== "admin") || (state.view === "review" && !["admin", "analyst"].includes(role))) view("overview");
+  if ((state.view === "admin" && !["admin", "analyst"].includes(role)) || (state.view === "alerts" && role !== "admin") || (state.view === "review" && !["admin", "analyst"].includes(role)) || (state.view === "investors" && !["admin", "analyst"].includes(role))) view("overview");
 }
 function setUserLabel() {
   $("userLabel").textContent = state.user ? `${state.user.display_name || state.user.email} · ${roleLabel(state.user.role)}` : "زائر";
@@ -228,12 +231,12 @@ function setUserLabel() {
   if (!state.user) closeAccountMenu();
 }
 
-const pageNames = { overview: "نظرة عامة", opportunities: "الفرص الاستثمارية", sources: "المصادر", review: "المراجعة", alerts: "التنبيهات", admin: "إعدادات المنصة" };
+const pageNames = { overview: "نظرة عامة", opportunities: "الفرص الاستثمارية", investors: "المستثمرون", sources: "المصادر", review: "المراجعة", alerts: "التنبيهات", admin: "إعدادات المنصة" };
 // Old views now live inside the four pages (or in the admin pages). Old links keep working through these redirects.
 const ROUTE_ALIASES = { "data-dashboard": ["opportunities", "analysis"], activity: ["sources", "log"], documents: ["review", "documents"], executive: ["overview"] };
-const PAGE_TABS = { opportunities: ["list", "analysis"], sources: ["sources", "log"], review: ["data", "documents"] };
-const PAGE_ROLES = { review: ["admin", "analyst"], alerts: ["admin"], admin: ["admin", "analyst"] };
-const TAB_ROLES = { "sources/log": ["admin"] };
+const PAGE_TABS = { opportunities: ["list", "analysis"], investors: ["database", "demand", "questions", "settings"], sources: ["sources", "log"], review: ["data", "documents"] };
+const PAGE_ROLES = { review: ["admin", "analyst"], alerts: ["admin"], admin: ["admin", "analyst"], investors: ["admin", "analyst"] };
+const TAB_ROLES = { "sources/log": ["admin"], "investors/database": ["admin"], "investors/questions": ["admin"], "investors/settings": ["admin"] };
 function resolveRoute(name) { return Boolean(ROUTE_ALIASES[name] || $("view-" + name)); }
 function view(name, tab) {
   const alias = ROUTE_ALIASES[name];
@@ -243,9 +246,9 @@ function view(name, tab) {
   const restricted = PAGE_ROLES[name];
   if (restricted && (!role || !restricted.includes(role))) { toast(role ? "لا تملك صلاحية الوصول إلى هذه الصفحة" : "سجّل الدخول للوصول إلى هذه الصفحة"); return; }
   const tabs = PAGE_TABS[name] || [];
-  let active = tabs.includes(tab) ? tab : (tabs[0] || "");
-  const tabRoles = TAB_ROLES[`${name}/${active}`];
-  if (tabRoles && !tabRoles.includes(role)) active = tabs[0];
+  // A tab is open to a role when TAB_ROLES does not restrict it, or lists the role. Fall back to the first open tab.
+  const tabAllowed = t => { const allowed = TAB_ROLES[`${name}/${t}`]; return !allowed || (role && allowed.includes(role)); };
+  const active = tabs.includes(tab) && tabAllowed(tab) ? tab : (tabs.find(tabAllowed) || tabs[0] || "");
   state.view = name; state.tab = active;
   const current = new URLSearchParams(window.location.search); current.set("view", name);
   if (active) current.set("tab", active); else current.delete("tab");
@@ -260,6 +263,7 @@ function view(name, tab) {
   if (name === "sources") { if (active === "log") loadJobs(); else loadSources(); }
   if (name === "review") { window.loadNewSourceReview?.(); if (active === "documents") window.loadDocumentReview?.(); else loadReview(); }
   if (name === "alerts") loadAlerts();
+  if (name === "investors") window.loadInvestorsPage?.(active);
   if (name === "overview") loadDashboard();   // opening ?view=overview directly (or via an old link) must load the panels too
   if (name === "admin") {
     // Analysts open the same page for the alert-sound section only; the other panels are admin-only (CSS hides them).
@@ -1104,7 +1108,8 @@ async function loadAdmin() {
     const dqFailures = [...(dq.failed_gates || []), ...(dq.warning_gates || [])];
     $("dqFailureDetails").innerHTML = dqFailures.length ? `<details><summary>تفاصيل الحالات (${dqFailures.length.toLocaleString("en-US-u-nu-latn")})</summary>${dqFailures.map(gate => `<div class="dq-failure ${gate.status === "FAIL" ? "is-fail" : "is-warning"}"><b>${safe(gate.gate_key)}</b><span>${safe(gate.domain)} · ${safe(gate.status)}</span><small>${safe(gate.message || "")}</small>${gate.sample_ids?.length ? `<small>معرّفات: ${safe(gate.sample_ids.join("، "))}</small>` : ""}</div>`).join("")}</details>` : '<p class="dq-clear">لا توجد إخفاقات أو تحذيرات في آخر تشغيل.</p>';
     $("scheduleList").innerHTML = (schedules.sources || []).map(item => `<div class="schedule-row"><b>${safe(state.sources.find(source => source.key === item.source_key)?.name || item.source_key)}</b><span>${item.enabled ? "مفعّل" : "متوقف"}</span><span>كل ${Number(item.interval_minutes).toLocaleString("en-US-u-nu-latn")} دقيقة</span><span>آخر تشغيل: ${date(item.last_run)}</span><span>الحالة: ${safe(statusLabel(item.health))}</span></div>`).join("") || '<div class="loading">لا توجد جداول مصادر.</div>';
-    $("userList").innerHTML = users.map(user => `<div class="user-row"><b>${safe(user.display_name)}</b><span>${safe(user.email)}</span><span>${roleLabel(user.role)} · ${user.is_active ? "نشط" : "معطّل"}</span>${user.is_active && user.id !== state.user?.id ? `<button class="button button-quiet" data-disable-user="${user.id}">تعطيل الحساب</button>` : "<small>الحساب الحالي</small>"}</div>`).join("") || '<div class="loading">لا يوجد مستخدمون.</div>';
+    $("userList").innerHTML = users.map(user => `<div class="user-row"><b>${safe(user.display_name)}</b><span>${safe(user.email)}</span><span>${roleLabel(user.role)} · ${user.is_active ? "نشط" : "معطّل"}</span>${user.kind === "investor" ? `<a class="button button-quiet" href="?view=investors&tab=database">عرض في صفحة المستثمرين</a><button class="button button-quiet" data-investor-active="${user.id}" data-next-active="${!user.is_active}">${user.is_active ? "تعطيل الحساب" : "تفعيل الحساب"}</button>` : user.is_active && user.id !== state.user?.id ? `<button class="button button-quiet" data-disable-user="${user.id}">تعطيل الحساب</button>` : "<small>الحساب الحالي</small>"}</div>`).join("") || '<div class="loading">لا يوجد مستخدمون.</div>';
+    document.querySelectorAll("[data-investor-active]").forEach(button => button.onclick = async () => { const active = button.dataset.nextActive === "true"; if (!window.confirm(active ? "سيُفعّل هذا الحساب الاستثماري. هل تريد المتابعة؟" : "سيُعطّل هذا الحساب الاستثماري وتُنهى جلساته. هل تريد المتابعة؟")) return; try { await api(`/api/admin/investors/${button.dataset.investorActive}/status`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ active }) }); toast(active ? "تم تفعيل الحساب" : "تم تعطيل الحساب"); loadAdmin(); } catch (error) { toast(error.message); } });
     document.querySelectorAll("[data-disable-user]").forEach(button => button.onclick = async () => { if (!window.confirm("سيُعطّل هذا الحساب وتُنهى جلساته الحالية. هل تريد المتابعة؟")) return; try { await api(`/api/admin/users/${button.dataset.disableUser}/disable?confirm=true`, { method: "POST" }); toast("تم تعطيل الحساب"); loadAdmin(); } catch (error) { toast(error.message); } });
   } catch (error) { toast(error.message); }
 }

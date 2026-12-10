@@ -118,8 +118,8 @@ Notes:
 - Personal fields live only in `investor_accounts` (and `investor_consents` through the link). Answers, matching and exports reference the investor by id; the admin investor list shows name and email only on the profile page.
 
 **Migration(s) required (NEED OWNER APPROVAL, NOT WRITTEN):**
-- `0034_investor_accounts_and_sessions`: `investor_accounts`, `investor_sessions`, `investor_email_tokens`, `investor_export_audit`.
-- `0035_investor_questionnaire_and_consent`: `questionnaire_versions`, `questionnaire_questions`, `questionnaire_options`, `investor_profile_answers`, `privacy_notice_versions`, `investor_consents`, `investor_deletion_requests`, plus the initial questionnaire seed (data rows, via a seed command, not inside the migration).
+- `0034_investor_accounts`: `investor_accounts`, `investor_sessions`, `investor_email_tokens`, `investor_export_audit`.
+- `0035_investor_questionnaire`: `questionnaire_versions`, `questionnaire_questions`, `questionnaire_options`, `investor_profile_answers`, `privacy_notice_versions`, `investor_consents`, `investor_deletion_requests`, plus the initial questionnaire seed (data rows, via a seed command, not inside the migration).
 - Both are additive. No existing table changes. Rollback: drop the new tables (no data loss for existing tables).
 
 ### 2.3 Security

@@ -213,7 +213,7 @@ def _nav_views():
 
 
 def test_only_four_pages_in_the_menu_plus_admin_pages():
-    assert _nav_views() == ["overview", "opportunities", "sources", "review", "alerts", "admin"]
+    assert _nav_views() == ["overview", "opportunities", "investors", "sources", "review", "alerts", "admin"]
     assert "مراجعة البيانات" not in HTML and "سجل المزامنة" not in HTML and "لوحة عرض البيانات" not in HTML
 
 
@@ -221,10 +221,10 @@ def test_role_gates_match_the_menu():
     review_nav = re.search(r'<button class="nav-item" data-view="review"[^>]*>', HTML).group(0)
     assert 'data-role="admin,analyst"' in review_nav
     # Analysts open إعدادات المنصة for the alert-sound section only (2026-12-10); the other admin panels are hidden.
-    assert 'PAGE_ROLES = { review: ["admin", "analyst"], alerts: ["admin"], admin: ["admin", "analyst"] }' in APP_JS
+    assert 'PAGE_ROLES = { review: ["admin", "analyst"], alerts: ["admin"], admin: ["admin", "analyst"], investors: ["admin", "analyst"] }' in APP_JS
     admin_nav = re.search(r'<button class="nav-item" data-view="admin"[^>]*>', HTML).group(0)
     assert 'data-role="admin,analyst"' in admin_nav
-    assert 'TAB_ROLES = { "sources/log": ["admin"] }' in APP_JS
+    assert 'TAB_ROLES = { "sources/log": ["admin"], "investors/database": ["admin"], "investors/questions": ["admin"], "investors/settings": ["admin"] }' in APP_JS
     log_tab = re.search(r'<button[^>]*data-tab-name="log"[^>]*>', HTML).group(0)
     assert 'data-role="admin"' in log_tab
 

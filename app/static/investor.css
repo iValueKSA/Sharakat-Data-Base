@@ -1,0 +1,92 @@
+/* Investor accounts: dialogs, questionnaire, matches and admin investor views. Uses the dark theme variables. */
+.investor-header-button { margin-inline-end: 8px; white-space: nowrap; }
+.investor-dialog { width: min(680px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--ui-line, #2b3340); border-radius: 14px; background: var(--ui-panel, #161b22); color: var(--ui-text, #e8eaed); }
+.investor-dialog::backdrop { background: rgba(5, 8, 12, 0.6); }
+.investor-dialog-body { padding: 22px 24px; overflow: auto; max-height: calc(100vh - 110px); }
+.investor-dialog h2 { margin: 0 0 6px; font-size: 1.25rem; }
+.investor-dialog form label, .investor-dialog .investor-field { display: block; margin: 10px 0; font-size: 0.95rem; }
+.investor-dialog input[type="text"], .investor-dialog input[type="email"], .investor-dialog input[type="password"], .investor-dialog input[type="tel"], .investor-dialog input[type="date"], .investor-dialog select {
+  display: block; width: 100%; margin-top: 4px; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--ui-line, #2b3340); background: #0e1218; color: inherit; font: inherit; }
+.investor-consent { display: flex; gap: 8px; align-items: flex-start; margin: 10px 0; font-size: 0.9rem; color: var(--ui-muted, #9aa4b2); }
+.investor-error { color: #ff8a8a; min-height: 1.2em; margin: 8px 0 0; }
+.investor-status { color: var(--ui-muted, #9aa4b2); font-size: 0.9rem; }
+.investor-notice { position: fixed; inset-inline: 16px; bottom: 16px; z-index: 60; padding: 12px 16px; border-radius: 10px; background: #0e1218; border: 1px solid var(--brand-gold, #d4b07a); color: var(--ui-text, #e8eaed); max-width: 480px; margin-inline: auto; }
+.investor-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 16px; }
+.investor-tabs button { padding: 7px 12px; border-radius: 999px; border: 1px solid var(--ui-line, #2b3340); background: transparent; color: inherit; cursor: pointer; }
+.investor-tabs button.is-active { border-color: var(--brand-gold, #d4b07a); color: var(--brand-gold, #d4b07a); }
+.investor-question { border: 1px solid var(--ui-line, #2b3340); border-radius: 10px; padding: 12px 14px; margin: 10px 0; }
+.investor-question legend { padding: 0 6px; font-weight: 600; }
+.investor-question small { color: var(--ui-muted, #9aa4b2); font-weight: normal; }
+.investor-option { display: inline-flex; gap: 6px; align-items: center; margin: 4px 10px 4px 0; }
+.investor-match { border: 1px solid var(--ui-line, #2b3340); border-radius: 10px; padding: 12px 14px; margin: 10px 0; }
+.investor-match h3 { margin: 0 0 4px; font-size: 1rem; }
+.investor-meta { color: var(--ui-muted, #9aa4b2); font-size: 0.85rem; margin: 2px 0; }
+.investor-why { margin: 8px 0 0; font-size: 0.92rem; }
+.investor-disclaimer { font-size: 0.85rem; color: var(--brand-gold, #d4b07a); border-inline-start: 3px solid var(--brand-gold, #d4b07a); padding-inline-start: 10px; }
+.investor-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; margin: 6px 0 14px; }
+.investor-table th, .investor-table td { border-bottom: 1px solid var(--ui-line, #2b3340); padding: 7px 8px; text-align: start; }
+.investor-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+
+/* ---- المستثمرون page (admin) ---- */
+.inv-panel { margin-bottom: 16px; }
+.inv-panel h2 { font-size: 1.15rem; margin: 4px 0 10px; }
+.inv-panel h3 { font-size: 1rem; margin: 16px 0 8px; color: var(--brand-gold, #d4b07a); }
+.inv-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.inv-filters input, .inv-filters select { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--ui-line, #2b3340); background: #0e1218; color: inherit; font: inherit; min-width: 150px; }
+.inv-date { display: inline-flex; gap: 6px; align-items: center; font-size: 0.85rem; color: var(--ui-muted, #9aa4b2); }
+.inv-table-wrap { overflow-x: auto; }
+.inv-table td .button { padding: 4px 10px; }
+.inv-pager { display: flex; gap: 12px; align-items: center; justify-content: flex-end; margin-top: 10px; color: var(--ui-muted, #9aa4b2); }
+.inv-profile-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.inv-profile-head h2 { margin: 0; }
+.inv-profile-head .eyebrow { color: var(--brand-gold, #d4b07a); font-size: 0.8rem; }
+.inv-facts { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 0.88rem; color: var(--ui-muted, #9aa4b2); margin: 10px 0; }
+.inv-consents { padding-inline-start: 18px; font-size: 0.9rem; }
+.inv-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 10px 0; }
+.inv-form-grid label, .q-save label { display: block; font-size: 0.9rem; color: var(--ui-muted, #9aa4b2); }
+.inv-form-grid input, .inv-form-grid select, .q-save input, .q-save textarea, .inv-panel textarea, .q-card input, .q-card select, .q-add-option input, .q-add-option select {
+  display: block; width: 100%; margin-top: 4px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--ui-line, #2b3340); background: #0e1218; color: inherit; font: inherit; }
+.inv-panel textarea { min-height: 200px; }
+.investor-notice.is-error { border-color: #ff8a8a; }
+/* checkboxes keep their natural size everywhere (the create-user form had them stretched to full width) */
+.investor-consent { display: inline-flex !important; align-items: center; gap: 8px; width: auto !important; }
+.investor-consent input[type="checkbox"], .q-card input[type="checkbox"], .q-option input[type="checkbox"] { width: auto !important; display: inline-block !important; margin: 0 !important; }
+.q-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.q-toolbar-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.q-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+.q-card { border: 1px solid var(--ui-line, #2b3340); border-radius: 12px; padding: 14px; background: rgba(255,255,255,0.02); }
+.q-card.is-hidden { opacity: 0.6; border-style: dashed; }
+.q-head { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: start; }
+.q-move { display: flex; flex-direction: column; gap: 4px; }
+.q-move .button { padding: 2px 8px; }
+.q-title { min-width: 0; }
+.q-label { font-weight: 600; }
+.q-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; font-size: 0.8rem; color: var(--ui-muted, #9aa4b2); }
+.q-meta code { direction: ltr; }
+.q-reason { color: var(--ui-muted, #9aa4b2); }
+.q-badge { padding: 2px 10px; border-radius: 999px; font-size: 0.78rem; border: 1px solid; }
+.q-badge-match { color: var(--brand-gold, #d4b07a); border-color: var(--brand-gold, #d4b07a); }
+.q-badge-info { color: var(--ui-muted, #9aa4b2); border-color: var(--ui-line, #2b3340); }
+.q-controls { display: grid; gap: 8px; min-width: 170px; }
+.q-fixed { font-size: 0.85rem; color: var(--ui-muted, #9aa4b2); }
+.q-options { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 6px; }
+.q-option { display: grid; grid-template-columns: auto 1.2fr auto 1fr auto auto; gap: 8px; align-items: center; padding: 6px 8px; border-radius: 8px; background: rgba(255,255,255,0.03); }
+.q-option.is-hidden { opacity: 0.6; }
+.q-option input, .q-option select { padding: 6px 8px; border-radius: 8px; border: 1px solid var(--ui-line, #2b3340); background: #0e1218; color: inherit; font: inherit; }
+.q-okey { direction: ltr; font-size: 0.8rem; color: var(--ui-muted, #9aa4b2); }
+.q-add-option { display: grid; grid-template-columns: 1fr 1.4fr 1fr auto; gap: 8px; margin-top: 10px; }
+.q-add, .q-save { margin-top: 16px; border-top: 1px solid var(--ui-line, #2b3340); padding-top: 14px; }
+.q-save { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end; }
+.q-save p { grid-column: 1 / -1; margin: 0; }
+.q-preview fieldset { margin-bottom: 12px; }
+.q-preview-text { width: 100%; }
+@media (max-width: 760px) { .q-head, .q-option, .q-add-option, .q-save { grid-template-columns: 1fr; } }
+/* The visitor's register button is for visitors only: staff who are signed in never see it. */
+body[data-user-role]:not([data-user-role=""]) .investor-header-button { display: none !important; }
+/* Editor and table buttons size to their content (the platform .button is full-width by default). */
+.q-card .button, .q-option .button, .inv-table .button, .inv-pager .button, .q-toolbar .button, .q-add-option .button {
+  width: auto; min-height: 0; padding: 6px 12px; white-space: nowrap; }
+.q-move { width: auto; }
+.q-move .button { padding: 0 9px; line-height: 1.5; }
+.q-card .q-move .button, .q-option .q-move .button { width: auto !important; min-width: 0 !important; flex: none; }
+.q-card .q-move, .q-option .q-move { flex-direction: row; }

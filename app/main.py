@@ -1358,14 +1358,20 @@ class UserCreatePayload(BaseModel):
     model_config=ConfigDict(extra="forbid")
     email:str=Field(min_length=5,max_length=255)
     display_name:str=Field(min_length=1,max_length=200)
-    role:str=Field(pattern="^(admin|analyst|viewer)$")
+    role:str=Field(pattern="^(admin|analyst|viewer|investor)$")
     password:str=Field(min_length=12,max_length=256)
+    mobile:str|None=Field(default=None,max_length=30)
+    organization:str|None=Field(default=None,max_length=300)
+    consent_confirmed:bool=False
 
 @app.get("/api/admin/users")
 def list_users(x_admin_token:str|None=Header(default=None)):
     admin_auth(x_admin_token)
+    from .models import InvestorAccount
     with SessionLocal() as db:
-        return [{"id":u.id,"email":u.email,"display_name":u.display_name,"role":u.role,"is_active":u.is_active,"last_login_at":dt(u.last_login_at)} for u in db.scalars(select(User).order_by(User.email)).all()]
+        staff=[{"id":u.id,"email":u.email,"display_name":u.display_name,"role":u.role,"is_active":u.is_active,"last_login_at":dt(u.last_login_at),"kind":"staff"} for u in db.scalars(select(User).order_by(User.email)).all()]
+        investors=[{"id":a.id,"email":a.email,"display_name":a.display_name,"role":"investor","is_active":a.is_active and a.status=="ACTIVE","status":a.status,"last_login_at":dt(a.last_login_at),"kind":"investor"} for a in db.scalars(select(InvestorAccount).order_by(InvestorAccount.email)).all()]
+        return staff+investors
 
 @app.post("/api/admin/users")
 def create_user(payload:UserCreatePayload,x_admin_token:str|None=Header(default=None)):
@@ -1373,6 +1379,14 @@ def create_user(payload:UserCreatePayload,x_admin_token:str|None=Header(default=
     with SessionLocal() as db:
         email=payload.email.strip().lower()
         if db.scalar(select(User.id).where(User.email==email)):raise HTTPException(409,"User already exists")
+        if payload.role=="investor":
+            from .investors import accounts as investor_accounts
+            if not payload.mobile: raise HTTPException(422,"رقم الجوال مطلوب لحساب المستثمر")
+            account=investor_accounts.admin_create(db,(identity or {}).get("id"),name=payload.display_name,email=email,mobile=payload.mobile,organization=payload.organization,password=payload.password,consent_confirmed=payload.consent_confirmed)
+            return {"id":account.id,"email":account.email,"role":"investor","kind":"investor"}
+        from .investors.auth import email_taken as investor_email_taken
+        if investor_email_taken(db,email):
+            raise HTTPException(409,"هذا البريد مستخدم بالفعل.")
         user=User(email=email,display_name=payload.display_name.strip(),role=payload.role,password_hash=hash_password(payload.password),is_active=True,created_at=utcnow())
         db.add(user);db.flush()
         # Never a blank actor: a request without a session is attributed to the fallback actor it used.
@@ -1381,6 +1395,21 @@ def create_user(payload:UserCreatePayload,x_admin_token:str|None=Header(default=
               metadata={"actor":(identity or {}).get("actor") or ("user:"+str(actor_id) if actor_id else DEV_FALLBACK_ACTOR)})
         db.commit()
         return {"id":user.id,"email":user.email,"role":user.role}
+
+@app.post("/api/admin/users/{user_id}/role")
+def change_user_role(user_id:int,payload:dict,x_admin_token:str|None=Header(default=None)):
+    identity=admin_auth(x_admin_token)
+    role=str((payload or {}).get("role",""))
+    from .investors.accounts import refuse_role_conversion
+    if role=="investor": refuse_role_conversion()
+    if role not in ("admin","analyst","viewer"): raise HTTPException(422,"الدور غير صالح")
+    with SessionLocal() as db:
+        user=db.get(User,user_id)
+        if not user: raise HTTPException(404,"User not found")
+        before={"role":user.role}
+        user.role=role
+        audit(db,"USER_ROLE_CHANGED",(identity or {}).get("id"),"user",str(user.id),before=before,after={"role":role});db.commit()
+        return {"ok":True,"role":role}
 
 @app.post("/api/admin/users/{user_id}/disable")
 def disable_user(user_id:int,confirm:bool=Query(False),x_admin_token:str|None=Header(default=None)):
@@ -1401,6 +1430,23 @@ def login(payload:LoginPayload,request:Request,response:Response):
     if not allow_login_attempt(f"{address}:{payload.email.lower()}"): raise HTTPException(429,"محاولات كثيرة، حاول بعد دقائق.")
     with SessionLocal() as db:
         user=db.scalar(select(User).where(User.email==payload.email.lower()))
+        if user is None:
+            # Investors share this form. Same failure text and the same hash work whether the email is unknown,
+            # is an investor with a wrong password, or is disabled (investor_auth.login_investor).
+            from .investors import auth as investor_auth
+            from .investors.settings import registration_enabled
+            from .models import InvestorAccount
+            account=db.scalar(select(InvestorAccount).where(InvestorAccount.email==payload.email.lower())) if registration_enabled() else None
+            try:
+                account=investor_auth.login_investor(db,account,payload.password)
+            except HTTPException:
+                db.commit()
+                raise
+            token=investor_auth.create_session(db,account)
+            audit(db,"INVESTOR_LOGIN",None,"investor_account",str(account.id),metadata={"ip":address})
+            db.commit()
+            investor_auth.set_cookie(response,token)
+            return {"user":{"id":account.id,"email":account.email,"display_name":account.display_name,"role":"investor","kind":"investor"}}
         now=utcnow()
         locked_until=user.locked_until if user else None
         if locked_until and locked_until.tzinfo is None:locked_until=locked_until.replace(tzinfo=timezone.utc)
@@ -4360,3 +4406,6 @@ def opp_json(o, geography=None, not_found_ids=frozenset()):
         # Stale-only deadline: the card says "الموعد غير محدد"; kind and availability are unchanged.
         kind_fields["deadline_label"]=deadline_label_for(kind_fields["kind"],shown_deadline,o.status)
     return {**kind_fields,"id":o.id,"canonical_id":o.canonical_id,"title":o.title_ar,"owner":canonical_value("owner",canonical_owner_name(o.opportunity_owner)),"owner_source":o.opportunity_owner,"sector":authority_label_for(o),"source_sector":canonical_value("sector",o.sector),"activity":canonical_value("activity",o.activity),"sub_activity":canonical_value("sub_activity",o.sub_activity) if o.sub_activity else None,"subsector":canonical_value("subsector",o.subsector) if o.subsector else None,"type":canonical_value("opportunity_type",o.opportunity_type),"investment_model":canonical_value("investment_model",o.investment_model),"asset_facility_types":asset_types,"asset_facility_type":(" | ".join(item["label"] for item in asset_types) if asset_types else ASSET_FACILITY_TYPE_MISSING_LABEL),"city":display_city,"location":o.location_description if confirmed else None,"geography":{**geography,"status_ar":location_status_ar},"area":o.land_area_sqm,"area_unit":"m²" if o.land_area_sqm is not None else None,"investment_value":o.investment_value,"currency":o.currency if o.investment_value is not None else None,**display_duration(o),"deadline":shown_deadline,"status":canonical_status,"lifecycle_status":lifecycle_status(o.status),"reference":o.reference_number,"source_facts":source_fact_summary(o),"sources":sources,"source_count":len(o.source_records),"confidence":o.location_confidence_score,"first_seen":dt(o.first_seen_at),"updated_at":dt(o.last_updated_at)}
+
+from .investor_routes import router as investor_router  # noqa: E402  (routes need the app's helpers; imported last)
+app.include_router(investor_router)

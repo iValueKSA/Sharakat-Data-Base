@@ -880,3 +880,133 @@ class SourceReviewItem(Base):
     decided_by: Mapped[str | None] = mapped_column(String(120))
     decision_reason: Mapped[str | None] = mapped_column(Text)
     master_id: Mapped[int | None] = mapped_column(ForeignKey("opportunities.id", ondelete="SET NULL"))
+
+
+# ---- Investor accounts (migrations 0034 and 0035, approved 2026-12-10). Never stored in `users`. ----
+class InvestorAccount(Base):
+    __tablename__ = "investor_accounts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True)
+    display_name: Mapped[str] = mapped_column(String(200))
+    mobile: Mapped[str] = mapped_column(String(30))
+    organization_name: Mapped[str | None] = mapped_column(String(300))
+    password_hash: Mapped[str] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(30), default="PENDING_VERIFICATION", index=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failed_login_count: Mapped[int] = mapped_column(Integer, default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
+class InvestorSession(Base):
+    __tablename__ = "investor_sessions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    investor_id: Mapped[int] = mapped_column(ForeignKey("investor_accounts.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class InvestorEmailToken(Base):
+    __tablename__ = "investor_email_tokens"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    investor_id: Mapped[int] = mapped_column(ForeignKey("investor_accounts.id", ondelete="CASCADE"), index=True)
+    purpose: Mapped[str] = mapped_column(String(20))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class InvestorExportAudit(Base):
+    __tablename__ = "investor_export_audit"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    exported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    scope: Mapped[str] = mapped_column(String(40))
+    export_format: Mapped[str] = mapped_column(String(10))
+    filters_json: Mapped[dict] = mapped_column(JSON)
+    row_count: Mapped[int] = mapped_column(Integer)
+
+
+class QuestionnaireVersion(Base):
+    __tablename__ = "questionnaire_versions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version_no: Mapped[int] = mapped_column(Integer, unique=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
+class QuestionnaireQuestion(Base):
+    __tablename__ = "questionnaire_questions"
+    __table_args__ = (UniqueConstraint("version_id", "question_key", name="uq_questionnaire_question_key"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version_id: Mapped[int] = mapped_column(ForeignKey("questionnaire_versions.id", ondelete="CASCADE"), index=True)
+    question_key: Mapped[str] = mapped_column(String(80))
+    label_ar: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(String(12))
+    matching_dimension: Mapped[str | None] = mapped_column(String(30))
+    multi_select: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    position: Mapped[int] = mapped_column(Integer)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class QuestionnaireOption(Base):
+    __tablename__ = "questionnaire_options"
+    __table_args__ = (UniqueConstraint("question_id", "option_key", name="uq_questionnaire_option_key"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    question_id: Mapped[int] = mapped_column(ForeignKey("questionnaire_questions.id", ondelete="CASCADE"), index=True)
+    option_key: Mapped[str] = mapped_column(String(80))
+    label_ar: Mapped[str] = mapped_column(Text)
+    maps_to: Mapped[str | None] = mapped_column(String(120))
+    position: Mapped[int] = mapped_column(Integer)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class InvestorProfileAnswer(Base):
+    __tablename__ = "investor_profile_answers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    investor_id: Mapped[int] = mapped_column(ForeignKey("investor_accounts.id", ondelete="CASCADE"))
+    version_id: Mapped[int] = mapped_column(ForeignKey("questionnaire_versions.id"))
+    question_key: Mapped[str] = mapped_column(String(80))
+    option_key: Mapped[str | None] = mapped_column(String(80))
+    free_text: Mapped[str | None] = mapped_column(Text)
+    label_snapshot: Mapped[str | None] = mapped_column(Text)
+    answered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class PrivacyNoticeVersion(Base):
+    __tablename__ = "privacy_notice_versions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version_no: Mapped[int] = mapped_column(Integer, unique=True)
+    body_ar: Mapped[str] = mapped_column(Text)
+    is_placeholder: Mapped[bool] = mapped_column(Boolean, default=True)
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    published_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
+class InvestorConsent(Base):
+    __tablename__ = "investor_consents"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    investor_id: Mapped[int] = mapped_column(ForeignKey("investor_accounts.id", ondelete="CASCADE"), index=True)
+    notice_version_id: Mapped[int | None] = mapped_column(ForeignKey("privacy_notice_versions.id"))
+    consent_type: Mapped[str] = mapped_column(String(30))
+    granted: Mapped[bool] = mapped_column(Boolean)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class InvestorDeletionRequest(Base):
+    __tablename__ = "investor_deletion_requests"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    investor_id: Mapped[int] = mapped_column(Integer, index=True)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
