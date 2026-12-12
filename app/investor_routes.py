@@ -285,6 +285,131 @@ def my_matches(request: Request):
         return matching.match_investor(db, account.id, thresholds=tier_thresholds(db))
 
 
+class FavouritePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    opportunity_id: int
+
+
+class NotePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class PreviewPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    answers: dict = Field(default_factory=dict)
+
+
+def _active_investor(db, request: Request):
+    account = iauth.require_investor(db, request)
+    if account.status != "ACTIVE":
+        raise HTTPException(403, iauth.UNVERIFIED)
+    return account
+
+
+@router.get("/api/investor/workspace")
+def workspace_view(request: Request):
+    from .investors import workspace
+    with _m().SessionLocal() as db:
+        account = _active_investor(db, request)
+        return workspace.workspace(db, account, thresholds=tier_thresholds(db))
+
+
+@router.post("/api/investor/visit")
+def record_visit(request: Request):
+    from .investors import workspace
+    with _m().SessionLocal() as db:
+        account = _active_investor(db, request)
+        previous = workspace.record_visit(db, account)
+        db.commit()
+        return {"ok": True, "previous_visit_at": previous.isoformat() if previous else None}
+
+
+@router.post("/api/investor/matches/preview")
+def preview_matches(payload: PreviewPayload, request: Request):
+    """Live counter while the wizard runs: the same matching rules, on the answers typed so far (not saved)."""
+    from .investors import workspace
+    with _m().SessionLocal() as db:
+        account = _active_investor(db, request)
+        version = questionnaire.current_version(db)
+        if version is None:
+            raise HTTPException(409, "الاستبيان غير متاح حالياً.")
+        values = {key: (value if isinstance(value, list) else [value]) for key, value in payload.answers.items() if value}
+        profile = matching.profile_from_answers(db, version, values)
+        if profile is None:
+            return {"complete": False, "count": None}
+        return {"complete": True, "count": workspace.workspace_count(db, profile, tier_thresholds(db))}
+
+
+@router.get("/api/investor/favourites")
+def favourites_view(request: Request):
+    from .investors import workspace
+    with _m().SessionLocal() as db:
+        account = _active_investor(db, request)
+        return {"items": workspace.favourites(db, account, thresholds=tier_thresholds(db))}
+
+
+@router.post("/api/investor/favourites", status_code=201)
+def add_favourite(payload: FavouritePayload, request: Request):
+    from .investors import workspace
+    with _m().SessionLocal() as db:
+        account = _active_investor(db, request)
+        result = workspace.add_favourite(db, account, payload.opportunity_id)
+        db.commit()
+        return result
+
+
+@router.delete("/api/investor/favourites/{opportunity_id}")
+def remove_favourite(opportunity_id: int, request: Request):
+    from .investors import workspace
+    with _m().SessionLocal() as db:
+        account = _active_investor(db, request)
+        result = workspace.remove_favourite(db, account, opportunity_id)
+        db.commit()
+        return result
+
+
+@router.put("/api/investor/favourites/{opportunity_id}/note")
+def set_favourite_note(opportunity_id: int, payload: NotePayload, request: Request):
+    from .investors import workspace
+    with _m().SessionLocal() as db:
+        account = _active_investor(db, request)
+        result = workspace.set_note(db, account, opportunity_id, payload.note)
+        db.commit()
+        return result
+
+
+@router.get("/api/investor/compare")
+def compare_view(request: Request, ids: str = Query("", max_length=80)):
+    from .investors import workspace
+    try:
+        parsed = [int(part) for part in ids.split(",") if part.strip()]
+    except ValueError:
+        raise HTTPException(422, "معرّفات المقارنة غير صالحة.")
+    with _m().SessionLocal() as db:
+        _active_investor(db, request)
+        return workspace.compare(db, None, parsed, thresholds=tier_thresholds(db))
+
+
+@router.get("/api/investor/timeline")
+def timeline_view(request: Request):
+    from .investors import workspace
+    with _m().SessionLocal() as db:
+        account = _active_investor(db, request)
+        return {"items": workspace.timeline(db, account, thresholds=tier_thresholds(db))}
+
+
+@router.get("/api/investor/opportunities/{opportunity_id}/calendar.ics")
+def calendar_file(opportunity_id: int, request: Request):
+    from .investors import workspace
+    with _m().SessionLocal() as db:
+        account = _active_investor(db, request)
+        filename, body = workspace.ics_for(db, account, opportunity_id)
+        return RawResponse(content=body.encode("utf-8"), media_type="text/calendar; charset=utf-8",
+                           headers={"Content-Disposition": f'attachment; filename="{filename}"',
+                                    "Cache-Control": "no-store"})
+
+
 @router.post("/api/investor/notifications")
 def notifications(payload: NotificationsPayload, request: Request):
     with _m().SessionLocal() as db:
@@ -553,6 +678,42 @@ def admin_publish_notice(payload: NoticePayload, x_admin_token: str | None = Hea
               str(notice.version_no), metadata={"is_placeholder": notice.is_placeholder})
         db.commit()
         return {"version_no": notice.version_no, "is_placeholder": notice.is_placeholder}
+
+
+class RadiusPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    km: float
+
+
+@router.get("/api/admin/investor-settings/location-radius")
+def admin_radius(x_admin_token: str | None = Header(default=None)):
+    _admin(x_admin_token)
+    from .investors.settings import location_radius_km
+    with _m().SessionLocal() as db:
+        return {"km": location_radius_km(db)}
+
+
+@router.put("/api/admin/investor-settings/location-radius")
+def admin_save_radius(payload: RadiusPayload, x_admin_token: str | None = Header(default=None)):
+    identity = _admin(x_admin_token)
+    from .investors.towns import validate_radius
+    from .investors.settings import SETTING_RADIUS, location_radius_km
+    import json
+    try:
+        km = validate_radius(payload.km)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    with _m().SessionLocal() as db:
+        before = location_radius_km(db)
+        setting = db.scalar(select(SystemSetting).where(SystemSetting.key == SETTING_RADIUS))
+        if setting is None:
+            db.add(SystemSetting(key=SETTING_RADIUS, value=json.dumps(km)))
+        else:
+            setting.value = json.dumps(km)
+        audit(db, "INVESTOR_LOCATION_RADIUS_CHANGED", identity.get("id") if identity else None, "system_setting",
+              SETTING_RADIUS, before={"km": before}, after={"km": km})
+        db.commit()
+        return {"km": km}
 
 
 @router.get("/api/admin/investor-settings/tiers")

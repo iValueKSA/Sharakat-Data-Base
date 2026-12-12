@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="/static/document-review.css?v=doc-review-v1">
     <link rel="stylesheet" href="/static/new-source-review.css?v=nsr-1">
   <link rel="stylesheet" href="/static/alert-sound.css?v=alert-sound-3">
-    <link rel="stylesheet" href="/static/investor.css?v=investor-5">
+    <link rel="stylesheet" href="/static/investor.css?v=investor-10">
     <link rel="stylesheet" href="/static/vendor/leaflet-1.9.4/leaflet.css">
     <link rel="stylesheet" href="/static/vendor/leaflet-markercluster-1.5.3/MarkerCluster.css">
     <link rel="stylesheet" href="/static/vendor/leaflet-markercluster-1.5.3/MarkerCluster.Default.css">
@@ -26,6 +26,19 @@
   <symbol id="ui-icon-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 13.5a6.5 6.5 0 0 1 3.5 6"/></symbol><symbol id="ui-icon-briefcase" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18M10 12v2h4v-2"/></symbol>
   <symbol id="ui-icon-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></symbol>
   <symbol id="ui-icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="ui-icon-star" viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 17l-5.3 2.6 1-5.8L3.5 9.7l5.9-.9z"/></symbol>
+  <symbol id="ui-icon-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
+  <symbol id="ui-icon-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></symbol>
+  <symbol id="ui-icon-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></symbol>
+  <symbol id="ui-icon-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/></symbol>
+  <symbol id="ui-icon-pin" viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></symbol>
+  <symbol id="ui-icon-leaf" viewBox="0 0 24 24"><path d="M5 19c0-8 5-13 14-14-1 9-6 14-14 14zM5 19l7-7"/></symbol>
+  <symbol id="ui-icon-truck" viewBox="0 0 24 24"><path d="M3 6h11v10H3zM14 10h4l3 3v3h-7z"/><circle cx="7" cy="18" r="1.8"/><circle cx="17" cy="18" r="1.8"/></symbol>
+  <symbol id="ui-icon-book" viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 19V5"/></symbol>
+  <symbol id="ui-icon-building" viewBox="0 0 24 24"><path d="M4 21V4h10v17M14 9h6v12M2 21h20M8 8h2M8 12h2M8 16h2"/></symbol>
+  <symbol id="ui-icon-wallet" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 9h16M16 12.5h2"/></symbol>
+  <symbol id="ui-icon-compare" viewBox="0 0 24 24"><path d="M4 6h7M4 18h7M13 6h7M13 18h7M8 3v6M16 15v6"/></symbol>
+  <symbol id="ui-icon-route" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H14a3 3 0 0 1 0 6h-4a3 3 0 0 0 0 6h5.5"/></symbol>
   <symbol id="ui-icon-clipboard-check" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4.5V3h6v1.5M8 12l2.2 2.2L16 9"/></symbol>
   <symbol id="ui-icon-bell" viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></symbol>
   <symbol id="ui-icon-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.7 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.7-1l-1.7.7-1.4-2.4 1.4-1.1a8 8 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.7-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.7 1l1.7-.7 1.4 2.4-1.4 1.1a8 8 0 0 1 0 2Z" transform="translate(-1 -1)"/></symbol>
@@ -283,7 +296,108 @@
 <dialog id="loginDialog" class="login-dialog"><form id="loginForm"><div class="login-brand"><img class="login-authority-logo" src="/static/brand/ahda-logo-primary.svg" alt="هيئة تطوير الأحساء | Al Ahsa Development Authority" width="363" height="122"></div><h2>تسجيل الدخول</h2><p>أدخل بيانات حسابك للوصول إلى أدوات العمل.</p><label>البريد الإلكتروني<input id="loginEmail" type="email" autocomplete="username" required></label><label>كلمة المرور<input id="loginPassword" type="password" autocomplete="current-password" required></label><button class="button button-dark" type="submit">دخول</button><p id="loginError" role="alert"></p></form></dialog>
 <div class="investor-notice" id="investorNotice" role="status" hidden></div>
 <dialog id="investorRegisterDialog" class="investor-dialog"><div class="investor-dialog-body"><form id="investorRegisterForm"><h2>إنشاء حساب مستثمر</h2><p class="investor-status">أنشئ حسابك لعرض الفرص المناسبة لك. نحتاج إلى تأكيد بريدك الإلكتروني أولاً.</p><label>الاسم الكامل<input type="text" name="name" required maxlength="200" autocomplete="name"></label><label>البريد الإلكتروني<input type="email" name="email" required maxlength="255" autocomplete="email"></label><label>رقم الجوال<input type="tel" name="mobile" required maxlength="30" placeholder="05XXXXXXXX" autocomplete="tel"></label><label>الجهة (اختياري)<input type="text" name="organization" maxlength="300"></label><label>كلمة المرور<input type="password" name="password" required minlength="12" maxlength="256" autocomplete="new-password"></label><p class="investor-status">12 حرفاً على الأقل، تتضمن حروفاً وأرقاماً.</p><label class="investor-consent"><input type="checkbox" name="privacy_accepted" required> أوافق على إشعار الخصوصية وعلى معالجة بياناتي لغرض عرض الفرص المناسبة لي.</label><label class="investor-consent"><input type="checkbox" name="notifications_accepted"> أرغب في تلقي إشعارات بالفرص الجديدة (اختياري، ويمكن إلغاؤه لاحقاً).</label><div class="investor-hp" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"><label>لا تملأ هذا الحقل<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div><input type="hidden" id="investorFormToken" value=""><p class="investor-error" id="investorRegisterError" role="alert"></p><div class="investor-actions"><button class="button button-gold" type="submit">إنشاء الحساب</button><button class="button button-quiet" type="button" onclick="document.getElementById('investorRegisterDialog').close()">إلغاء</button></div></form></div></dialog>
-<dialog id="investorAreaDialog" class="investor-dialog"><div class="investor-dialog-body"><h2>حسابي كمستثمر</h2><p class="investor-status"><span id="investorAreaName"></span> · <span id="investorAreaEmail"></span></p><nav class="investor-tabs"><button type="button" data-investor-tab="questionnaire" class="is-active">الاستبيان</button><button type="button" data-investor-tab="matches">فرص مناسبة لك</button><button type="button" data-investor-tab="account">الحساب والخصوصية</button></nav><section data-investor-panel="questionnaire"><div id="investorQuestionnaire"></div></section><section data-investor-panel="matches" hidden><div id="investorMatches"></div></section><section data-investor-panel="account" hidden><label class="investor-consent"><input type="checkbox" id="investorNotifications"> أوافق على إشعارات الفرص الجديدة</label><div class="investor-actions"><button class="button button-quiet" type="button" id="investorDeleteBtn">طلب حذف الحساب</button><button class="button button-quiet" type="button" id="investorLogoutBtn">تسجيل الخروج</button><button class="button button-quiet" type="button" onclick="document.getElementById('investorAreaDialog').close()">إغلاق</button></div></section></div></dialog>
+<div class="investor-shell" id="investorShell" hidden>
+  <header class="inv-topbar">
+    <div class="inv-brand"><span class="inv-brand-mark" aria-hidden="true">رصد</span><span class="inv-brand-title">مساحتي الاستثمارية</span></div>
+    <div class="inv-account">
+      <button type="button" class="inv-account-btn" id="invAccountBtn" aria-haspopup="menu" aria-expanded="false"><span class="inv-avatar" id="invAvatar" aria-hidden="true">م</span><span id="invUserName">المستثمر</span></button>
+      <div class="inv-menu" id="invMenu" role="menu" aria-label="قائمة الحساب" hidden>
+        <button type="button" role="menuitem" data-inv-go="dashboard"><svg class="ui-icon" aria-hidden="true"><use href="#ui-icon-star"/></svg>مساحتي</button>
+        <button type="button" role="menuitem" data-inv-go="saved"><svg class="ui-icon" aria-hidden="true"><use href="#ui-icon-list"/></svg>قائمتي</button>
+        <button type="button" role="menuitem" data-inv-go="timeline"><svg class="ui-icon" aria-hidden="true"><use href="#ui-icon-calendar"/></svg>مواعيدي</button>
+        <button type="button" role="menuitem" data-inv-go="account"><svg class="ui-icon" aria-hidden="true"><use href="#ui-icon-shield"/></svg>الحساب والخصوصية</button>
+        <button type="button" role="menuitem" id="invLogout"><svg class="ui-icon" aria-hidden="true"><use href="#ui-icon-logout"/></svg>تسجيل الخروج</button>
+      </div>
+    </div>
+  </header>
+  <nav class="inv-tabs" role="tablist" aria-label="أقسام مساحتي">
+    <button type="button" role="tab" class="inv-tab is-active" data-inv-tab="dashboard" aria-selected="true">مساحتي</button>
+    <button type="button" role="tab" class="inv-tab" data-inv-tab="saved" aria-selected="false">قائمتي</button>
+    <button type="button" role="tab" class="inv-tab" data-inv-tab="timeline" aria-selected="false">مواعيدي</button>
+    <button type="button" role="tab" class="inv-tab" data-inv-tab="account" aria-selected="false">الحساب والخصوصية</button>
+  </nav>
+
+  <section class="inv-panel" data-inv-panel="dashboard" id="invPanelDashboard">
+    <div class="inv-hero">
+      <div class="inv-hero-text">
+        <p class="inv-eyebrow">مساحتك الاستثمارية</p>
+        <h1 id="invGreeting">أهلاً بك</h1>
+        <div class="inv-chips" id="invChips" aria-label="ملفك الاستثماري"></div>
+        <button type="button" class="button button-quiet inv-edit-profile" id="invEditProfile">تعديل الملف الاستثماري</button>
+      </div>
+    </div>
+    <div class="inv-kpis" role="list">
+      <article class="inv-kpi" role="listitem"><span class="inv-kpi-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-star"/></svg></span><b id="kpiMatched">0</b><small>فرص مناسبة لك</small></article>
+      <article class="inv-kpi inv-kpi-warn" role="listitem"><span class="inv-kpi-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-calendar"/></svg></span><b id="kpiClosing">0</b><small>تُغلق خلال 30 يوماً</small></article>
+      <article class="inv-kpi inv-kpi-new" role="listitem"><span class="inv-kpi-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-pin"/></svg></span><b id="kpiNew">0</b><small>جديد منذ آخر زيارة</small></article>
+    </div>
+    <p class="inv-newbanner" id="invNewBanner" hidden></p>
+    <div class="inv-toolbar">
+      <div class="inv-seg" role="group" aria-label="طريقة العرض">
+        <button type="button" class="is-active" data-inv-view="cards" aria-pressed="true">بطاقات</button>
+        <button type="button" data-inv-view="map" aria-pressed="false">خريطة</button>
+      </div>
+      <span class="investor-status" id="invCountLine" aria-live="polite"></span>
+    </div>
+    <h3 class="inv-section-title" id="invMatchedTitle">مطابقة لاهتماماتك</h3>
+    <div class="inv-cards" id="invCards"></div>
+    <section class="inv-other" id="invOtherWrap" aria-labelledby="invOtherTitle" hidden>
+      <h3 class="inv-section-title" id="invOtherTitle">فرص أخرى قد تهمك</h3>
+      <p class="investor-status" id="invOtherCount" aria-live="polite"></p>
+      <div class="inv-cards" id="invOther"></div>
+    </section>
+    <div class="inv-map-wrap" id="invMapWrap" hidden>
+      <div class="inv-map" id="invMap" role="region" aria-label="خريطة الفرص المناسبة في الأحساء"></div>
+      <div class="inv-legend" aria-hidden="true"><span><i class="lvl-high"></i>توافق عالٍ</span><span><i class="lvl-mid"></i>توافق متوسط</span><span><i class="lvl-low"></i>توافق منخفض</span></div>
+      <div class="inv-pop" id="invMapPop" role="dialog" aria-label="تفاصيل الفرصة" hidden></div>
+    </div>
+    <p class="investor-disclaimer" id="invDisclaimer"></p>
+    <div class="inv-empty" id="invEmpty" hidden></div>
+  </section>
+
+  <section class="inv-panel" data-inv-panel="saved" id="invPanelSaved" hidden>
+    <div class="inv-toolbar"><h2 class="inv-h2">قائمتي</h2><span class="investor-status" id="invSavedCount"></span></div>
+    <div class="inv-saved" id="invSaved"></div>
+    <div class="inv-compare-tray" id="invCompareTray" hidden>
+      <span id="invCompareCount"></span>
+      <button type="button" class="button button-gold" id="invCompareOpen">قارن المحدد</button>
+      <button type="button" class="button button-quiet" id="invCompareClear">مسح التحديد</button>
+    </div>
+    <div class="inv-compare" id="invCompare" hidden></div>
+  </section>
+
+  <section class="inv-panel" data-inv-panel="timeline" id="invPanelTimeline" hidden>
+    <div class="inv-toolbar"><h2 class="inv-h2">مواعيدي</h2></div>
+    <ol class="inv-timeline" id="invTimeline"></ol>
+    <p class="investor-status" id="invTimelineEmpty" hidden>لا توجد مواعيد قادمة لقائمتك أو لفرصك المناسبة.</p>
+  </section>
+
+  <section class="inv-panel" data-inv-panel="account" id="invPanelAccount" hidden>
+    <h2 class="inv-h2">الحساب والخصوصية</h2>
+    <div class="inv-account-card">
+      <label class="investor-consent"><input type="checkbox" id="investorNotifications"> أوافق على إشعارات الفرص الجديدة المناسبة لي.</label>
+      <p class="investor-status">تُسجَّل موافقتك على النسخة الحالية من إشعار الخصوصية.</p>
+      <div class="investor-actions">
+        <button type="button" class="button button-quiet" id="investorDeleteBtn">طلب حذف حسابي وبياناتي</button>
+        <button type="button" class="button button-quiet" id="investorLogoutBtn">تسجيل الخروج</button>
+      </div>
+    </div>
+  </section>
+
+  <div class="inv-wizard" id="invWizard" role="dialog" aria-modal="true" aria-labelledby="invWizTitle" hidden>
+    <div class="inv-wiz-head">
+      <button type="button" class="button button-quiet" id="invWizClose" aria-label="إغلاق المعالج">إغلاق</button>
+      <div class="inv-progress" role="progressbar" aria-label="تقدم الإعداد" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="invProgressBar"></span></div>
+      <span class="investor-status" id="invWizStep"></span>
+    </div>
+    <div class="inv-wiz-body" id="invWizBody"></div>
+    <div class="inv-wiz-foot">
+      <button type="button" class="button button-quiet" id="invWizBack">رجوع</button>
+      <span class="inv-live" id="invWizCount" aria-live="polite"></span>
+      <button type="button" class="button button-gold" id="invWizNext">التالي</button>
+    </div>
+  </div>
+</div>
 
 <dialog id="changePasswordDialog" class="login-dialog change-password-dialog" aria-labelledby="changePasswordTitle"><form id="changePasswordForm"><h2 id="changePasswordTitle">تغيير كلمة المرور</h2><p>اختر كلمة مرور جديدة لحسابك.</p><label for="currentPassword">كلمة المرور الحالية</label><div class="password-input-row"><input id="currentPassword" name="current_password" type="password" autocomplete="current-password" required maxlength="256"><button type="button" class="password-visibility" data-password-target="currentPassword" aria-label="إظهار كلمة المرور">إظهار</button></div><label for="newPassword">كلمة المرور الجديدة</label><div class="password-input-row"><input id="newPassword" name="new_password" type="password" autocomplete="new-password" required minlength="12" maxlength="256" aria-describedby="changePasswordPolicy"><button type="button" class="password-visibility" data-password-target="newPassword" aria-label="إظهار كلمة المرور">إظهار</button></div><small id="changePasswordPolicy" class="password-policy">12 محرفًا على الأقل</small><label for="confirmNewPassword">تأكيد كلمة المرور الجديدة</label><div class="password-input-row"><input id="confirmNewPassword" name="confirm_new_password" type="password" autocomplete="new-password" required minlength="12" maxlength="256"><button type="button" class="password-visibility" data-password-target="confirmNewPassword" aria-label="إظهار كلمة المرور">إظهار</button></div><p id="changePasswordError" class="change-password-error" role="alert" aria-live="assertive"></p><p id="changePasswordSuccess" class="change-password-success" role="status" aria-live="polite"></p><div class="change-password-actions"><button class="button button-dark" id="saveNewPassword" type="submit">حفظ كلمة المرور الجديدة</button><button class="button button-quiet" id="cancelPasswordChange" type="button">إلغاء</button></div></form></dialog>
 <script src="/static/vendor/leaflet-1.9.4/leaflet.js" defer></script>
@@ -294,7 +408,7 @@
 <script src="/static/sector-rows.js?v=ui-cleanup-1" defer></script>
 <script src="/static/geo-map.js?v=geo-map-17" defer></script>
 <script src="/static/app.js?v=ui-fix-18" defer></script>
-<script src="/static/investor.js?v=investor-2" defer></script>
+<script src="/static/investor.js?v=investor-5" defer></script>
 <script src="/static/investor-admin.js?v=investor-admin-2" defer></script>
 <script src="/static/data-dashboard.js?v=ui-fix-7" defer></script>
 <script src="/static/ui-interactions.js?v=platform-dark-bento-v2" defer></script>

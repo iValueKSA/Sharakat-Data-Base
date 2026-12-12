@@ -9,6 +9,7 @@ from pathlib import Path
 ENV_FLAG = "INVESTOR_REGISTRATION_ENABLED"
 ENV_OUTBOX = "INVESTOR_OUTBOX_DIR"
 SETTING_TIERS = "investor_size_thresholds"
+SETTING_RADIUS = "investor_location_radius_km"
 
 # Owner decision, 2026-12-10: defaults taken from the data audit (docs/proposals/investor-registration-design-20261210.md).
 DEFAULT_TIERS = {
@@ -81,3 +82,19 @@ def validate_thresholds(value: dict) -> dict:
         if clean[kind][keys[0]] >= clean[kind][keys[1]]:
             raise ValueError(f"{kind}: the small threshold must be below the large threshold")
     return clean
+
+
+def location_radius_km(db=None) -> float:
+    """Admin-editable distance for location matching; the default is in towns.DEFAULT_RADIUS_KM."""
+    from .towns import DEFAULT_RADIUS_KM, validate_radius
+    if db is None:
+        return DEFAULT_RADIUS_KM
+    from sqlalchemy import select
+    from ..models import SystemSetting
+    row = db.scalar(select(SystemSetting).where(SystemSetting.key == SETTING_RADIUS))
+    if row is None:
+        return DEFAULT_RADIUS_KM
+    try:
+        return validate_radius(json.loads(row.value))
+    except (ValueError, TypeError):
+        return DEFAULT_RADIUS_KM

@@ -325,7 +325,7 @@
     const host = $("invSettings");
     host.innerHTML = "جارٍ التحميل…";
     try {
-      const [tiers, notice] = await Promise.all([call("/api/admin/investor-settings/tiers"), call("/api/admin/privacy-notice")]);
+      const [tiers, radius, notice] = await Promise.all([call("/api/admin/investor-settings/tiers"), call("/api/admin/investor-settings/location-radius"), call("/api/admin/privacy-notice")]);
       host.innerHTML = `
         <section class="panel inv-panel"><h2>حدود شرائح الحجم</h2>
           <p class="investor-status">تُستخدم هذه الحدود لتصنيف الفرص إلى صغيرة ومتوسطة وكبيرة في المطابقة. القيم بالمتر المربع. التطابق استرشادي.</p>
@@ -336,12 +336,17 @@
             <label>التأجير المؤقت: كبيرة إذا كانت المساحة أكبر من<input id="tRentLarge" type="number" min="1" value="${esc(tiers.rental.large_above)}"></label>
           </div>
           <div class="investor-actions"><button class="button button-gold" type="button" id="tSave">حفظ الحدود</button></div></section>
+        <section class="panel inv-panel"><h2>نطاق المطابقة الجغرافية</h2>
+          <p class="investor-status">تُعتبر الفرصة مطابقة للموقع إذا كانت على بعد هذه المسافة أو أقل من إحدى المدن التي اختارها المستثمر. الفرص بدون إحداثيات لا تحصل على نقاط الموقع.</p>
+          <div class="inv-form-grid"><label>المسافة بالكيلومتر (أكبر من صفر وحتى 100)<input id="radiusKm" type="number" min="0.1" max="100" step="0.1" value="${esc(radius.km)}"></label></div>
+          <div class="investor-actions"><button class="button button-gold" type="button" id="radiusSave">حفظ المسافة</button></div></section>
         <section class="panel inv-panel"><h2>إشعار الخصوصية</h2>
           ${notice.is_placeholder ? '<p class="investor-disclaimer">هذا النص مسودة — بانتظار اعتماد الهيئة. لا تُنشر نسخة نهائية قبل اعتمادها.</p>' : `<p class="investor-status">النسخة الحالية: ${esc(notice.version_no)}</p>`}
           <label>نص إشعار الخصوصية (40 حرفاً على الأقل)<textarea id="noticeBody" rows="10">${esc(notice.body)}</textarea></label>
           <div class="investor-actions"><button class="button button-gold" type="button" id="noticeSave">نشر نسخة جديدة</button></div>
           <p class="investor-status">كل نشر يُنشئ نسخة جديدة. موافقات المستثمرين تُسجَّل على النسخة التي وافقوا عليها.</p></section>`;
       $("tSave").addEventListener("click", saveTiers);
+      $("radiusSave").addEventListener("click", saveRadius);
       $("noticeSave").addEventListener("click", publishNotice);
     } catch (error) { host.textContent = error.message; }
   }
@@ -352,6 +357,11 @@
       rental: { small_max: Number($("tRentSmall").value), large_above: Number($("tRentLarge").value) },
     };
     try { await call("/api/admin/investor-settings/tiers", { method: "PUT", body }); flash("تم حفظ حدود الشرائح."); }
+    catch (error) { flash(error.message, true); }
+  }
+
+  async function saveRadius() {
+    try { await call("/api/admin/investor-settings/location-radius", { method: "PUT", body: { km: Number($("radiusKm").value) } }); flash("تم حفظ المسافة."); }
     catch (error) { flash(error.message, true); }
   }
 

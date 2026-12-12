@@ -446,7 +446,7 @@ def test_untyped_opportunities_are_kept_and_get_no_budget_points():
     untyped = matching.score_opportunity(_opp(None, None), _profile(budget="5m_50m"), TODAY)
     assert untyped is not None
     assert typed[0] > untyped[0]
-    assert any("نوع الفرصة غير مذكور" in gap for gap in untyped[3])
+    assert any("نوع الفرصة غير محدد" in gap for gap in untyped[3])
 
 
 def test_the_kind_choice_filters_typed_opportunities():
@@ -638,12 +638,13 @@ def test_profile_updates_are_validated(client_and_factory, flag_on):
 
 
 # ---------- migrations 0034 and 0035 match the models ----------
-def test_migrations_0034_and_0035_create_exactly_the_investor_model_tables(tmp_path):
+def test_migrations_0034_to_0037_create_exactly_the_investor_model_tables(tmp_path):
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
     engine = create_engine(f"sqlite:///{tmp_path / 'mig.db'}")
     Base.metadata.tables["users"].create(engine)
-    names = ("0034_investor_accounts", "0035_investor_questionnaire")
+    Base.metadata.tables["opportunities"].create(engine)
+    names = ("0034_investor_accounts", "0035_investor_questionnaire", "0037_investor_workspace")
     with engine.begin() as connection:
         context = MigrationContext.configure(connection)
         for name in names:
@@ -866,7 +867,45 @@ def test_the_draft_editor_keeps_the_seed_matching_rules_intact(client_and_factor
     assert set(current["allowed_maps"]) == {"budget", "sectors", "opportunity_kind", "location", "timeline"}
 
 
-def test_the_requirements_map_drops_nothing_when_the_setting_is_empty(client_and_factory):
-    _, factory = client_and_factory
+def test_the_required_flag_lives_on_the_question_row_and_survives_a_copy(client_and_factory, flag_on):
+    client, factory = client_and_factory
+    _seed_questionnaire(factory)
+    admin = _cookies(factory, "admin")
+    draft = _draft_from_current(client, admin)
+    draft["questions"].append({"key": "source_of_interest", "label": "كيف عرفت المنصة؟", "kind": "INFO", "multi": False,
+                               "active": True, "required": True, "options": []})
+    saved = client.put("/api/admin/questionnaire/draft", json={"note": "إلزامي", "questions": draft["questions"]},
+                       cookies=_cookies(factory, "admin"))
+    assert saved.status_code == 200, saved.text
     with factory() as db:
-        assert questionnaire.required_map(db) == {}
+        row = db.scalar(select(QuestionnaireQuestion).where(QuestionnaireQuestion.question_key == "source_of_interest",
+                                                             QuestionnaireQuestion.version_id == questionnaire.current_version(db).id))
+        assert row.is_required is True
+    # the next copy keeps the flag without any separate setting
+    draft2 = _draft_from_current(client, admin)
+    draft2["note"] = "نسخة لاحقة"
+    assert client.put("/api/admin/questionnaire/draft", json=draft2, cookies=admin).status_code == 200
+    current = client.get("/api/admin/questionnaire", cookies=_cookies(factory, "admin")).json()["current"]
+    assert next(q for q in current["questions"] if q["key"] == "source_of_interest")["required"] is True
+    with factory() as db:
+        assert db.scalar(select(SystemSetting).where(SystemSetting.key == "investor_questionnaire_required")) is None
+
+
+def test_a_required_info_question_blocks_a_save_without_an_answer(client_and_factory, flag_on):
+    client, factory = client_and_factory
+    _seed_questionnaire(factory)
+    admin = _cookies(factory, "admin")
+    draft = _draft_from_current(client, admin)
+    draft["questions"].append({"key": "referral", "label": "من أحالك؟", "kind": "INFO", "multi": False,
+                               "active": True, "required": True, "options": []})
+    assert client.put("/api/admin/questionnaire/draft", json={"note": "x", "questions": draft["questions"]},
+                      cookies=_cookies(factory, "admin")).status_code == 200
+    _register_and_verify(client, factory, flag_on, email="required-info@example.test")
+    _, cookie = _investor_login(client, "required-info@example.test")
+    body = {"budget": "500k_5m", "opportunity_kind": "both", "investor_type": "individual", "sectors": ["sector_0"],
+            "location": "any", "timeline": "later"}
+    refused = client.put("/api/investor/answers", json={"answers": body}, cookies={iauth.COOKIE: cookie})
+    assert refused.status_code == 422 and "من أحالك" in refused.text
+    accepted = client.put("/api/investor/answers", json={"answers": {**body, "referral": "صديق"}},
+                          cookies={iauth.COOKIE: cookie})
+    assert accepted.status_code == 200

@@ -1,7 +1,6 @@
 """Investor questionnaire: versioned definition, answers kept under the version they were given, admin editing rules."""
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
@@ -9,10 +8,13 @@ from sqlalchemy import func, select
 
 from ..models import InvestorProfileAnswer, QuestionnaireOption, QuestionnaireQuestion, QuestionnaireVersion
 from ..standardization import SECTOR_CHOICE_LABELS
+from .towns import ANY_LOCATION, TOWN_CENTRES
 
 MATCHING = "MATCHING"
 INFO = "INFO"
-LOCATIONS = ("الأحساء", "العقير", "العمران", "سلوى")
+LOCATIONS = ("الأحساء", "العقير", "العمران", "سلوى")  # version 1 options only (history)
+TOWN_OPTIONS = tuple(TOWN_CENTRES)  # version 2 (2026-12-13): the five sourced centres, chosen on the map
+LEGACY_CITY_MAPS = set(LOCATIONS)
 
 # Version 1 (owner decisions, 2026-12-10). Matching questions are locked: options may be relabelled and reordered,
 # never deleted, and the question itself cannot be removed or re-dimensioned.
@@ -63,45 +65,11 @@ def questions_of(db, version_id: int):
 def definition_payload(db, version) -> dict:
     """What investors see: active questions only, in order."""
     questions, options = questions_of(db, version.id)
-    required = required_keys(db, version.version_no)
     return {"version_no": version.version_no, "questions": [
         {"key": q.question_key, "label": q.label_ar, "kind": q.kind, "dimension": q.matching_dimension,
          "multi": q.multi_select, "locked": q.is_locked,
-         "required": q.kind == MATCHING or q.question_key in required,
+         "required": q.kind == MATCHING or bool(q.is_required),
          "options": [{"key": o.option_key, "label": o.label_ar} for o in options[q.id]]} for q in questions]}
-
-
-# ---- Required flags: stored per version in a settings row (no schema change; see the handoff) ----
-REQUIRED_SETTING = "investor_questionnaire_required"
-
-
-def required_map(db) -> dict:
-    """{version_no: [question_key, ...]} for information questions that must be answered."""
-    from ..models import SystemSetting
-    row = db.scalar(select(SystemSetting).where(SystemSetting.key == REQUIRED_SETTING))
-    if row is None or not row.value:
-        return {}
-    try:
-        data = json.loads(row.value)
-    except ValueError:
-        return {}
-    return {str(k): list(v) for k, v in data.items()} if isinstance(data, dict) else {}
-
-
-def required_keys(db, version_no: int) -> set:
-    return set(required_map(db).get(str(version_no), []))
-
-
-def _store_required(db, version_no: int, keys: set, actor_user_id) -> None:
-    from ..models import SystemSetting
-    data = required_map(db)
-    data[str(version_no)] = sorted(keys)
-    row = db.scalar(select(SystemSetting).where(SystemSetting.key == REQUIRED_SETTING))
-    if row is None:
-        db.add(SystemSetting(key=REQUIRED_SETTING, value=json.dumps(data, ensure_ascii=False)))
-    else:
-        row.value = json.dumps(data, ensure_ascii=False)
-    db.flush()
 
 
 def all_rows(db, version_id: int):
@@ -116,11 +84,10 @@ def all_rows(db, version_id: int):
 def admin_definition(db, version) -> dict:
     """The editor's view: every question and option with its active flag, required flag and map targets."""
     questions, options = all_rows(db, version.id)
-    required = required_keys(db, version.version_no)
     return {"version_no": version.version_no, "questions": [
         {"key": q.question_key, "label": q.label_ar, "kind": q.kind, "dimension": q.matching_dimension,
          "multi": q.multi_select, "locked": q.is_locked, "active": q.active,
-         "required": q.kind == MATCHING or q.question_key in required,
+         "required": q.kind == MATCHING or bool(q.is_required),
          "options": [{"key": o.option_key, "label": o.label_ar, "maps_to": o.maps_to, "active": o.active}
                      for o in options[q.id]]} for q in questions]}
 
@@ -167,7 +134,7 @@ def validate_answers(db, version, answers: dict) -> list[dict]:
         raw = answers.get(question.question_key)
         if question.kind == INFO:
             if raw in (None, "", []):
-                if question.question_key in required_keys(db, version.version_no):
+                if question.is_required:
                     raise HTTPException(422, f"يرجى الإجابة: {question.label_ar}")
                 continue
             rows.append({"question_key": question.question_key, "option_key": None,
@@ -230,14 +197,12 @@ def _copy_version(db, source, actor_user_id: int, note: str):
         copy_q = QuestionnaireQuestion(version_id=new.id, question_key=question.question_key, label_ar=question.label_ar,
                                        kind=question.kind, matching_dimension=question.matching_dimension,
                                        multi_select=question.multi_select, is_locked=question.is_locked,
-                                       position=question.position, active=question.active)
+                                       position=question.position, active=question.active, is_required=question.is_required)
         db.add(copy_q)
         db.flush()
         for option in options[question.id]:
             db.add(QuestionnaireOption(question_id=copy_q.id, option_key=option.option_key, label_ar=option.label_ar,
                                        maps_to=option.maps_to, position=option.position, active=option.active))
-    if required_keys(db, source.version_no):
-        _store_required(db, new.version_no, required_keys(db, source.version_no), actor_user_id)
     db.flush()
     return new
 
@@ -310,7 +275,7 @@ ALLOWED_MAPS = {
     "budget": {"under_500k", "500k_5m", "5m_50m", "over_50m"},
     "sectors": set(SECTOR_CHOICE_LABELS) | {"أخرى"},
     "opportunity_kind": {"تأجير مؤقت", "استثمار", "*"},
-    "location": set(LOCATIONS) | {"*"},
+    "location": set(LOCATIONS) | set(TOWN_OPTIONS) | {"*"},
     "timeline": {"NOW", "6M", "LATER"},
 }
 
@@ -427,13 +392,66 @@ def save_draft(db, actor_user_id: int | None, payload: dict):
     for position, q in enumerate(out_questions, start=1):
         row = QuestionnaireQuestion(version_id=new.id, question_key=q["key"], label_ar=q["label"], kind=q["kind"],
                                     matching_dimension=q["dimension"] if q["kind"] == MATCHING else None,
-                                    multi_select=q["multi"], is_locked=q["locked"], position=position, active=q["active"])
+                                    multi_select=q["multi"], is_locked=q["locked"], position=position, active=q["active"],
+                                    is_required=bool(q["required"]) and q["kind"] == INFO)
         db.add(row)
         db.flush()
         for opos, o in enumerate(q["options"], start=1):
             db.add(QuestionnaireOption(question_id=row.id, option_key=o["key"], label_ar=o["label"], maps_to=o["maps_to"],
                                        position=opos, active=o["active"]))
-    _store_required(db, next_no, {q["key"] for q in out_questions if q["required"]}, actor_user_id)
     db.flush()
     check_matching_intact(db, new)
     return new
+
+
+# ---- Version 2 for the location question: towns on the map, several allowed (2026-12-13) ----
+def town_location_plan(db) -> dict:
+    """What publishing the town options would change. Reads only."""
+    version = current_version(db)
+    if version is None:
+        return {"status": "no_version"}
+    questions, options = all_rows(db, version.id)
+    location = next((q for q in questions if q.question_key == "location" and q.kind == MATCHING), None)
+    if location is None:
+        return {"status": "no_location_question", "version_no": version.version_no}
+    active = [o for o in options[location.id] if o.active]
+    active_maps = {o.maps_to for o in active}
+    if location.multi_select and active_maps == set(TOWN_OPTIONS) | {ANY_LOCATION}:
+        return {"status": "already_applied", "version_no": version.version_no}
+    # Legacy city options go inactive first; a town is added unless an active option already offers it.
+    remaining = {o.maps_to for o in active if o.maps_to not in LEGACY_CITY_MAPS}
+    return {"status": "would_publish", "version_no": version.version_no,
+            "multi_select": {"from": location.multi_select, "to": True},
+            "deactivate": [o.label_ar for o in active if o.maps_to in LEGACY_CITY_MAPS],
+            "add": [t for t in TOWN_OPTIONS if t not in remaining],
+            "keep": [o.label_ar for o in active if o.maps_to == ANY_LOCATION]}
+
+
+def publish_town_locations(db, actor_user_id, note: str = "المدن على الخريطة: الهفوف، المبرز، المنيزلة، الجفر، العمران") -> dict:
+    """Creates the next version with the town options. Refuses when the plan says it is already applied."""
+    plan = town_location_plan(db)
+    if plan["status"] != "would_publish":
+        return plan
+    source = current_version(db)
+    new = _copy_version(db, source, actor_user_id, note)
+    questions = db.scalars(select(QuestionnaireQuestion).where(QuestionnaireQuestion.version_id == new.id,
+                                                              QuestionnaireQuestion.question_key == "location")).all()
+    location = next(q for q in questions if q.kind == MATCHING)
+    location.multi_select = True
+    rows = db.scalars(select(QuestionnaireOption).where(QuestionnaireOption.question_id == location.id)
+                      .order_by(QuestionnaireOption.position, QuestionnaireOption.id)).all()
+    for option in rows:
+        if option.maps_to in LEGACY_CITY_MAPS:
+            option.active = False
+    active_maps = {o.maps_to for o in rows if o.active and o.maps_to not in LEGACY_CITY_MAPS}
+    for index, town in enumerate(TOWN_OPTIONS):
+        if town in active_maps:
+            continue
+        db.add(QuestionnaireOption(question_id=location.id, option_key=f"town_{index}", label_ar=town,
+                                   maps_to=town, position=100 + index, active=True))
+    any_option = next((o for o in rows if o.maps_to == ANY_LOCATION and o.active), None)
+    if any_option is not None:
+        any_option.position = 200
+    db.flush()
+    check_matching_intact(db, new)
+    return {"status": "published", "version_no": new.version_no, "from_version": source.version_no}
