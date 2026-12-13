@@ -271,7 +271,7 @@ def test_the_radius_endpoints_refuse_visitors(client_and_factory):
 # ---------- static wiring ----------
 def test_the_dashboard_has_a_second_section_and_reads_the_map_points():
     assert 'id="invOtherWrap"' in _INDEX and "فرص أخرى قد تهمك" in _INDEX
-    assert "other_items" in _INV_JS and "state.data.map.points" in _INV_JS or "data.map.points" in _INV_JS
+    assert "other_items" in _INV_JS and "state.data.map" in _INV_JS
 
 
 def test_the_tab_strip_wraps_on_small_screens_so_every_tab_is_reachable():

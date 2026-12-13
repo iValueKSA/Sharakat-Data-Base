@@ -8,6 +8,7 @@
   const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
   const MAX_COMPARE = 3;
   const PRIORITY = ["السياحة", "الزراعة", "الخدمات اللوجستية", "الثقافة"];
+  const STALE_TEXT = "هذا الخيار لم يعد متاحاً، يرجى الاختيار من جديد";
   const PRIORITY_ICON = { "السياحة": "pin", "الزراعة": "leaf", "الخدمات اللوجستية": "truck", "الثقافة": "book" };
   // Groups for the official sector list. Only labels the platform already uses; nothing is renamed or merged.
   const SECTOR_GROUPS = [
@@ -39,7 +40,7 @@
 
   const state = {
     enabled: false, me: null, data: null, view: "cards", tab: "dashboard",
-    favIds: new Set(), selected: new Set(), wiz: null, previewTimer: null, map: null, mapLayer: null,
+    favIds: new Set(), selected: new Set(), wiz: null, previewTimer: null,
   };
 
   async function call(url, options = {}) {
@@ -187,8 +188,8 @@
     const host = $("invChips");
     const chips = state.data && state.data.chips ? state.data.chips : [];
     host.innerHTML = chips.length
-      ? chips.map(chip => `<button type="button" class="inv-chip" data-chip="${esc(chip.key)}" aria-label="تعديل: ${esc(chip.question)}">
-          <span class="inv-chip-q">${esc(chip.question)}</span><span class="inv-chip-v">${esc(chip.values.join("، "))}</span></button>`).join("")
+      ? chips.map(chip => `<button type="button" class="inv-chip${chip.stale ? " is-stale" : ""}" data-chip="${esc(chip.key)}" aria-label="تعديل: ${esc(chip.question)}">
+          <span class="inv-chip-q">${esc(chip.question)}</span><span class="inv-chip-v">${esc(chip.stale ? STALE_TEXT : chip.values.join("، "))}</span></button>`).join("")
       : `<span class="investor-status">لم تكمل ملفك بعد.</span>`;
   }
 
@@ -212,8 +213,17 @@
     if (!data.items.length) {
       grid.innerHTML = "";
       empty.hidden = false;
-      empty.innerHTML = `<p>لا توجد فرص مناسبة لك حالياً. يمكنك تعديل ملفك الاستثماري لعرض فرص أخرى.</p>
-        <button type="button" class="button button-gold" data-chip-edit="1">تعديل الملف الاستثماري</button>`;
+      const block = data.empty;
+      if (!block) {
+        empty.innerHTML = `<p>لا توجد فرص مناسبة لك حالياً. يمكنك تعديل ملفك الاستثماري لعرض فرص أخرى.</p>
+          <button type="button" class="button button-gold" data-chip-edit="1">تعديل الملف الاستثماري</button>`;
+      } else {
+        const nearest = (block.nearest || []).map(cardHTML).join("");
+        empty.innerHTML = `<p class="inv-empty-msg">${esc(block.message)}</p>
+          ${nearest ? `<h4 class="inv-section-title">${esc(block.nearest_title)}</h4><div class="inv-cards inv-nearest">${nearest}</div>` : ""}
+          <button type="button" class="button button-quiet inv-notify" disabled aria-disabled="true">${esc(block.notify_soon.label)}</button>
+          <p class="investor-status"><button type="button" class="button button-quiet" data-chip-edit="1">تعديل الملف الاستثماري</button></p>`;
+      }
       $("invCountLine").textContent = "";
       return;
     }
@@ -247,6 +257,7 @@
     const note = item.booklet && item.booklet.note ? `<small class="inv-booklet-note">${esc(item.booklet.note)}</small>` : "";
     const steps = (item.steps || []).map(step => `<li>${esc(step.text)}${step.url ? ` <a href="${esc(step.url)}" target="_blank" rel="noopener noreferrer">${esc(step.link_label || "الرابط الرسمي")}</a>` : ""}</li>`).join("");
     const chips = (item.chips || []).map(key => `<li class="inv-reason">${esc(CHIP_LABEL[key] || key)}</li>`).join("");
+    const typeNote = item.type_note ? `<p class="inv-type-note">${esc(item.type_note)}</p>` : "";
     const deadline = item.deadline || {};
     return `<article class="inv-card lvl-${esc(item.level)} ${item.is_new ? "is-new" : ""}" data-card="${item.id}" aria-labelledby="inv-t-${item.id}">
       <div class="inv-card-top">
@@ -262,6 +273,7 @@
           </div>
           <h3 id="inv-t-${item.id}">${esc(item.title)}</h3>
           <p class="investor-meta">${esc(item.sector || "القطاع غير مذكور")} · ${esc(item.city || "")}${item.opportunity_type ? " · " + esc(item.opportunity_type) : ""}</p>
+          ${typeNote}
         </div>
       </div>
       <ul class="inv-reasons" aria-label="لماذا تناسبك">${chips}</ul>
@@ -279,49 +291,33 @@
     </article>`;
   }
 
-  // ================= map =================
-  function levelColor(level) { return level === "high" ? "#d4b07a" : level === "mid" ? "#7fb3d5" : "#8a94a6"; }
+  // ================= map: خريطة فرصي (investor-map.js on the geo-map engine) =================
+  // The map is drawn by investor-map.js (canvas, no tiles). Pure logic comes from the server (app/investors/map_view.py).
+  let investorMap = null;
 
-  function renderMap() {
-    const wrap = $("invMapWrap"), mapHost = $("invMap");
-    if (!window.L) { mapHost.textContent = "تعذر تحميل مكتبة الخريطة."; return; }
-    if (!state.map) {
-      state.map = window.L.map(mapHost, { zoomControl: true, attributionControl: false, scrollWheelZoom: false, minZoom: 8, maxZoom: 14 })
-        .setView([25.38, 49.59], 10);
-      state.mapLayer = window.L.layerGroup().addTo(state.map);
-    }
-    state.mapLayer.clearLayers();
-    const points = (state.data.map && state.data.map.points) || [];
-    const located = points.filter(item => typeof item.latitude === "number" && typeof item.longitude === "number");
-    located.forEach(item => {
-      const marker = window.L.circleMarker([item.latitude, item.longitude], {
-        radius: item.level === "high" ? 10 : 8, color: "#0b0f14", weight: 2, fillColor: levelColor(item.level), fillOpacity: 0.9,
-      });
-      marker.bindTooltip(item.title, { direction: "top" });
-      marker.on("click", () => showMapPop(item));
-      marker.addTo(state.mapLayer);
-    });
-    const map = state.data.map || { matched: 0, without_coordinates: 0 };
-    $("invCountLine").textContent = `على الخريطة ${located.length} من ${map.matched} فرصة مطابقة${map.without_coordinates ? ` · ${map.without_coordinates} بدون إحداثيات (ترى بطاقاتها في عرض البطاقات)` : ""}`;
-    $("invOtherWrap").hidden = true;
-    if (located.length) state.map.fitBounds(window.L.latLngBounds(located.map(i => [i.latitude, i.longitude])), { padding: [30, 30], maxZoom: 12 });
-    wrap.hidden = false;
-    setTimeout(() => state.map.invalidateSize(), 60);
+  function findCard(id) {
+    const data = state.data || {};
+    const pool = [...(data.items || []), ...(data.other_items || []), ...((data.empty && data.empty.nearest) || [])];
+    return pool.find(card => card.id === id) || null;
   }
 
-  function showMapPop(item) {
-    const pop = $("invMapPop");
-    const links = item.links || {};
-    pop.hidden = false;
-    pop.innerHTML = `<button type="button" class="inv-pop-close" aria-label="إغلاق">×</button>
-      <h3>${esc(item.title)}</h3>
-      <p class="investor-meta">${esc(item.sector || "")} · ${esc(item.city || "")}</p>
-      <p><b>توافق ${item.score}%</b> · ${esc(item.deadline ? item.deadline.label : "")}</p>
-      <div class="inv-actions">
-        <button type="button" class="button button-quiet" data-detail="${item.id}">تفاصيل</button>
-        ${links.source_page ? `<a class="button button-quiet" href="${esc(links.source_page)}" target="_blank" rel="noopener noreferrer">المصدر الرسمي</a>` : ""}
-      </div>`;
-    pop.querySelector(".inv-pop-close").addEventListener("click", () => { pop.hidden = true; });
+  // The drawer shows the same card as the list view (save, compare, details, steps, sources).
+  function drawerFor(id) {
+    const card = findCard(id);
+    return card ? cardHTML(card).replace(/inv-steps-/g, "imap-steps-") : "";
+  }
+
+  function renderMap() {
+    const host = $("invMap");
+    if (!window.InvestorMap) { host.textContent = "تعذر تحميل الخريطة."; return; }
+    if (!investorMap) {
+      investorMap = window.InvestorMap.mount(host, {
+        drawerHTML: drawerFor,
+        onCounter: text => { $("invCountLine").textContent = text; },
+      });
+    }
+    investorMap.render(state.data.map || { points: [], towns: [], counter: "", overlay: null, radius_km: 0 });
+    investorMap.setSaved([...state.favIds]);
   }
 
   // ================= cards: save, compare, details, steps =================
@@ -332,6 +328,7 @@
       else await call("/api/investor/favourites", { method: "POST", body: { opportunity_id: id } });
       if (on) state.favIds.delete(id); else state.favIds.add(id);
       renderCards();
+      if (investorMap) { investorMap.setSaved([...state.favIds]); investorMap.refreshDrawer(id); }
       notify(on ? "أُزيلت من قائمتي." : "أُضيفت إلى قائمتي.");
     } catch (error) { notify(error.message, true); }
   }
@@ -378,7 +375,26 @@
       });
     });
     $("invEmpty").addEventListener("click", event => { if (event.target.closest("[data-chip-edit]")) openWizard(); });
-    $("invMapPop").addEventListener("click", event => { const d = event.target.closest("[data-detail]"); if (d) showDetail(Number(d.dataset.detail)); });
+    // The map drawer uses the same card actions. Its steps panels carry the imap- prefix (see drawerFor).
+    const mapHost = $("invMap");
+    mapHost.addEventListener("click", event => {
+      const fav = event.target.closest("[data-fav]");
+      if (fav) return toggleFavourite(Number(fav.dataset.fav));
+      const detail = event.target.closest("[data-detail]");
+      if (detail) return showDetail(Number(detail.dataset.detail));
+      const steps = event.target.closest("[data-steps]");
+      if (steps) {
+        const panel = document.getElementById(`imap-steps-${steps.dataset.steps}`);
+        if (!panel) return;
+        const open = panel.hidden;
+        panel.hidden = !open;
+        steps.setAttribute("aria-expanded", String(open));
+      }
+    });
+    mapHost.addEventListener("change", event => {
+      const box = event.target.closest("[data-cmp]");
+      if (box) toggleCompare(Number(box.dataset.cmp), box.checked);
+    });
   }
 
   function showDetail(id) {
@@ -560,6 +576,7 @@
   function closeMenu() { $("invMenu").hidden = true; $("invAccountBtn").setAttribute("aria-expanded", "false"); }
 
   // ================= onboarding wizard =================
+
   function stepsFrom(questions) {
     const matching = questions.filter(q => q.kind === "MATCHING");
     const info = questions.filter(q => q.kind !== "MATCHING");
@@ -577,7 +594,7 @@
       const steps = stepsFrom(data.definition.questions);
       let index = 0;
       if (focusKey) { const found = steps.findIndex(s => s.key === focusKey); if (found >= 0) index = found; }
-      state.wiz = { steps, answers, index, count: null, version: data.definition.version_no };
+      state.wiz = { steps, answers, index, count: null, version: data.definition.version_no, stale: data.stale || [] };
       renderStep();
       countPreview();
       $("invWizNext").focus();
@@ -615,7 +632,9 @@
     else if (step.key === "sectors") options = sectorOptions(step);
     else options = `<div class="inv-optgrid" role="${step.multi ? "group" : "radiogroup"}" aria-label="${esc(step.label)}">${step.options.map(o => optionCard(step, o)).join("")}</div>`;
     if (!step.options.length) options = `<label class="inv-text-label">إجابتك<textarea id="invTextAnswer" rows="3" maxlength="1000">${esc(wiz.answers[step.key] || "")}</textarea></label>`;
+    const retired = (wiz.stale || []).includes(step.key) ? `<p class="inv-stale" role="alert">${esc(STALE_TEXT)}</p>` : "";
     body.innerHTML = `<fieldset class="inv-step"><legend class="inv-q">${esc(step.label)}${step.required ? ' <span class="inv-req">مطلوب</span>' : ""}</legend>
+      ${retired}
       ${helper ? `<p class="investor-status">${esc(helper)}</p>` : ""}
       ${step.multi ? '<p class="investor-status">يمكن اختيار أكثر من خيار.</p>' : ""}
       ${options}
@@ -772,7 +791,6 @@
     document.querySelectorAll("[data-inv-view]").forEach(b => b.addEventListener("click", () => setView(b.dataset.invView)));
     $("invChips").addEventListener("click", event => { const chip = event.target.closest("[data-chip]"); if (chip) openWizard(chip.dataset.chip); });
     $("invEditProfile").addEventListener("click", () => openWizard());
-    $("invMapPop").hidden = true;
     $("invWizClose").addEventListener("click", closeWizard);
     $("invWizBack").addEventListener("click", () => { if (state.wiz && state.wiz.index > 0) { state.wiz.index -= 1; renderStep(); countPreview(); } });
     $("invWizNext").addEventListener("click", wizardNext);

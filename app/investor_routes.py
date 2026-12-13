@@ -256,8 +256,10 @@ def questionnaire_definition(request: Request):
         version = questionnaire.current_version(db)
         if version is None:
             raise HTTPException(409, "الاستبيان غير متاح حالياً.")
-        _, values = questionnaire.latest_answers(db, account.id)
-        return {"definition": questionnaire.definition_payload(db, version), "answers": values}
+        _, values, stale = questionnaire.usable_answers(db, account.id)
+        # Retired answers are not sent back: the wizard asks again on those questions.
+        return {"definition": questionnaire.definition_payload(db, version), "answers": values,
+                "stale": sorted(stale)}
 
 
 @router.put("/api/investor/answers")

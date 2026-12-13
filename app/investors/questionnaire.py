@@ -147,7 +147,7 @@ def validate_answers(db, version, answers: dict) -> list[dict]:
             raise HTTPException(422, f"اختر خياراً واحداً: {question.label_ar}")
         for key in dict.fromkeys(values):
             if key not in allowed:
-                raise HTTPException(422, f"خيار غير صالح في: {question.label_ar}")
+                raise HTTPException(422, f"{STALE_MESSAGE} ({question.label_ar})")
             rows.append({"question_key": question.question_key, "option_key": key, "free_text": None,
                          "label_snapshot": allowed[key]})
     return rows
@@ -455,3 +455,134 @@ def publish_town_locations(db, actor_user_id, note: str = "المدن على ا�
     db.flush()
     check_matching_intact(db, new)
     return {"status": "published", "version_no": new.version_no, "from_version": source.version_no}
+
+
+# ---- Stale answers (2026-12-13) ----
+# An investor's answer is stored with the version they answered under. When the editor later deactivates that option,
+# the answer is stale: the wizard and the chips do not send it back, saving rejects it with a clear message, and
+# matching treats it as "no answer" for that criterion. Nothing is deleted by reading.
+STALE_MESSAGE = "هذا الخيار لم يعد متاحاً، يرجى الاختيار من جديد"
+
+
+def stale_picks(db, version, values: dict) -> dict:
+    """{question_key: [picked keys]} for choice answers that are no longer active options of `version`.
+    A question removed from the version makes all of its picks stale."""
+    questions, options = questions_of(db, version.id)
+    by_key = {q.question_key: q for q in questions}
+    stale = {}
+    for key, picks in values.items():
+        question = by_key.get(key)
+        if question is not None and question.kind == INFO:
+            continue
+        if question is None:
+            gone = list(picks)
+        else:
+            active = {o.option_key for o in options[question.id]}
+            gone = [p for p in picks if p not in active]
+        if gone:
+            stale[key] = gone
+    return stale
+
+
+def usable_answers(db, investor_id: int):
+    """(current version, answers still valid in it, stale picks). Matching and the wizard use the first two only."""
+    current = current_version(db)
+    version, values = latest_answers(db, investor_id)
+    if current is None or version is None:
+        return current, values, {}
+    stale = stale_picks(db, current, values)
+    kept = {}
+    for key, picks in values.items():
+        left = [p for p in picks if p not in set(stale.get(key, []))]
+        if left:
+            kept[key] = left
+    return current, kept, stale
+
+
+def _choice_maps(db, version_id: int) -> dict:
+    """{(question_key, option_key): maps_to} for every choice option of one version, active or not."""
+    out = {}
+    for question in db.scalars(select(QuestionnaireQuestion).where(QuestionnaireQuestion.version_id == version_id)).all():
+        for option in db.scalars(select(QuestionnaireOption).where(QuestionnaireOption.question_id == question.id)).all():
+            out[(question.question_key, option.option_key)] = option.maps_to
+    return out
+
+
+def remap_work(db) -> tuple[dict, list[dict]]:
+    """The remap plan, read only. Returns (report, work). `work` holds the rows the apply step writes.
+
+    An investor is moved only when one of their answers is stale in the current version. Each stale pick is mapped to
+    the current option that offers the same place or value (same maps_to, same question); a pick with no exact
+    equivalent is dropped and logged. Every other answer of that investor is copied unchanged."""
+    current = current_version(db)
+    report = {"current_version_no": current.version_no if current else None, "investors_checked": 0,
+              "investors_to_move": 0, "answers_copied": 0, "answers_remapped": 0, "answers_dropped": 0}
+    if current is None:
+        report["status"] = "no_version"
+        return report, []
+    questions, options = questions_of(db, current.id)
+    current_targets: dict = {}
+    for question in questions:
+        if question.kind != MATCHING:
+            continue
+        current_targets[question.question_key] = {o.maps_to: o.option_key for o in options[question.id] if o.maps_to}
+    labels = {(q.question_key, o.option_key): o.label_ar for q in questions for o in options[q.id]}
+    investor_ids = sorted({row for row in db.scalars(select(InvestorProfileAnswer.investor_id).distinct()).all()})
+    work = []
+    for investor_id in investor_ids:
+        report["investors_checked"] += 1
+        latest_id = db.scalar(select(func.max(InvestorProfileAnswer.version_id)).where(
+            InvestorProfileAnswer.investor_id == investor_id))
+        if latest_id == current.id:
+            continue
+        rows = db.scalars(select(InvestorProfileAnswer).where(
+            InvestorProfileAnswer.investor_id == investor_id, InvestorProfileAnswer.version_id == latest_id)
+            .order_by(InvestorProfileAnswer.id)).all()
+        values: dict = {}
+        for row in rows:
+            if row.option_key is not None:
+                values.setdefault(row.question_key, []).append(row.option_key)
+        stale = stale_picks(db, current, values)
+        if not stale:
+            continue
+        legacy = _choice_maps(db, latest_id)
+        copies, remapped, dropped = [], [], []
+        for row in rows:
+            if row.option_key is None or row.option_key not in stale.get(row.question_key, []):
+                copies.append({"question_key": row.question_key, "option_key": row.option_key,
+                               "free_text": row.free_text, "label_snapshot": row.label_snapshot,
+                               "answered_at": row.answered_at})
+                continue
+            target = None
+            maps_to = legacy.get((row.question_key, row.option_key))
+            if maps_to:
+                target = current_targets.get(row.question_key, {}).get(maps_to)
+            if target is None:
+                dropped.append({"question_key": row.question_key, "option_key": row.option_key})
+                continue
+            remapped.append({"question_key": row.question_key, "from": row.option_key, "to": target})
+            copies.append({"question_key": row.question_key, "option_key": target, "free_text": None,
+                           "label_snapshot": labels[(row.question_key, target)], "answered_at": row.answered_at})
+        work.append({"investor_id": investor_id, "from_version_id": latest_id, "copies": copies,
+                     "remapped": remapped, "dropped": dropped})
+        report["investors_to_move"] += 1
+        report["answers_copied"] += len(copies)
+        report["answers_remapped"] += len(remapped)
+        report["answers_dropped"] += len(dropped)
+    report["status"] = "would_move" if work else "nothing_to_do"
+    report["investors"] = [{"investor_id": w["investor_id"], "remapped": w["remapped"], "dropped": w["dropped"]}
+                           for w in work]
+    return report, work
+
+
+def remap_apply(db, actor_user_id: int | None, work: list[dict], current_version_id: int) -> int:
+    """Write the planned copies into the current version and audit each investor once. Returns investors moved."""
+    from ..security import audit
+    for item in work:
+        for row in item["copies"]:
+            db.add(InvestorProfileAnswer(investor_id=item["investor_id"], version_id=current_version_id, **row))
+        audit(db, "INVESTOR_ANSWERS_REMAPPED", actor_user_id, "investor_accounts", str(item["investor_id"]),
+              metadata={"from_version_id": item["from_version_id"], "to_version_id": current_version_id,
+                        "remapped": item["remapped"], "dropped": item["dropped"]})
+    db.flush()
+    return len(work)

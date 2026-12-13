@@ -9,7 +9,7 @@
   const KM_PER_DEG_LAT = 110.574;
   const KM_PER_DEG_LON = 111.320;
   const PITCH = 58 * Math.PI / 180;      // camera tilt (radians): 0 = top-down
-  const CAMERA_D = 1000;                 // eye distance in km units for the Al-Ahsa view (about 130 km across)
+  const CAMERA_D = 1000;                 // eye distance in km units for the Al-Ahsa (oasis) framing; not a measure of the governorate outline
   const NATION_CAMERA_D = 9000;          // eye distance for the kingdom (about 2,100 km across): keeps the perspective mild
   const MIN_PX = 44;                     // collision rule: two cluster centres are at least MIN_PX apart on screen
   const CLUSTER_PX = 70;// cluster radius on screen: calm first Al-Ahsa level (10-25 pillars), finer on each click
@@ -1120,6 +1120,8 @@ const reducedMotion = () => !!(global.matchMedia && global.matchMedia("(prefers-
     entity: ENTITY,
     palette: PALETTE,
     selfTest,
-    core: { robustBounds, fitScale, projector, clusterItems, topLocation, kmForPx, MIN_PX, LEVEL_FACTOR, MAX_ZOOM_FACTOR, PITCH },
+    // Shared with the investor map (app/static/investor-map.js): the same projection, plane and clustering rules.
+    core: { robustBounds, fitScale, projector, clusterItems, topLocation, kmForPx, planeOfBoundary, MIN_PX, LEVEL_FACTOR,
+      MAX_ZOOM_FACTOR, PITCH, CAMERA_D, PLANE_ORIGIN, KM_PER_DEG_LAT, KM_PER_DEG_LON },
   };
 })(window);

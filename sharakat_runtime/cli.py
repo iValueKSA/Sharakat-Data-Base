@@ -374,19 +374,30 @@ def cmd_restart(args) -> int:
 
 
 def cmd_status(args) -> int:
+    """Live status: the supervisor's state file, plus real probes (PostgreSQL, Redis, API readiness).
+
+    Any disagreement between the state file and the probes is listed. An API that answers but cannot reach its
+    database opens one CRITICAL alert (deduplicated; resolved on recovery). See sharakat_runtime/health.py.
+    """
+    from . import health
     layout = resolve_layout()
     state = _read_state(layout)
     running = _supervisor_running(layout)
-    ready = None
     settings = None
     try:
         settings = load(layout)
-        with local_open(settings, "/health/ready", timeout=5) as response:
-            ready = json.loads(response.read().decode("utf-8"))
-    except Exception:   # noqa: BLE001
-        pass
+    except Exception:   # noqa: BLE001 - the probes below report what is missing
+        settings = None
+    if settings is None:
+        report = {"probes": {}, "mismatches": ["settings could not be read; no probe was run"]}
+        events = []
+    else:
+        report = health.collect(settings, state)
+        events = health.update_alerts(layout, report["probes"])
+    alerts = health.open_alerts(layout)
     if args.json:
-        print(json.dumps({"supervisor_running": running, "state": state, "ready": ready}, indent=2, ensure_ascii=False))
+        print(json.dumps({"supervisor_running": running, "state": state, **report, "alerts": alerts,
+                          "alert_events": events}, indent=2, ensure_ascii=False))
         return 0 if running else 3
     say(f"Platform: {'RUNNING' if running else 'STOPPED'} ({state.get('status', 'unknown')}; "
         f"{state.get('mode', 'default')} mode)")
@@ -396,8 +407,20 @@ def cmd_status(args) -> int:
         say(f"  {name:<11} {value}")
     if state.get("message"):
         say(f"  note: {state['message']}")
-    if ready:
-        say(f"  health/ready: {ready}")
+    for name, probe in report["probes"].items():
+        if name == "api":
+            verdict = "ready" if probe["ok"] else ("answered, not ready" if probe["responded"] else "no answer")
+            checks = probe.get("checks") or {}
+            extra = f" ({', '.join(f'{k}: {v}' for k, v in checks.items())})" if checks else ""
+            say(f"  probe api   {verdict}: {probe['detail']}{extra}")
+        else:
+            say(f"  probe {name:<7} {'ok' if probe['ok'] else 'FAILED'}: {probe['detail']}")
+    for item in report["mismatches"]:
+        say(f"  MISMATCH: {item}")
+    for key, alert in alerts.items():
+        say(f"  {alert.get('severity', 'ALERT')} ({key}) open since {alert.get('since')}: {alert.get('text')}")
+    for event in events:
+        say(f"  alert {event['event']}: {event['alert']} at {event['time']}")
     say(f"  logs: {layout.logs_dir}")
     return 0 if running else 3
 

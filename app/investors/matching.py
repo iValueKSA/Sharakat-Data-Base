@@ -14,7 +14,7 @@ from ..availability import available_condition
 from ..models import Opportunity
 from ..standardization import SECTOR_CHOICE_LABELS
 from ..status_lifecycle import local_today
-from .questionnaire import current_version, latest_answers, option_targets
+from .questionnaire import current_version, latest_answers, option_targets, usable_answers
 from .sector_families import family_choice
 from .settings import DEFAULT_TIERS, location_radius_km
 from .towns import ANY_LOCATION, DEFAULT_RADIUS_KM, TOWN_CENTRES, nearest_chosen_town
@@ -120,7 +120,9 @@ def score_opportunity(opportunity, profile: dict, today: date, thresholds: dict 
     # 4. location: by the opportunity's own coordinates when the investor chose towns (see towns.py)
     location = profile["location"]
     city = (opportunity.city or "").strip()
-    if location == ANY_LOCATION:
+    if location is None:
+        pass  # no usable answer for this criterion (e.g. the option was retired): no points, no filter
+    elif location == ANY_LOCATION:
         score += 10  # "لا فرق": the investor's preference, the same for every opportunity
     elif isinstance(location, list):
         if opportunity.latitude is None or opportunity.longitude is None:
@@ -187,7 +189,10 @@ def profile_from_answers(db, answers_version, values: dict) -> dict | None:
     sectors = set(mapped("sectors"))
     places = [p for p in mapped("location") if p]
     # Towns (list) when the investor picked any; "*" for no preference; a single legacy city name otherwise.
-    if not places or ANY_LOCATION in places:
+    # No usable location answer at all is "no answer" (None), not "no preference".
+    if not places:
+        location = None
+    elif ANY_LOCATION in places:
         location = ANY_LOCATION
     elif all(p in TOWN_CENTRES for p in places):
         location = sorted(set(places))
@@ -245,7 +250,7 @@ def match_investor(db, investor_id: int, *, today: date | None = None, limit: in
                    thresholds: dict | None = None) -> dict:
     today = today or local_today()
     thresholds = thresholds or DEFAULT_TIERS
-    version, values = latest_answers(db, investor_id)
+    version, values, _stale = usable_answers(db, investor_id)
     profile = profile_from_answers(db, version, values)
     if profile is None:
         return {"complete": False, "disclaimer": DISCLAIMER, "items": [],

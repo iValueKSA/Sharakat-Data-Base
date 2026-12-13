@@ -10,10 +10,10 @@ from ..availability import available_condition
 from ..models import InvestorAccount, Opportunity
 from ..standardization import SECTOR_CHOICE_LABELS
 from ..status_lifecycle import local_today
-from .matching import _deadline
-from .questionnaire import current_version, latest_answers, option_targets
+from .matching import _deadline, in_interest, profile_from_answers
+from .questionnaire import current_version, option_targets, usable_answers
 from .settings import MIN_CELL, DEFAULT_TIERS
-from .tiers import kind_of, tier_of
+from .tiers import budget_eligible, kind_of, tier_of
 
 BUDGET_LABEL = {"under_500k": "أقل من 500 ألف", "500k_5m": "500 ألف – 5 مليون", "5m_50m": "5 – 50 مليون",
                 "over_50m": "أكثر من 50 مليون"}
@@ -24,6 +24,50 @@ def _masked(count: int):
     return count if count >= MIN_CELL else f"أقل من {MIN_CELL}"
 
 
+KIND_OF_KEY = {"short_rent": "rental", "long_investment": "investment"}
+
+
+def _interest_gaps(db, accounts, supply_rows, thresholds: dict, version) -> list[dict]:
+    """Each sector x opportunity type x budget band that investors chose, with the number of investors (masked
+    under MIN_CELL) and the available opportunities that fit it. Cells with 0 or few opportunities are flagged.
+    Opportunities are counted exactly: they are inventory, not personal data."""
+    cells: dict[tuple, set] = {}
+    for account in accounts:
+        answered_version, values, _stale = usable_answers(db, account.id)
+        if answered_version is None or version is None:
+            continue
+        profile = profile_from_answers(db, answered_version, values)
+        if profile is None:
+            continue
+        kinds = ["short_rent", "long_investment"] if profile["kind"] == "both" else [profile["kind"]]
+        for sector in profile["sectors"]:
+            if sector == "أخرى":
+                continue  # "أخرى" names no sector, so it has no inventory to compare with
+            for kind in kinds:
+                cells.setdefault((sector, kind, profile["budget"]), set()).add(account.id)
+    fitted = []
+    for (sector, kind, budget), investors in cells.items():
+        available = 0
+        for opportunity in supply_rows:
+            opp_kind = kind_of(opportunity.opportunity_type)
+            if opp_kind is None or opp_kind != KIND_OF_KEY[kind]:
+                continue
+            if not in_interest(opportunity.sector, {"sectors": {sector}}):
+                continue
+            tier = tier_of(opportunity.opportunity_type, opportunity.land_area_sqm, thresholds)
+            if budget_eligible(budget, opp_kind, tier):
+                available += 1
+        flag = "none" if available == 0 else ("few" if available < MIN_CELL else None)
+        fitted.append((flag, len(investors), {"sector": sector, "kind": KIND_LABEL[kind],
+                                              "budget": BUDGET_LABEL[budget], "investors": _masked(len(investors)),
+                                              "available": available,
+                                              "flag": flag and ("لا توجد فرص متاحة" if flag == "none"
+                                                                 else f"فرص قليلة (أقل من {MIN_CELL})")}))
+    order = {"none": 0, "few": 1, None: 2}
+    fitted.sort(key=lambda item: (order[item[0]], -item[1], item[2]["sector"]))
+    return [row for _flag, _n, row in fitted]
+
+
 def demand_summary(db, *, today: date | None = None, thresholds: dict | None = None) -> dict:
     today = today or local_today()
     thresholds = thresholds or DEFAULT_TIERS
@@ -32,7 +76,7 @@ def demand_summary(db, *, today: date | None = None, thresholds: dict | None = N
     sectors, budgets, kinds, cities = Counter(), Counter(), Counter(), Counter()
     investors_with_profile = 0
     for account in accounts:
-        answered_version, values = latest_answers(db, account.id)
+        answered_version, values, _stale = usable_answers(db, account.id)
         if answered_version is None or version is None:
             continue
         targets = option_targets(db, answered_version.id)
@@ -69,5 +113,6 @@ def demand_summary(db, *, today: date | None = None, thresholds: dict | None = N
         "by_city": [{"city": c, "investors": _masked(cities.get(c, 0)), "available": supply_city.get(c, 0)}
                     for c in ("الأحساء", "العقير", "العمران", "سلوى")],
         "supply_by_tier": dict(supply_tier),
+        "interest_gaps": _interest_gaps(db, accounts, supply_rows, thresholds, version),
         "note": "أرقام تجميعية. الخانات التي فيها أقل من خمسة مستثمرين مُخفاة. التطابق استرشادي.",
     }

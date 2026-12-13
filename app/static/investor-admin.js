@@ -141,7 +141,10 @@
         ${table("الطلب حسب القطاع", d.by_sector, "sector", ["القطاع", "مستثمرون مهتمون", "فرص متاحة"])}
         ${table("الطلب حسب الميزانية", d.by_budget, "budget", ["الميزانية", "مستثمرون"])}
         ${table("الطلب حسب نوع الفرصة", d.by_kind, "kind", ["نوع الفرصة", "مستثمرون"])}
-        ${table("الطلب حسب المدينة", d.by_city, "city", ["المدينة", "مستثمرون", "فرص متاحة"])}`;
+        ${table("الطلب حسب المدينة", d.by_city, "city", ["المدينة", "مستثمرون", "فرص متاحة"])}
+        <h3>اهتمامات بلا فرص</h3>
+        <p class="investor-status">كل قطاع مع نوع الفرصة والميزانية التي اختارها المستثمرون، وعدد الفرص المتاحة التي تطابقها. الخانات المميزة بلون تحتاج متابعة.</p>
+        <table class="investor-table"><thead><tr><th>القطاع</th><th>نوع الفرصة</th><th>الميزانية</th><th>مستثمرون</th><th>فرص متاحة</th><th>الملاحظة</th></tr></thead><tbody>${(d.interest_gaps || []).map(r => `<tr class="${r.flag ? "gap-flag" : ""}"><td>${esc(r.sector)}</td><td>${esc(r.kind)}</td><td>${esc(r.budget)}</td><td>${esc(r.investors)}</td><td>${esc(r.available)}</td><td>${esc(r.flag || "")}</td></tr>`).join("") || '<tr><td colspan="6">لا توجد اهتمامات مسجلة بعد.</td></tr>'}</tbody></table>`;
     } catch (error) { host.textContent = error.message; }
   }
 
