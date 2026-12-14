@@ -14,6 +14,15 @@ def test_mwan_context_keeps_strict_tls_and_loads_only_pinned_source_issuer():
     assert len(context.get_ca_certs()) > len(ssl.create_default_context().get_ca_certs())
 
 
+def test_ahda_uses_the_same_pinned_digicert_intermediate_as_mwan():
+    context = create_source_ssl_context("ahda")
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname is True
+    assert context.verify_flags & ssl.VERIFY_X509_PARTIAL_CHAIN
+    subjects = {dict(item[0] for item in cert["subject"]).get("commonName") for cert in context.get_ca_certs()}
+    assert "DigiCert Global G2 TLS RSA SHA256 2020 CA1" in subjects
+
+
 def test_non_mwan_sources_keep_the_default_strict_trust_configuration():
     context = create_source_ssl_context("ncp")
     default = ssl.create_default_context()
@@ -37,7 +46,7 @@ def test_mwan_configured_endpoints_remain_official_https_hosts():
 
 def test_kfu_and_rcjy_trust_the_mozilla_root_bundle_with_strict_verification():
     import certifi
-    for source_key in ("kfu", "rcjy-investment-opportunities"):
+    for source_key in ("kfu", "rcjy-investment-opportunities", "zatca-elan"):
         context = create_source_ssl_context(source_key)
         assert context.verify_mode == ssl.CERT_REQUIRED
         assert context.check_hostname is True
