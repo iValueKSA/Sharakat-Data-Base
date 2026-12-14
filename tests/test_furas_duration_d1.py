@@ -206,6 +206,14 @@ def test_command_refuses_while_a_sync_is_running():
 
 
 # ------------------------------------------------------------------ public API and exports
+def _analyst(factory):
+    with factory.begin() as db:
+        user = User(email="analyst@example.test", display_name="analyst", role="analyst", password_hash="fixture",
+                    is_active=True, created_at=NOW)
+        db.add(user); db.flush()
+        return {security.SESSION_COOKIE: security.new_session(db, user)}
+
+
 def _viewer(factory):
     with factory.begin() as db:
         user = User(email="viewer@example.test", display_name="viewer", role="viewer", password_hash="fixture",
@@ -234,7 +242,7 @@ def test_api_and_exports_show_months_or_unknown_and_no_rental_number(monkeypatch
         assert detail["duration_text"] == UNKNOWN_DURATION_LABEL and number not in json.dumps(detail, ensure_ascii=False)
     assert items[ids["inv_conflicting_master"]["master"]]["duration_text"] == "20 سنة"
 
-    csv_text = client.get("/api/export.csv", cookies=cookies).text
+    csv_text = client.get("/api/export.csv", cookies=_analyst(factory)).text
     assert "300 شهر" in csv_text and "36 شهر" in csv_text and csv_text.count(UNKNOWN_DURATION_LABEL) == 3
     assert "366" not in csv_text and "181" not in csv_text and "25.0" not in csv_text
 
@@ -247,3 +255,5 @@ def test_api_and_exports_show_months_or_unknown_and_no_rental_number(monkeypatch
     values = [row[column] for row in rows[header_row + 1:] if row[column] is not None]
     assert sorted(values) == sorted(["300 شهر", "36 شهر", "20 سنة"] + [UNKNOWN_DURATION_LABEL] * 3)
     client.close()
+
+pytestmark = pytest.mark.usefixtures("staff_analytics")  # staff analytics view; see tests/conftest.py

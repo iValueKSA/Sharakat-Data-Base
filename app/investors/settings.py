@@ -7,6 +7,9 @@ import tempfile
 from pathlib import Path
 
 ENV_FLAG = "INVESTOR_REGISTRATION_ENABLED"
+ENV_ACTIVATION = "INVESTOR_ACCOUNT_ACTIVATION"
+ACTIVATION_MODES = ("email", "admin_approval", "email_and_approval")
+DEFAULT_ACTIVATION = "email"
 ENV_OUTBOX = "INVESTOR_OUTBOX_DIR"
 SETTING_TIERS = "investor_size_thresholds"
 SETTING_RADIUS = "investor_location_radius_km"
@@ -20,6 +23,7 @@ DEFAULT_TIERS = {
 VERIFY_HOURS = 24
 SESSION_HOURS = 8
 UNVERIFIED_PURGE_DAYS = 7
+APPROVAL_PURGE_DAYS = 30   # PENDING_APPROVAL accounts not decided within this many days are purged (dry-run first)
 INACTIVE_ANONYMISE_MONTHS = 24
 DELETION_GRACE_DAYS = 30
 FORM_MIN_SECONDS = 3
@@ -32,6 +36,15 @@ MIN_CELL = 5  # admin demand dashboard: cells with fewer investors are masked (r
 def registration_enabled() -> bool:
     """Default OFF. Live stays OFF until SMTP is configured (owner decision)."""
     return os.getenv(ENV_FLAG, "false").strip().lower() in ("1", "true", "yes", "on")
+
+
+def activation_mode() -> str:
+    """How new accounts are activated: email (default), admin_approval, or email_and_approval.
+
+    An unknown value falls back to the default (email), which is the stricter of the modes that need no admin.
+    """
+    value = os.getenv(ENV_ACTIVATION, DEFAULT_ACTIVATION).strip().lower()
+    return value if value in ACTIVATION_MODES else DEFAULT_ACTIVATION
 
 
 def environment() -> str:

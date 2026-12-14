@@ -23,7 +23,7 @@ def test_al_ahsa_scoped_sources_are_shown_by_design():
 
 def test_other_sources_are_shown_only_if_they_ever_contributed():
     assert visibility("modon", 0)["visible"] is False
-    assert visibility("nhc", 0)["visible"] is False
+    assert visibility("nhc", 0)["visible"] is True  # scoped by design (2026-12-14, owner)
     assert visibility("ncp", 1)["visible"] is True
     assert visibility("ncp", 0)["visible"] is False
 
@@ -34,7 +34,7 @@ def test_the_visible_set_for_the_current_data_is_as_reported():
                      "modon": 0, "nhc": 0, "pif": 0, "mwan": 0, "waha-development": 0, "taadeen-mining-bids": 0,
                      "rcjy-investment-opportunities": 0, "rcu-investment-opportunities": 0}
     shown = sorted(k for k, n in contributions.items() if visibility(k, n)["visible"])
-    assert shown == ["ahda", "alahsa-opportunities", "furas", "invest-saudi", "kfu", "ncp"]
+    assert shown == ["ahda", "alahsa-opportunities", "furas", "invest-saudi", "kfu", "ncp", "nhc"]
 
 
 def test_hidden_sources_carry_a_reason():
@@ -42,16 +42,18 @@ def test_hidden_sources_carry_a_reason():
         assert visibility(key, 0)["reason"]
 
 
-def test_all_scope_is_admin_only_and_anonymous_gets_401():
+def test_all_scope_is_staff_only_and_anonymous_gets_401():
     from app.main import app
     client = TestClient(app)
-    assert client.get("/api/sources", params={"scope": "all"}).status_code == 401
+    assert client.get("/api/staff/sources", params={"scope": "all"}).status_code == 401
 
 
-def test_unknown_scope_is_rejected():
+def test_unknown_scope_is_rejected(monkeypatch):
+    from app import main
     from app.main import app
+    monkeypatch.setattr(main, "user_for_session", lambda token: {"id": 1, "role": "admin"})
     client = TestClient(app)
-    assert client.get("/api/sources", params={"scope": "everything"}).status_code == 422
+    assert client.get("/api/staff/sources", params={"scope": "everything"}).status_code == 422
 
 
 def test_admin_view_is_renamed_and_the_view_id_is_kept():

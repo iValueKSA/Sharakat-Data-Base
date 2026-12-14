@@ -113,7 +113,7 @@ def test_tile_counts_use_the_same_query_as_their_link():
     # each count is a list total with the same parameters as the link's href
     for key in ("created_after=${weekAgo}", "deadline_after=${today}&deadline_before=${thirtyDays}", "booklet=any"):
         assert key in block, key
-    assert "listTotal(\"\")" in block and "api(\"/api/sources\")" in block
+    assert "listTotal(\"\")" in block and "api(\"/api/staff/sources\")" in block
 
 
 def test_overview_has_at_most_two_charts_and_top_five_sectors_with_percentages():

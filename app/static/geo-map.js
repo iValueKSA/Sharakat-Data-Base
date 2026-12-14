@@ -4,6 +4,12 @@
  * Coordinates are read from the API payload and never changed; the map only places them.
  */
 (function (global) {
+
+  // Overlay colour comes from the --ui-bg-rgb token in ui-theme.css, so a theme change is token-only.
+  function overlayRgb() {
+    const v = getComputedStyle(document.documentElement).getPropertyValue("--ui-bg-rgb").trim();
+    return v || "15, 18, 36";
+  }
   "use strict";
 
   const KM_PER_DEG_LAT = 110.574;
@@ -45,7 +51,7 @@
   const DISTRICT_MARKERS = new Set(["بحي", "حي", "بلده", "ضاحيه", "مخطط", "قريه"]);
   const DISTRICT_STOP = new Set(["رقم", "موقع", "لموقع", "لنشاط", "تاجير", "تأجير", "اقامه", "مساحه", "تجمع", "مخيم", "عربه", "عربات", "دبابات", "الدبابات", "من", "نوع", "بين", "مدخل", "لأغراض", "لاغراض", "لاستخدام", "منطقه", "للنشاط", "تجاري", "سكني", "صناعي", "زراعي", "بيع", "في", "على", "تحت", "و", "الواجهات", "الشواطئ", "الساحات", "الميادين", "العربات", "المتنقلة", "كرفانات", "حناطير", "هوائية", "الاراضي", "الارض", "قطعه", "مجمع", "الخدمات", "المستودعات", "مشروع", "موقع"]);
   const PALETTE = {
-    gold: "#D4B07A", goldSoft: "#E3C98A", teal: "#2FF0E2", tealDeep: "#28E0D6",
+    gold: "#D4B07A", goldSoft: "#E3C98A", investment: "#4A9FD8", teal: "#2FF0E2", tealDeep: "#28E0D6",
     plateTop: "#0E1C29", plateWall: "#15404A", plateDeep: "#09121B", survey: "#5FA9B4", ink: "#0B1420", text: "#EAFDFC",
   };
   const ENTITY = {
@@ -516,7 +522,7 @@ const reducedMotion = () => !!(global.matchMedia && global.matchMedia("(prefers-
           ctx.globalAlpha = 0.95; ctx.lineWidth = width;
           ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo(to.x, to.y); ctx.stroke();
         };
-        if (c.tender > 0) glow(base, c.promo > 0 ? split : top, PALETTE.teal);
+        if (c.tender > 0) glow(base, c.promo > 0 ? split : top, PALETTE.investment);
         if (c.promo > 0) glow(c.tender > 0 ? split : base, top, PALETTE.goldSoft);
         ctx.globalAlpha = 1; ctx.fillStyle = "#F6FFFD";
         ctx.beginPath(); ctx.arc(top.x, top.y, 2.6, 0, Math.PI * 2); ctx.fill();
@@ -543,7 +549,7 @@ const reducedMotion = () => !!(global.matchMedia && global.matchMedia("(prefers-
         const w = pin.name_ar.length * 8 + 16, x0 = p.x - w / 2, y0 = p.y - 28;
         if (boxes.some(o => x0 < o.x1 && x0 + w > o.x0 && y0 < o.y1 && y0 + 18 > o.y0)) return;   // lower priority label hidden
         boxes.push({ x0, x1: x0 + w, y0, y1: y0 + 18 });
-        ctx.globalAlpha = hot ? 0.95 : 0.6; ctx.fillStyle = "rgba(7,14,24,0.72)"; ctx.fillRect(x0, y0, w, 18);
+        ctx.globalAlpha = hot ? 0.95 : 0.6; ctx.fillStyle = `rgba(${overlayRgb()}, 0.72)`; ctx.fillRect(x0, y0, w, 18);
         ctx.fillStyle = hot ? "#FFFFFF" : "rgba(234,253,252,0.8)"; ctx.fillText(pin.name_ar, p.x, y0 + 9);
       });
       ctx.restore();
@@ -618,7 +624,7 @@ const reducedMotion = () => !!(global.matchMedia && global.matchMedia("(prefers-
       const s = Math.min((w - 14) / (b.maxX - b.minX), (h - 14) / (b.maxY - b.minY));
       const map = (x, y) => ({ x: 7 + (x - b.minX) * s, y: h - 7 - (y - b.minY) * s });
       insetCtx.clearRect(0, 0, w, h);
-      insetCtx.fillStyle = "rgba(11,20,32,0.7)"; insetCtx.fillRect(0, 0, w, h);
+      insetCtx.fillStyle = `rgba(${overlayRgb()}, 0.7)`; insetCtx.fillRect(0, 0, w, h);
       insetCtx.beginPath();
       plane.rings.forEach(ring => ring.forEach((p, i) => { const q = map(p.x, p.y); i ? insetCtx.lineTo(q.x, q.y) : insetCtx.moveTo(q.x, q.y); }));
       insetCtx.closePath(); insetCtx.fillStyle = "rgba(212,176,122,0.12)"; insetCtx.fill("evenodd");

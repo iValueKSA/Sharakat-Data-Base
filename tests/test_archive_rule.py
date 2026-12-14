@@ -149,7 +149,7 @@ def test_public_and_viewer_only_see_current_opportunities(archive_db):
         assert titles == set()
         dashboard = client.get("/api/dashboard").json()
         assert dashboard["total"] == len(_expected("current")) and dashboard["count_basis"] == "الفرص المتاحة"
-        data = client.get("/api/data-dashboard").json()
+        data = client.get("/api/data-dashboard", cookies=_cookies(factory, "analyst")).json()
         assert data["global_total"] == data["kpis"]["total"] == len(_expected("current"))
         geo = client.get("/api/data-dashboard/geography")
         assert geo.status_code == 200
@@ -181,11 +181,10 @@ def test_exports_follow_the_current_view(archive_db):
     factory, _ids = archive_db
     analyst = _cookies(factory, "analyst")
     with _client() as client:
-        assert _xlsx_titles(client.get("/api/export.xlsx")) == _expected("current")
-        assert _xlsx_titles(client.get("/api/export.xlsx", params={"archive": "archive"})) == _expected("current")
+        assert client.get("/api/export.xlsx").status_code == 401
         assert _xlsx_titles(client.get("/api/export.xlsx", params={"archive": "archive"}, cookies=analyst)) == _expected("archive")
         assert _xlsx_titles(client.get("/api/export.xlsx", params={"archive": "recent"}, cookies=analyst)) == _expected("recent")
-        csv_text = client.get("/api/export.csv").text          # API-only CSV keeps working, same rule
+        csv_text = client.get("/api/export.csv", cookies=analyst).text          # API-only CSV keeps working, same rule
         assert "passed_31" not in csv_text and "future" in csv_text
 
 

@@ -3,6 +3,12 @@
 // governorate boundary. The pure logic (pillar height, colours, closing flag, top-5 arcs, filters, oasis bounds and
 // label placement) is computed on the server in app/investors/map_view.py and tested there.
 (function (global) {
+
+  // Overlay colour comes from the --ui-bg-rgb token in ui-theme.css, so a theme change is token-only.
+  function overlayRgb() {
+    const v = getComputedStyle(document.documentElement).getPropertyValue("--ui-bg-rgb").trim();
+    return v || "15, 18, 36";
+  }
   "use strict";
 
   const core = global.GeoMap && global.GeoMap.core;
@@ -40,6 +46,7 @@
     const reduce = reducedMotion();
 
     host.innerHTML = `
+      <div class="imap-main">
       <div class="imap-stage" dir="rtl">
         <canvas class="imap-canvas" aria-label="خريطة الفرص في الأحساء. القائمة بجانب الخريطة تعرض الفرص نفسها."></canvas>
         <div class="imap-top">
@@ -60,24 +67,25 @@
           <button type="button" class="imap-tool" data-act="skip">تخطي</button>
           <button type="button" class="imap-tool" data-act="stop">إيقاف</button>
         </div>
-        <details class="imap-legend">
-          <summary>دليل الخريطة</summary>
-          <ul>
-            <li><i class="imap-key" style="background:${COLOUR.high}"></i>مطابقة عالية (ارتفاع العمود حسب نسبة التوافق)</li>
-            <li><i class="imap-key" style="background:${COLOUR.mid}"></i>مطابقة متوسطة</li>
-            <li><i class="imap-key" style="background:${COLOUR.low}"></i>مطابقة منخفضة</li>
-            <li><i class="imap-key" style="background:${COLOUR.fallback}"></i>أقرب الفرص لاهتماماتك (عند عدم وجود مطابقة على الخريطة)</li>
-            <li><i class="imap-key imap-key-pulse" aria-hidden="true"></i>تُغلق خلال 14 يوماً</li>
-            <li><i class="imap-key imap-key-arc" aria-hidden="true"></i>أفضل خمس فرص متصلة بالمدن التي اخترتها، أو بمركز الواحة</li>
-            <li><i class="imap-key imap-key-ring" aria-hidden="true"></i>دائرة مسافة المدينة المختارة</li>
-          </ul>
-          <p class="imap-note">حدود المحافظة من مصدر مرجعي محلي. لا تُحمَّل بلاطات خرائط من أي خدمة خارجية.</p>
-        </details>
         <div class="imap-tip" role="status" hidden></div>
         <aside class="imap-drawer" role="dialog" aria-label="تفاصيل الفرصة" hidden>
           <button type="button" class="imap-drawer-close" aria-label="إغلاق">×</button>
           <div class="imap-drawer-body"></div>
         </aside>
+      </div>
+      <details class="imap-legend">
+        <summary>دليل الخريطة</summary>
+        <ul>
+          <li><i class="imap-key" style="background:${COLOUR.high}"></i>مطابقة عالية (ارتفاع العمود حسب نسبة التوافق)</li>
+          <li><i class="imap-key" style="background:${COLOUR.mid}"></i>مطابقة متوسطة</li>
+          <li><i class="imap-key" style="background:${COLOUR.low}"></i>مطابقة منخفضة</li>
+          <li><i class="imap-key" style="background:${COLOUR.fallback}"></i>أقرب الفرص لاهتماماتك (عند عدم وجود مطابقة على الخريطة)</li>
+          <li><i class="imap-key imap-key-pulse" aria-hidden="true"></i>تُغلق خلال 14 يوماً</li>
+          <li><i class="imap-key imap-key-arc" aria-hidden="true"></i>أفضل خمس فرص متصلة بالمدن التي اخترتها، أو بمركز الواحة</li>
+          <li><i class="imap-key imap-key-ring" aria-hidden="true"></i>دائرة مسافة المدينة المختارة</li>
+        </ul>
+        <p class="imap-note">حدود المحافظة من مصدر مرجعي محلي. لا تُحمَّل بلاطات خرائط من أي خدمة خارجية.</p>
+      </details>
       </div>
       <ol class="imap-list" aria-label="الفرص على الخريطة"></ol>`;
 
@@ -241,13 +249,15 @@
         ctx.fillStyle = label.chosen ? "#D4B07A" : "#9fb3c2";
         ctx.beginPath(); ctx.arc(p.x, p.y, label.chosen ? 4.5 : 3.5, 0, Math.PI * 2); ctx.fill();
         const clash = placed.some(b => bx < b.x1 && b.x0 < bx + w && by < b.y1 && b.y0 < by + LABEL_H);
-        if (clash) return;   // a label that would overlap an already-drawn one is left out (the dot stays)
+        // Chosen towns are always labelled, even when they clash with each other (they are placed first);
+        // any other label that would overlap an already-drawn one is left out and its dot stays.
+        if (clash && !label.chosen) return;
         placed.push({ x0: bx, y0: by, x1: bx + w, y1: by + LABEL_H });
         if (Math.hypot(label.dx + w / 2, label.dy + LABEL_H / 2) > 16) {
           ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(bx + w / 2, by + LABEL_H / 2);
           ctx.strokeStyle = rgba(COLOUR.mid, 0.4); ctx.lineWidth = 1; ctx.stroke();
         }
-        ctx.fillStyle = "rgba(7,10,17,0.8)"; ctx.fillRect(bx, by, w, LABEL_H);
+        ctx.fillStyle = `rgba(${overlayRgb()}, 0.8)`; ctx.fillRect(bx, by, w, LABEL_H);
         ctx.strokeStyle = label.chosen ? rgba(COLOUR.high, 0.9) : rgba(COLOUR.mid, 0.35); ctx.lineWidth = 1; ctx.strokeRect(bx + 0.5, by + 0.5, w - 1, LABEL_H - 1);
         ctx.fillStyle = label.chosen ? "#E3C98A" : "#d9e6ea";
         ctx.fillText(label.name, bx + w / 2, by + LABEL_H / 2 + 0.5);

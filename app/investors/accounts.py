@@ -10,10 +10,10 @@ from sqlalchemy import select
 from ..models import InvestorAccount, InvestorDeletionRequest, InvestorEmailToken
 from ..security import hash_password
 from ..security import audit as audit_event
-from . import mailer, privacy
-from .auth import email_taken, normalize_email, revoke_sessions, utcnow
+from . import approval, mailer, privacy
+from .auth import create_session, email_taken, normalize_email, revoke_sessions, utcnow
 from .security import digest, new_token, password_problem
-from .settings import DELETION_GRACE_DAYS, VERIFY_HOURS
+from .settings import DELETION_GRACE_DAYS, VERIFY_HOURS, activation_mode
 
 NAME_MIN, NAME_MAX = 2, 200
 MOBILE_RE = re.compile(r"^(?:\+?966|0)?5\d{8}$")
@@ -50,7 +50,14 @@ def _issue_verification(db, account: InvestorAccount) -> str:
 
 def register(db, *, name: str, email: str, mobile: str, organization: str | None, password: str,
              privacy_accepted: bool, notifications_accepted: bool) -> dict:
-    """Create a PENDING account and send the verification mail. Duplicate emails get the same answer (no enumeration)."""
+    """Create a pending account. The mode decides the next step:
+
+    email                 PENDING_VERIFICATION, verification mail sent, ACTIVE after the link.
+    admin_approval        PENDING_APPROVAL, no mail, one HIGH alert for the admin.
+    email_and_approval    PENDING_VERIFICATION, mail sent; after the link PENDING_APPROVAL and the alert.
+
+Duplicate emails get the same answer as a new account (no enumeration).
+    """
     email = normalize_email(email)
     name = _name(name)
     mobile = normalize_mobile(mobile)
@@ -59,23 +66,34 @@ def register(db, *, name: str, email: str, mobile: str, organization: str | None
     problem = password_problem(password or "", email)
     if problem:
         raise HTTPException(422, problem)
+    mode = activation_mode()
+    answer = approval.PENDING_MESSAGE if mode == "admin_approval" else GENERIC_ACCEPTED
+    # The same answer for a new and an existing email: the questionnaire flag does not reveal which it was.
     if email_taken(db, email):
-        return {"ok": True, "message": GENERIC_ACCEPTED}
+        return {"ok": True, "message": answer, "questionnaire": mode != "email"}
     notice = privacy.current_notice(db)
+    status = approval.STATUS_PENDING if mode == "admin_approval" else "PENDING_VERIFICATION"
     account = InvestorAccount(email=email, display_name=name, mobile=mobile, organization_name=_organization(organization),
-                              password_hash=hash_password(password), status="PENDING_VERIFICATION", is_active=True,
+                              password_hash=hash_password(password), status=status, is_active=True,
                               created_at=utcnow())
     db.add(account)
     db.flush()
     privacy.record_consent(db, account.id, notice.id if notice else None, privacy.CONSENT_PRIVACY, True)
     privacy.record_consent(db, account.id, notice.id if notice else None, privacy.CONSENT_NOTIFICATIONS,
                            bool(notifications_accepted))
-    token = _issue_verification(db, account)
-    mailer.send_verification(email, name, token)
+    if mode == "admin_approval":
+        approval.open_pending_alert(db, account)
+    else:
+        token = _issue_verification(db, account)
+        mailer.send_verification(email, name, token)
     audit_event(db, "INVESTOR_REGISTERED", None, "investor_account", str(account.id),
-                metadata={"status": "PENDING_VERIFICATION"})
+                metadata={"status": status, "activation": mode})
+    result = {"ok": True, "message": answer, "questionnaire": mode != "email"}
+    if mode != "email":
+        # A draft session for the registration questionnaire only (see auth.registration_account_for_request).
+        result["_session"] = create_session(db, account)
     db.commit()
-    return {"ok": True, "message": GENERIC_ACCEPTED}
+    return result
 
 
 def resend_verification(db, email: str) -> dict:
@@ -98,9 +116,14 @@ def verify(db, token: str) -> InvestorAccount:
     if account is None or account.status not in ("PENDING_VERIFICATION", "ACTIVE"):
         raise HTTPException(400, "رابط التأكيد غير صالح أو منتهي الصلاحية.")
     row.used_at = now
-    account.status = "ACTIVE"
     account.email_verified_at = account.email_verified_at or now
-    audit_event(db, "INVESTOR_EMAIL_VERIFIED", None, "investor_account", str(account.id))
+    if activation_mode() == "email_and_approval" and account.status == "PENDING_VERIFICATION":
+        account.status = approval.STATUS_PENDING     # the mail is confirmed; the admin decides next
+        approval.open_pending_alert(db, account, now=now)
+    elif account.status == "PENDING_VERIFICATION":
+        account.status = "ACTIVE"
+    audit_event(db, "INVESTOR_EMAIL_VERIFIED", None, "investor_account", str(account.id),
+                metadata={"status": account.status})
     db.commit()
     return account
 
@@ -165,6 +188,8 @@ def admin_create(db, actor_user_id: int, *, name: str, email: str, mobile: str, 
 def set_active(db, actor_user_id: int, account: InvestorAccount, active: bool) -> InvestorAccount:
     if account.status in ("DELETED", "DELETION_REQUESTED"):
         raise HTTPException(409, "لا يمكن تغيير حالة حساب طُلب حذفه.")
+    if account.status in ("PENDING_APPROVAL", "REJECTED"):
+        raise HTTPException(409, "هذا الحساب بانتظار قرار الموافقة أو رُفض: استخدم قبول أو رفض من تبويب بانتظار الموافقة.")
     before = {"is_active": account.is_active, "status": account.status}
     account.is_active = bool(active)
     account.status = "ACTIVE" if active and account.email_verified_at else ("DISABLED" if not active else account.status)

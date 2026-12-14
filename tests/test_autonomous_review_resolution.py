@@ -149,8 +149,9 @@ def test_uncertain_duplicate_defaults_to_keep_separate(monkeypatch):
             db.add(candidate); db.commit()
             item = main.review_queue("autonomous-test-token", "duplicate", "OPEN", 1000)[0]
             result = classify_review(db, item)
-            assert result["resolution_class"] == "D_CONSERVATIVE_NOT_DUPLICATE"
-            assert result["action"] == "reject"
+            # An unproven duplicate is held for a person; the resolver never rejects it.
+            assert result["resolution_class"] == "H_HUMAN_REVIEW_HOLD"
+            assert result["action"] == "hold"
     finally:
         engine.dispose()
 

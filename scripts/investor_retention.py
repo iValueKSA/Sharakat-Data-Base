@@ -1,8 +1,9 @@
 """Investor retention: purge unverified accounts, anonymise inactive and deletion-requested accounts. Dry-run by default.
 
 Rules (owner decision 2026-12-10, design section 2.4):
-  PURGE      PENDING_VERIFICATION accounts older than 7 days: the account row is DELETED, and its own answers, sessions,
-             email tokens and consent records go with it (ON DELETE CASCADE). Nothing else is touched.
+  PURGE      PENDING_VERIFICATION accounts older than 7 days, and PENDING_APPROVAL accounts not decided within 30 days:
+             the account row is DELETED, and its own answers, sessions, email tokens and consent records go with it.
+             Its pending-approval alert is resolved (reason "purged"). Nothing else is touched.
   ANONYMISE  ACTIVE accounts with no sign-in for 24 months (or never signed in and created 24 months ago), and
              accounts whose deletion grace period (30 days) has ended: name, mobile and organisation are cleared, the
              email is replaced by a non-routable placeholder, the password hash is removed, the status becomes DELETED,
@@ -28,7 +29,7 @@ if str(ROOT) not in sys.path:
 
 from sqlalchemy import delete, select  # noqa: E402
 
-from app.investors.settings import INACTIVE_ANONYMISE_MONTHS, UNVERIFIED_PURGE_DAYS  # noqa: E402
+from app.investors.settings import APPROVAL_PURGE_DAYS, INACTIVE_ANONYMISE_MONTHS, UNVERIFIED_PURGE_DAYS  # noqa: E402
 from app.models import (InvestorAccount, InvestorConsent, InvestorDeletionRequest, InvestorEmailToken,  # noqa: E402
                         InvestorProfileAnswer, InvestorSession)
 
@@ -39,14 +40,20 @@ def _aware(value):
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
 
 
+PENDING_APPROVAL = "PENDING_APPROVAL"   # = app.investors.approval.STATUS_PENDING (not imported here: it loads the database layer)
+
+
 def select_targets(db, now: datetime) -> dict:
     purge_before = now - timedelta(days=UNVERIFIED_PURGE_DAYS)
+    approval_before = now - timedelta(days=APPROVAL_PURGE_DAYS)
     inactive_before = now - timedelta(days=30 * INACTIVE_ANONYMISE_MONTHS)
     purge, anonymise = [], []
     for account in db.scalars(select(InvestorAccount)).all():
         created = _aware(account.created_at)
         last = _aware(account.last_login_at) or created
         if account.status == "PENDING_VERIFICATION" and created and created < purge_before:
+            purge.append(account.id)
+        elif account.status == PENDING_APPROVAL and created and created < approval_before:
             purge.append(account.id)
         elif account.status == "DELETION_REQUESTED":
             request = db.scalar(select(InvestorDeletionRequest).where(InvestorDeletionRequest.investor_id == account.id,
@@ -97,6 +104,9 @@ def run(*, apply: bool, session_factory=None, now: datetime | None = None) -> di
                     db.execute(delete(model).where(model.investor_id == account_id))
                 account = db.get(InvestorAccount, account_id)
                 if account is not None:
+                    if account.status == PENDING_APPROVAL:
+                        from app.investors import approval  # lazy: only an apply run needs the database layer
+                        approval.resolve_pending_alert(db, account_id, "purged", now=now)
                     db.delete(account)
             report["applied"] = len(targets["purge"]) + len(targets["anonymise"])
             db.commit()

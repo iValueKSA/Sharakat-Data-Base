@@ -741,3 +741,5 @@ def test_approved_engine_versions_match_the_engines_own_constants():
     from app.data_quality import APPROVED_SECTOR_ENGINE_VERSIONS
     from app.sector_classification import ENGINE_VERSION
     assert APPROVED_SECTOR_ENGINE_VERSIONS == {ENGINE_VERSION, CLASSIFIER_VERSION}
+
+pytestmark = pytest.mark.usefixtures("staff_analytics")  # staff analytics view; see tests/conftest.py

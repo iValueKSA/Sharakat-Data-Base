@@ -1,3 +1,4 @@
+import pytest
 from sqlalchemy import true
 from datetime import datetime, timezone
 
@@ -154,3 +155,5 @@ def test_exact_same_source_article_alias_can_merge_duplicate_masters():
         assert candidate.status == "MERGED"
         assert audit.merge_reason
         db.rollback()
+
+pytestmark = pytest.mark.usefixtures("staff_analytics")  # staff analytics view; see tests/conftest.py

@@ -718,6 +718,12 @@ def _safe_record(db,source,raw,counts,owner_alias_registry=None,allow_master_cre
     # match_existing=False is used only by the governed Furas promotion step: rows it
     # selects were already classified (exact evidence only) before this call, so the
     # reference and fuzzy duplicate matching below must not attach them to a Master.
+    # News articles are not opportunities (app/record_class.py): counted as raw, never stored as a master or a record.
+    from .record_class import NEWS_ARTICLE, classify_record
+    if classify_record(source.source_key, raw.url)==NEWS_ARTICLE:
+        counts["raw_count"]=counts.get("raw_count",0)+1
+        counts["news_article_count"]=counts.get("news_article_count",0)+1
+        return None
     identity=None
     if source.source_key=="furas":
         from .geography_flags import flag_enabled

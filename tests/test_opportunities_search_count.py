@@ -73,6 +73,7 @@ def test_opportunity_search_count_uses_filters_and_page_limit(monkeypatch):
         fixture_row = next(row for row in range(7, sheet.max_row + 1) if sheet.cell(row, 1).value == "مستودع صناعي أول")
         assert sheet.cell(fixture_row, 14).value == 1250000.5
         assert sheet.cell(fixture_row, 15).value == "USD"
+        monkeypatch.setattr(main, "requester_sees_internal_detail", lambda: False)  # public projection: no technical source ids
         csv_response = client.get("/api/export.csv")
         assert csv_response.status_code == 200
         csv_rows = list(csv.reader(io.StringIO(csv_response.content.decode("utf-8-sig"))))
@@ -198,6 +199,7 @@ def test_exports_batch_geography_and_source_locations_without_changing_export_va
         assert sheet["J7"].value == "الأحساء"
 
         query_count[0] = 0
+        monkeypatch.setattr(main, "requester_sees_internal_detail", lambda: False)  # public projection: no technical source ids
         csv_response = client.get("/api/export.csv")
         assert csv_response.status_code == 200
         assert query_count[0] < 25
@@ -229,3 +231,5 @@ def test_exports_batch_geography_and_source_locations_without_changing_export_va
     finally:
         client.close()
         engine.dispose()
+
+pytestmark = pytest.mark.usefixtures("staff_analytics")  # staff analytics view; see tests/conftest.py

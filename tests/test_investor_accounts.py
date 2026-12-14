@@ -909,3 +909,13 @@ def test_a_required_info_question_blocks_a_save_without_an_answer(client_and_fac
     accepted = client.put("/api/investor/answers", json={"answers": {**body, "referral": "صديق"}},
                           cookies={iauth.COOKIE: cookie})
     assert accepted.status_code == 200
+
+
+@pytest.mark.parametrize("value, expected", [("false", False), ("0", False), ("no", False), ("", False), ("true", True), ("on", True)])
+def test_status_reports_exactly_what_the_registration_gate_enforces(client_and_factory, monkeypatch, value, expected):
+    """The status field and the POST gate read the same flag, so the page can never show a button the server refuses."""
+    monkeypatch.setenv("INVESTOR_REGISTRATION_ENABLED", value)
+    client, _ = client_and_factory
+    assert client.get("/api/investor/status").json() == {"enabled": expected}
+    refused = _form(client, email=f"gate-{value or 'empty'}@example.test").status_code == 404
+    assert refused is (not expected)

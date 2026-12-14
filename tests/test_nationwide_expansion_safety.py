@@ -939,3 +939,5 @@ def test_geographic_filter_and_selectors_work_while_national_ui_flag_stays_off(m
     assert client.get("/api/export.csv",params={"region_id":"TEST_REGION_01"}).status_code==200
     assert client.get("/api/export.xlsx",params={"region_id":"TEST_REGION_01"}).status_code==200
     assert client.get("/api/opportunities",params={"region_id":"INVALID"}).status_code==422
+
+pytestmark = pytest.mark.usefixtures("staff_analytics")  # staff analytics view; see tests/conftest.py

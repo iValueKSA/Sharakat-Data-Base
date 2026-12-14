@@ -66,7 +66,7 @@
   function icon(name) { return `<svg class="ui-icon" aria-hidden="true"><use href="#ui-icon-${name}"/></svg>`; }
   function notify(text, isError) {
     const box = $("investorNotice");
-    if (!box) { window.alert(text); return; }
+    if (!box) { appAlert(text); return; }
     box.textContent = text; box.hidden = false; box.classList.toggle("is-error", !!isError);
     clearTimeout(notify.timer); notify.timer = setTimeout(() => { box.hidden = true; }, 9000);
   }
@@ -77,18 +77,6 @@
     if (deadline.days_left === 0) return "آخر يوم اليوم";
     return `باقي ${pluralDays(deadline.days_left)}`;
   };
-
-  // ================= header button for visitors (staff header) =================
-  function ensureHeaderButton() {
-    if (!state.enabled || $("investorRegisterBtn")) return;
-    const host = document.querySelector(".top-actions");
-    if (!host) return;
-    const button = document.createElement("button");
-    button.type = "button"; button.id = "investorRegisterBtn"; button.className = "button button-quiet investor-header-button";
-    button.textContent = "إنشاء حساب مستثمر";
-    button.addEventListener("click", () => openRegister());
-    host.insertBefore(button, host.firstChild);
-  }
 
   function openRegister() {
     $("investorRegisterError").textContent = "";
@@ -112,7 +100,13 @@
     try {
       const result = await call("/api/investor/register", { method: "POST", body });
       closeDialog("investorRegisterDialog");
-      notify(result.message || "أُرسل رابط التأكيد إلى بريدك الإلكتروني.");
+      if (result.questionnaire) {
+        // Admin approval (or mail, then approval): the questionnaire comes next, before the decision.
+        notify("أجب على الاستبيان الآن. يمكنك حفظ ما أجبت به وإكماله لاحقاً.");
+        openWizard(null, true);
+      } else {
+        notify(result.message || "أُرسل رابط التأكيد إلى بريدك الإلكتروني.");
+      }
     } catch (error) {
       $("investorRegisterError").textContent = error.message;
     }
@@ -446,7 +440,7 @@
       const remove = event.target.closest("[data-remove]");
       if (remove) {
         const id = Number(remove.dataset.remove);
-        if (!window.confirm("إزالة هذه الفرصة من قائمتك؟ ستبقى الفرصة في المنصة.")) return;
+        if (!await appConfirm("إزالة هذه الفرصة من قائمتك؟ ستبقى الفرصة في المنصة.")) return;
         try { await call(`/api/investor/favourites/${id}`, { method: "DELETE" }); state.selected.delete(id); notify("أُزيلت من قائمتي."); loadSaved(); }
         catch (error) { notify(error.message, true); }
         return;
@@ -533,7 +527,7 @@
   }
 
   async function requestDeletion() {
-    if (!window.confirm("هل تريد طلب حذف حسابك وبياناتك؟ سيتم تنفيذ الحذف بعد 30 يوماً، ولن تتمكن من الدخول خلال هذه المدة.")) return;
+    if (!await appConfirm("هل تريد طلب حذف حسابك وبياناتك؟ سيتم تنفيذ الحذف بعد 30 يوماً، ولن تتمكن من الدخول خلال هذه المدة.")) return;
     try {
       await call("/api/investor/deletion-request", { method: "POST", body: { confirm: true } });
       notify("تم تسجيل طلب الحذف. سيُنفّذ بعد 30 يوماً.");
@@ -583,18 +577,22 @@
     return [...matching, ...info];
   }
 
-  async function openWizard(focusKey) {
+  const DRAFT_SAVED = "حفظنا ما أجبت به. يمكنك إكمال الاستبيان بعد الموافقة على حسابك.";
+  const DRAFT_SUBMITTED = "تم استلام طلبك، وسيتم تفعيل حسابك بعد مراجعته من إدارة المنصة.";
+  const DRAFT_VERIFY_FIRST = "تم استلام طلبك. أكّد بريدك الإلكتروني أولاً عبر الرابط المرسل، ثم تراجع الإدارة طلبك.";
+
+  async function openWizard(focusKey, draft = false) {
     const wizard = $("invWizard");
     wizard.hidden = false;
     $("invWizBody").innerHTML = `<p class="investor-status">جارٍ تحميل الأسئلة…</p>`;
     try {
-      const data = await call("/api/investor/questionnaire");
+      const data = await call(draft ? "/api/investor/registration/questionnaire" : "/api/investor/questionnaire");
       const answers = {};
       Object.entries(data.answers || {}).forEach(([key, value]) => { answers[key] = value; });
       const steps = stepsFrom(data.definition.questions);
       let index = 0;
       if (focusKey) { const found = steps.findIndex(s => s.key === focusKey); if (found >= 0) index = found; }
-      state.wiz = { steps, answers, index, count: null, version: data.definition.version_no, stale: data.stale || [] };
+      state.wiz = { steps, answers, index, count: null, version: data.definition.version_no, stale: data.stale || [], draft };
       renderStep();
       countPreview();
       $("invWizNext").focus();
@@ -606,6 +604,24 @@
   function closeWizard() {
     $("invWizard").hidden = true;
     state.wiz = null;
+  }
+
+  // Closing the wizard during registration keeps the partial answers on the pending account.
+  async function leaveWizard() {
+    const wiz = state.wiz;
+    if (!wiz || !wiz.draft) { closeWizard(); return; }
+    const answers = draftAnswers(wiz);
+    try {
+      await call("/api/investor/registration/answers", { method: "PUT", body: { answers, complete: false } });
+      notify(DRAFT_SAVED);
+    } catch (error) { notify(error.message, true); }
+    closeWizard();
+  }
+
+  function draftAnswers(wiz) {
+    const answers = {};
+    wiz.steps.forEach(s => { if (isAnswered(s, wiz.answers)) answers[s.key] = wiz.answers[s.key]; });
+    return answers;
   }
 
   function isAnswered(step, answers) {
@@ -623,7 +639,7 @@
     $("invWizStep").textContent = `الخطوة ${wiz.index + 1} من ${total}`;
     $("invWizBack").disabled = wiz.index === 0;
     const last = wiz.index === total - 1;
-    $("invWizNext").textContent = last ? "احفظ وعرض فرصي" : "التالي";
+    $("invWizNext").textContent = last ? (wiz.draft ? "احفظ وأرسل الطلب" : "احفظ وعرض فرصي") : "التالي";
     const info = step.kind !== "MATCHING";
     const body = $("invWizBody");
     const helper = info ? "سؤال اختياري يساعدنا على فهمك. لا يدخل في المطابقة." : "";
@@ -739,6 +755,7 @@
     const wiz = state.wiz;
     if (!wiz) return;
     const live = $("invWizCount");
+    if (wiz.draft) { live.textContent = "ستظهر لك الفرص المطابقة بعد اعتماد حسابك."; return; }
     const payload = {};
     wiz.steps.filter(s => s.kind === "MATCHING").forEach(s => {
       const v = wiz.answers[s.key];
@@ -759,9 +776,18 @@
     const err = $("invStepErr");
     if (step.required && !isAnswered(step, wiz.answers)) { if (err) err.textContent = "هذا السؤال مطلوب."; return; }
     if (wiz.index < wiz.steps.length - 1) { wiz.index += 1; renderStep(); countPreview(); return; }
-    const answers = {};
-    wiz.steps.forEach(s => { if (isAnswered(s, wiz.answers)) answers[s.key] = wiz.answers[s.key]; });
+    const answers = draftAnswers(wiz);
     $("invWizNext").disabled = true;
+    if (wiz.draft) {
+      try {
+        const result = await call("/api/investor/registration/answers", { method: "PUT", body: { answers, complete: true } });
+        closeWizard();
+        notify(result.status === "PENDING_VERIFICATION" ? DRAFT_VERIFY_FIRST : DRAFT_SUBMITTED);
+      } catch (error) {
+        if (err) err.textContent = error.message;
+      } finally { $("invWizNext").disabled = false; }
+      return;
+    }
     try {
       await call("/api/investor/answers", { method: "PUT", body: { answers } });
       closeWizard();
@@ -785,13 +811,13 @@
       if (opening) menu.querySelector("button").focus();
     });
     document.addEventListener("click", event => { if (!event.target.closest(".inv-account")) closeMenu(); });
-    document.addEventListener("keydown", event => { if (event.key === "Escape") { closeMenu(); if (state.wiz) closeWizard(); } });
+    document.addEventListener("keydown", event => { if (event.key === "Escape") { closeMenu(); if (state.wiz) leaveWizard(); } });
     document.querySelectorAll("[data-inv-go]").forEach(b => b.addEventListener("click", () => { closeMenu(); showTab(b.dataset.invGo); }));
     document.querySelectorAll("[data-inv-tab]").forEach(b => b.addEventListener("click", () => showTab(b.dataset.invTab)));
     document.querySelectorAll("[data-inv-view]").forEach(b => b.addEventListener("click", () => setView(b.dataset.invView)));
     $("invChips").addEventListener("click", event => { const chip = event.target.closest("[data-chip]"); if (chip) openWizard(chip.dataset.chip); });
     $("invEditProfile").addEventListener("click", () => openWizard());
-    $("invWizClose").addEventListener("click", closeWizard);
+    $("invWizClose").addEventListener("click", leaveWizard);
     $("invWizBack").addEventListener("click", () => { if (state.wiz && state.wiz.index > 0) { state.wiz.index -= 1; renderStep(); countPreview(); } });
     $("invWizNext").addEventListener("click", wizardNext);
     wireCards();
@@ -804,7 +830,14 @@
       const status = await call("/api/investor/status");
       state.enabled = !!status.enabled;
     } catch { state.enabled = false; }
-    ensureHeaderButton();
+    // The visitor call to action on the overview follows the same flag as the header button.
+    window.investorRegistrationEnabled = !!state.enabled;
+    window.syncVisitorCta?.();
+    // Visitor menu: the registration item and the teaser call to action follow the same flag.
+    const visitorRegisterItem = document.getElementById("visitorRegisterItem");
+    if (visitorRegisterItem) visitorRegisterItem.addEventListener("click", () => { document.getElementById("accountMenu").hidden = true; openRegister(); });
+    if (visitorRegisterItem) visitorRegisterItem.hidden = !state.enabled;
+    document.getElementById("voTeaserCta")?.addEventListener("click", () => openRegister());
     await handleVerifyLink();
     try {
       const me = await call("/api/investor/me");

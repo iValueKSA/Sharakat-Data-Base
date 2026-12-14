@@ -10,6 +10,7 @@ from sqlalchemy import select
 
 from ..models import InvestorAccount, InvestorSession, User
 from ..security import verify_password
+from . import approval
 from .security import digest, dummy_verify, new_token
 from .settings import SESSION_HOURS, is_protected_environment
 
@@ -69,6 +70,28 @@ def account_for_request(db, request: Request) -> InvestorAccount | None:
     return account
 
 
+REGISTRATION_STATUSES = ("PENDING_VERIFICATION", "PENDING_APPROVAL")
+
+
+def registration_account_for_request(db, request: Request) -> InvestorAccount | None:
+    """The pending investor behind the cookie that registration issued, or None.
+
+    This session opens only the registration questionnaire (/api/investor/registration/...). It does not open the
+    workspace: account_for_request still requires ACTIVE for everything else.
+    """
+    token = request.cookies.get(COOKIE)
+    if not token:
+        return None
+    row = db.scalar(select(InvestorSession).where(InvestorSession.token_hash == digest(token, "session"),
+                                                  InvestorSession.expires_at > utcnow()))
+    if row is None:
+        return None
+    account = db.get(InvestorAccount, row.investor_id)
+    if account is None or not account.is_active or account.status not in REGISTRATION_STATUSES:
+        return None
+    return account
+
+
 def require_investor(db, request: Request) -> InvestorAccount:
     account = account_for_request(db, request)
     if account is None:
@@ -101,6 +124,12 @@ def login_investor(db, account: InvestorAccount | None, password: str, now: date
             account.locked_until = now + timedelta(minutes=15)
         db.commit()
         raise HTTPException(401, INVALID)
+    # The password was right, so these messages reveal nothing a wrong password would not have.
+    if account.status == approval.STATUS_PENDING:
+        raise HTTPException(403, approval.PENDING_LOGIN)
+    if account.status == approval.STATUS_REJECTED:
+        reason = approval.rejection_reason(db, account.id)
+        raise HTTPException(403, f"{approval.REJECTED_LOGIN}. السبب: {reason}" if reason else approval.REJECTED_LOGIN + ".")
     if not account.is_active or account.status in ("DISABLED", "DELETED", "DELETION_REQUESTED"):
         raise HTTPException(401, INVALID)
     if account.status == "PENDING_VERIFICATION":

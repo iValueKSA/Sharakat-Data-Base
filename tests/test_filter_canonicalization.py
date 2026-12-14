@@ -1,3 +1,4 @@
+import pytest
 from datetime import datetime, timezone
 import csv
 import io
@@ -187,3 +188,5 @@ def test_sector_alias_missing_invalid_filter_dashboard_and_export_consistency(mo
         xlsx.close()
     finally:
         client.close();engine.dispose()
+
+pytestmark = pytest.mark.usefixtures("staff_analytics")  # staff analytics view; see tests/conftest.py

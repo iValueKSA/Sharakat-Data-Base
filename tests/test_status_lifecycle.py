@@ -1,3 +1,4 @@
+import pytest
 from sqlalchemy import true
 from datetime import date, datetime, timezone
 
@@ -163,9 +164,11 @@ def test_status_api_dashboard_filters_search_pagination_details_and_exports_agre
         assert historical_dashboard["kpis"]["total"]==2 and historical_dashboard["kpis"]["historical"]==2
         drilldown=client.get("/api/data-dashboard",params={"status":status_value}).json()
         assert drilldown["kpis"]["total"]==3
+        monkeypatch.setattr(main, "requester_sees_internal_detail", lambda: False)  # the public detail projection
         detail=client.get(f"/api/opportunities/{ids[0]}").json()
         assert detail["status"]==AVAILABLE and detail["sources"][0]["canonical_status"]==AVAILABLE
         assert "raw_status" not in detail["sources"][0]  # raw source fields are internal (investor projection)
+        monkeypatch.setattr(main, "requester_sees_internal_detail", lambda: True)  # back to the staff view
         csv_result=client.get("/api/export.csv",params={"status":status_value})
         assert csv_result.status_code==200 and len(csv_result.content.decode("utf-8-sig").splitlines())==4
         xlsx_result=client.get("/api/export.xlsx",params={"status":status_value})
@@ -179,3 +182,5 @@ def test_status_api_dashboard_filters_search_pagination_details_and_exports_agre
         assert len(rows)==3 and all(row[status_column]==AVAILABLE for row in rows)
     finally:
         client.close();engine.dispose()
+
+pytestmark = pytest.mark.usefixtures("staff_analytics")  # staff analytics view; see tests/conftest.py

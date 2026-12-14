@@ -91,3 +91,5 @@ def test_every_public_surface_reports_the_same_available_total(db):
 def test_unknown_review_list_is_admin_only(db):
     with TestClient(main.app) as client:
         assert client.get("/api/admin/unknown-status-masters").status_code == 401
+
+pytestmark = pytest.mark.usefixtures("staff_analytics")  # staff analytics view; see tests/conftest.py

@@ -1,3 +1,4 @@
+import pytest
 from datetime import datetime, timezone
 from urllib.parse import urlencode
 
@@ -152,3 +153,5 @@ def test_activity_sub_activity_filter_details_and_exports(monkeypatch):
     assert dashboard["option_ids"]["activities"]["غير محدد"] == "activity:missing"
     assert {row["canonical_id"]:row["count"] for row in dashboard["by_activity"]}["activity:sports_recreation"] == 1
     engine.dispose()
+
+pytestmark = pytest.mark.usefixtures("staff_analytics")  # staff analytics view; see tests/conftest.py

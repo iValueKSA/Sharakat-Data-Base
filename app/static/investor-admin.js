@@ -32,17 +32,87 @@
   const fmtDay = value => value ? String(value).slice(0, 10) : "—";
   const flash = (text, isError) => {
     const box = $("investorNotice");
-    if (!box) { window.alert(text); return; }
+    if (!box) { appAlert(text); return; }
     box.textContent = text; box.hidden = false; box.classList.toggle("is-error", !!isError);
     clearTimeout(flash.timer); flash.timer = setTimeout(() => { box.hidden = true; }, 6000);
   };
 
   window.loadInvestorsPage = function (tab) {
+    if (isAdmin()) loadPendingBadge();
+    if (tab === "pending" && isAdmin()) loadPending();
     if (tab === "database" && isAdmin()) loadList();
     if (tab === "demand") loadDemand();
     if (tab === "questions" && isAdmin()) loadEditor();
     if (tab === "settings" && isAdmin()) loadSettings();
   };
+
+  const STATUS_LABELS = { ACTIVE: "نشط", PENDING_VERIFICATION: "بانتظار التأكيد", PENDING_APPROVAL: "بانتظار الموافقة",
+    REJECTED: "مرفوض", DELETION_REQUESTED: "طلب حذف", DELETED: "محذوف", DISABLED: "معطل" };
+
+  // ================= بانتظار الموافقة =================
+  async function loadPendingBadge() {
+    try {
+      const data = await call("/api/admin/investors/pending?limit=1");
+      const badge = $("invPendingBadge");
+      if (badge) { badge.textContent = String(data.count); badge.hidden = !data.count; }
+    } catch { /* the badge stays hidden when the count cannot be read */ }
+  }
+
+  async function loadPending() {
+    $("invPendingList").textContent = "جارٍ التحميل…";
+    try {
+      const data = await call("/api/admin/investors/pending?limit=200");
+      $("invPendingCount").textContent = `بانتظار القرار: ${data.count}` + (data.count > data.items.length ? ` · تُعرض أول ${data.items.length}` : "");
+      if (!data.items.length) { $("invPendingList").innerHTML = '<p class="investor-status">لا توجد حسابات بانتظار الموافقة.</p>'; return; }
+      $("invPendingList").innerHTML = `<table class="investor-table inv-table"><thead><tr><th><input type="checkbox" id="invPendAll" aria-label="تحديد الكل"></th><th>الاسم</th><th>البريد</th><th>الجوال</th><th>الجهة</th><th>التسجيل</th><th>نوع المستثمر</th><th>الإجابات</th><th></th></tr></thead><tbody>` +
+        data.items.map(item => `<tr data-pend-row="${esc(item.id)}"><td><input type="checkbox" data-pend-check="${esc(item.id)}" aria-label="تحديد ${esc(item.name)}"></td><td>${esc(item.name)}</td><td>${esc(item.email)}${item.email_verified ? "" : ' <span class="inv-unverified">البريد غير مؤكد</span>'}</td><td>${esc(item.mobile)}</td><td>${esc(item.organization || "—")}</td><td>${esc(fmtDay(item.registered_at))}</td><td>${esc(item.investor_type)}</td><td>${pendingAnswersHTML(item)}</td><td class="inv-pend-actions"><button class="button button-gold" type="button" data-pend-approve="${esc(item.id)}">قبول</button> <button class="button button-quiet" type="button" data-pend-reject="${esc(item.id)}">رفض</button></td></tr>`).join("") + "</tbody></table>";
+      $("invPendAll").addEventListener("change", event => $("invPendingList").querySelectorAll("[data-pend-check]").forEach(box => { box.checked = event.target.checked; }));
+      $("invPendingList").querySelectorAll("[data-pend-approve]").forEach(b => b.addEventListener("click", () => decidePending(Number(b.dataset.pendApprove), true)));
+      $("invPendingList").querySelectorAll("[data-pend-reject]").forEach(b => b.addEventListener("click", () => openRejectRow(Number(b.dataset.pendReject))));
+    } catch (error) { $("invPendingList").textContent = error.message; }
+  }
+
+  function pendingAnswersHTML(item) {
+    const progress = item.answers_complete ? "<b>مكتمل</b>"
+      : item.answers_partial ? `<span class="inv-unverified">جزئي: ${esc(item.answers_answered)} من ${esc(item.answers_required)}</span>`
+      : "لم يُجب بعد";
+    const rows = (item.answers_summary || []).map(r => `<div><span class="investor-status">${esc(r.question)}:</span> ${esc(r.answer)}</div>`).join("");
+    return `<div>${progress}</div>${rows}`;
+  }
+
+  function openRejectRow(id) {
+    const row = $("invPendingList").querySelector(`[data-pend-row="${id}"]`);
+    if (!row || row.nextElementSibling && row.nextElementSibling.classList.contains("inv-reject-row")) return;
+    const tr = document.createElement("tr");
+    tr.className = "inv-reject-row";
+    tr.innerHTML = `<td colspan="9"><label>سبب الرفض (اختياري، يراه المستثمر عند الدخول)<input maxlength="500" data-pend-reason></label> <button class="button button-quiet" type="button" data-pend-confirm>تأكيد الرفض</button></td>`;
+    row.after(tr);
+    tr.querySelector("[data-pend-confirm]").addEventListener("click", () => decidePending(id, false, tr.querySelector("[data-pend-reason]").value.trim()));
+  }
+
+  async function decidePending(id, approve, reason = "") {
+    const question = approve ? "قبول هذا الحساب؟ سيستطيع المستثمر الدخول وإجابة الاستبيان." : "رفض هذا الطلب؟";
+    if (!await appConfirm(question)) return;
+    try {
+      await call(`/api/admin/investors/${id}/${approve ? "approve" : "reject"}`, { method: "POST", body: approve ? {} : { reason } });
+      flash(approve ? "تم قبول الحساب" : "تم رفض الطلب");
+      afterDecision();
+    } catch (error) { flash(error.message, true); }
+  }
+
+  async function rejectSelected() {
+    const ids = [...$("invPendingList").querySelectorAll("[data-pend-check]:checked")].map(box => Number(box.dataset.pendCheck));
+    if (!ids.length) { flash("لم تُحدَّد أي طلبات.", true); return; }
+    if (!await appConfirm(`رفض ${ids.length} طلب؟ لا يمكن التراجع عن الرفض من هذه الشاشة.`)) return;
+    try {
+      const result = await call("/api/admin/investors/reject-bulk", { method: "POST", body: { ids, reason: $("invBulkReason").value.trim() } });
+      flash(`تم رفض ${result.rejected.length} طلب${result.skipped.length ? ` · تخطّي ${result.skipped.length} لم يعد بانتظار القرار` : ""}`);
+      $("invBulkReason").value = "";
+      afterDecision();
+    } catch (error) { flash(error.message, true); }
+  }
+
+  function afterDecision() { loadPending(); loadPendingBadge(); }
 
   // ================= قاعدة بيانات المستثمرين =================
   async function loadSectorOptions() {
@@ -77,7 +147,7 @@
       $("invNext").disabled = state.offset + PAGE >= data.total;
       if (!data.items.length) { $("invList").innerHTML = '<p class="investor-status">لا يوجد مستثمرون يطابقون البحث.</p>'; return; }
       $("invList").innerHTML = `<table class="investor-table inv-table"><thead><tr><th>الاسم</th><th>البريد</th><th>الجوال</th><th>الحالة</th><th>التسجيل</th><th>الميزانية</th><th>النوع</th><th></th></tr></thead><tbody>` +
-        data.items.map(item => `<tr><td>${esc(item.name)}</td><td>${esc(item.email)}</td><td>${esc(item.mobile)}</td><td>${esc(item.status)}</td><td>${esc(fmtDay(item.registered_at))}</td><td>${esc(item.budget || "—")}</td><td>${esc(item.investor_type || "—")}</td><td><button class="button button-quiet" type="button" data-inv-open="${esc(item.id)}">عرض</button></td></tr>`).join("") + "</tbody></table>";
+        data.items.map(item => `<tr><td>${esc(item.name)}</td><td>${esc(item.email)}${item.email_verified ? "" : ' <span class="inv-unverified">البريد غير مؤكد</span>'}</td><td>${esc(item.mobile)}</td><td>${esc(STATUS_LABELS[item.status] || item.status)}</td><td>${esc(fmtDay(item.registered_at))}</td><td>${esc(item.budget || "—")}</td><td>${esc(item.investor_type || "—")}</td><td><button class="button button-quiet" type="button" data-inv-open="${esc(item.id)}">عرض</button></td></tr>`).join("") + "</tbody></table>";
       $("invList").querySelectorAll("[data-inv-open]").forEach(b => b.addEventListener("click", () => openProfile(Number(b.dataset.invOpen))));
     } catch (error) { $("invList").textContent = error.message; }
   }
@@ -94,12 +164,13 @@
         ? p.matches.items.slice(0, 10).map(m => `<article class="investor-match"><h3>${esc(m.title)}</h3><p class="investor-meta">${esc(m.sector || "")} · ${esc(m.city || "")} · ${esc(m.opportunity_type || "نوع غير محدد")}</p><p class="investor-why"><b>ليش؟</b> ${esc(m.why)}</p></article>`).join("")
         : `<p class="investor-status">${esc((p.matches && p.matches.message) || "لا توجد فرص مطابقة حالياً.")}</p>`;
       const consents = p.consents.map(c => `<li>${esc(c.type === "PRIVACY" ? "إشعار الخصوصية" : "الإشعارات")}: ${c.granted ? "موافق" : "غير موافق"} · ${esc(fmtDate(c.recorded_at))}</li>`).join("") || "<li>لا توجد سجلات</li>";
-      const action = p.is_active
+      const decided = p.status === "PENDING_APPROVAL" || p.status === "REJECTED";
+      const action = decided ? "" : p.is_active
         ? `<button class="button button-quiet" type="button" data-inv-status="false">تعطيل الحساب</button>`
         : `<button class="button button-gold" type="button" data-inv-status="true">تفعيل الحساب</button>`;
       panel.innerHTML = `
         <div class="inv-profile-head"><div><div class="eyebrow">ملف المستثمر</div><h2>${esc(p.name)}</h2><p class="investor-status">${esc(p.email)} · ${esc(p.mobile)}${p.organization ? " · " + esc(p.organization) : ""}</p></div>${action}</div>
-        <div class="inv-facts"><span>الحالة: <b>${esc(p.status)}</b></span><span>التسجيل: ${esc(fmtDate(p.created_at))}</span><span>التأكيد: ${esc(fmtDate(p.email_verified_at))}</span><span>آخر دخول: ${esc(fmtDate(p.last_login_at))}</span><span>نسخة الإجابات: ${esc(p.answers_version ?? "—")}</span></div>
+        <div class="inv-facts"><span>الحالة: <b>${esc(STATUS_LABELS[p.status] || p.status)}</b></span><span>التسجيل: ${esc(fmtDate(p.created_at))}</span><span>التأكيد: ${esc(fmtDate(p.email_verified_at))}</span><span>آخر دخول: ${esc(fmtDate(p.last_login_at))}</span><span>نسخة الإجابات: ${esc(p.answers_version ?? "—")}</span></div>
         <h3>الإجابات</h3>${answers}
         <h3>الفرص المناسبة (استرشادي)</h3><p class="investor-disclaimer">التطابق استرشادي ولا يمثل قيمة استثمارية رسمية.</p>${matches}
         <h3>الموافقات</h3><ul class="inv-consents">${consents}</ul>
@@ -112,7 +183,7 @@
 
   async function toggleStatus(p, active) {
     const question = active ? `تفعيل حساب ${p.name}؟` : `تعطيل حساب ${p.name}؟ ستُنهى جلساته الحالية ولن يستطيع الدخول حتى يُفعَّل.`;
-    if (!window.confirm(question)) return;
+    if (!await appConfirm(question)) return;
     try {
       await call(`/api/admin/investors/${p.id}/status`, { method: "POST", body: { active } });
       flash(active ? "تم تفعيل الحساب" : "تم تعطيل الحساب");
@@ -269,7 +340,7 @@
     $("qPreviewToggle").addEventListener("click", () => { ed.preview = !ed.preview; renderEditor(); });
     $("qReset").addEventListener("click", () => { ed.draft = toDraft(ed.current); renderEditor(); });
     document.querySelectorAll("[data-q-label]").forEach(el => el.addEventListener("input", () => { draft[+el.dataset.qLabel].label = el.value; }));
-    on("[data-q-type]", el => { const q = draft[+el.dataset.qType]; q.multi = el.value === "multi"; q.answerType = el.value; if (el.value === "text" && q.options.some(o => !o.isNew)) { window.alert("لا يمكن تحويل سؤال له خيارات محفوظة إلى نص حر. أخفِ الخيارات بدلاً من ذلك."); renderEditor(); return; } if (el.value === "text") q.options = []; renderEditor(); });
+    on("[data-q-type]", el => { const q = draft[+el.dataset.qType]; q.multi = el.value === "multi"; q.answerType = el.value; if (el.value === "text" && q.options.some(o => !o.isNew)) { appAlert("لا يمكن تحويل سؤال له خيارات محفوظة إلى نص حر. أخفِ الخيارات بدلاً من ذلك."); renderEditor(); return; } if (el.value === "text") q.options = []; renderEditor(); });
     on("[data-q-required]", el => { draft[+el.dataset.qRequired].required = el.checked; });
     on("[data-q-active]", el => { draft[+el.dataset.qActive].active = el.checked; renderEditor(); });
     on("[data-o-active]", el => { const [i, j] = el.dataset.oActive.split(":").map(Number); draft[i].options[j].active = el.checked; renderEditor(); });
@@ -370,7 +441,7 @@
 
   async function publishNotice() {
     const body = $("noticeBody").value.trim();
-    if (!window.confirm("سيُنشر نص الإشعار كنسخة جديدة. هل تريد المتابعة؟")) return;
+    if (!await appConfirm("سيُنشر نص الإشعار كنسخة جديدة. هل تريد المتابعة؟")) return;
     try {
       const result = await call("/api/admin/privacy-notice", { method: "POST", body: { body, is_placeholder: false } });
       flash(`تم نشر إشعار الخصوصية (النسخة ${result.version_no}).`);
@@ -384,6 +455,9 @@
     $("invExport").addEventListener("click", exportList);
     $("invPrev").addEventListener("click", () => { state.offset = Math.max(0, state.offset - PAGE); loadList(); });
     $("invNext").addEventListener("click", () => { state.offset += PAGE; loadList(); });
+    $("invBulkReject").addEventListener("click", rejectSelected);
+    // The count badge on the tab stays current while an admin is on the page.
+    setInterval(() => { if (isAdmin()) loadPendingBadge(); }, 60000);
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire);

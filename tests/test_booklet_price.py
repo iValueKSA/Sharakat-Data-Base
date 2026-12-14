@@ -273,3 +273,5 @@ def test_rent_is_none_when_the_records_disagree():
 def test_the_rent_shows_no_purchase_wording_and_no_booklet_amount():
     rent = bp.public_rent_for({"rent": Decimal("0.1"), "source_key": "furas"})
     assert rent["unit_stated"] is False and "شراء" not in rent["display"] and "قيمة الكراسة" not in rent["display"]
+
+pytestmark = pytest.mark.usefixtures("staff_analytics")  # staff analytics view; see tests/conftest.py

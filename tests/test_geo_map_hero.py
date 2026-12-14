@@ -188,7 +188,7 @@ def test_title_anchor_sits_at_the_top_centre_of_the_map_and_lines_are_hidden_on_
 def test_title_is_the_single_centred_heading_above_the_map():
     assert INDEX.count('id="map-hero-title"') == 1
     assert ".mh-head { display: grid; gap: 4px; margin-bottom: 4px; justify-items: center; text-align: center; }" in CSS
-    assert "geo-map.js?v=geo-map-17" in INDEX
+    assert "geo-map.js?v=geo-map-19" in INDEX
 
 
 

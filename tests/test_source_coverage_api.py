@@ -118,6 +118,7 @@ def test_source_coverage_api_separates_lifecycle_from_latest_failed_job(monkeypa
         ])
         db.commit()
 
+    monkeypatch.setattr(main, "user_for_session", lambda token: {"id": 1, "role": "admin"})  # staff view for the coverage read
     client = TestClient(main.app)
     try:
         response = client.get("/api/source-coverage")

@@ -26,6 +26,8 @@ SCOPED_BY_DESIGN = {
     "chamber-eastern": "غرفة الشرقية: تُقرأ إعلاناتها وتُصفّى على نطاق الأحساء",
     "sar-railways": "الخطوط الحديدية السعودية: تُقرأ إعلاناتها وتُصفّى على نطاق الأحساء",
     "ncvc-alahsa": "المركز الوطني لتنمية الغطاء النباتي: تُقرأ إعلاناته وتُصفّى على نطاق الأحساء",
+    # 2026-12-14 (owner): NHC is read by its adapter and filtered to the Al-Ahsa scope, like the other national sources.
+    "nhc": "NHC: تُقرأ إعلاناته وتُصفّى على نطاق الأحساء",
 }
 
 

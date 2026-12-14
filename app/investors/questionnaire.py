@@ -125,8 +125,11 @@ def seed_v1(db, actor_user_id: int | None = None):
     return version
 
 
-def validate_answers(db, version, answers: dict) -> list[dict]:
-    """answers: {question_key: option_key | [option_keys] | text}. Returns rows to store, or raises 422."""
+def validate_answers(db, version, answers: dict, *, require_all: bool = True) -> list[dict]:
+    """answers: {question_key: option_key | [option_keys] | text}. Returns rows to store, or raises 422.
+
+    require_all=False is the registration draft: unanswered questions are simply not stored. Picks that are given are
+    still checked against the current options, so a draft can never hold a retired option."""
     questions, options = questions_of(db, version.id)
     rows = []
     for question in questions:
@@ -134,7 +137,7 @@ def validate_answers(db, version, answers: dict) -> list[dict]:
         raw = answers.get(question.question_key)
         if question.kind == INFO:
             if raw in (None, "", []):
-                if question.is_required:
+                if question.is_required and require_all:
                     raise HTTPException(422, f"يرجى الإجابة: {question.label_ar}")
                 continue
             rows.append({"question_key": question.question_key, "option_key": None,
@@ -142,6 +145,8 @@ def validate_answers(db, version, answers: dict) -> list[dict]:
             continue
         values = raw if isinstance(raw, list) else ([] if raw in (None, "") else [raw])
         if not values:
+            if not require_all:
+                continue
             raise HTTPException(422, f"يرجى الإجابة: {question.label_ar}")
         if not question.multi_select and len(values) != 1:
             raise HTTPException(422, f"اختر خياراً واحداً: {question.label_ar}")
@@ -153,9 +158,9 @@ def validate_answers(db, version, answers: dict) -> list[dict]:
     return rows
 
 
-def save_answers(db, investor_id: int, version, answers: dict) -> list[InvestorProfileAnswer]:
+def save_answers(db, investor_id: int, version, answers: dict, *, require_all: bool = True) -> list[InvestorProfileAnswer]:
     """Replace this investor's answers for this version. Earlier versions' answers are left as they were."""
-    rows = validate_answers(db, version, answers)
+    rows = validate_answers(db, version, answers, require_all=require_all)
     db.query(InvestorProfileAnswer).filter(InvestorProfileAnswer.investor_id == investor_id,
                                            InvestorProfileAnswer.version_id == version.id).delete(synchronize_session=False)
     now = datetime.now(timezone.utc)

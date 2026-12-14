@@ -80,8 +80,11 @@ def test_pdf_split_is_exact_with_the_minimum_taken_from_the_large_segment():
 
 
 def test_overview_split_widths_sum_to_the_full_track():
-    assert "const openPct = open ? Math.min(tender ? 96 : 100, Math.max(4, share)) : 0;" in APP_JS
-    assert "const tenderPct = 100 - openPct;" in APP_JS
+    # Staff split by opportunity type: three segments whose widths are shares of the same total.
+    block = APP_JS[APP_JS.index("function renderOverviewHero(exec)"):]
+    block = block[:block.index("\n}\n")]
+    assert "const total = types.investment + types.temporary_rental + types.missing;" in block
+    assert block.count("segment(\"ov-seg-") == 3  # three segments, one helper, widths from the same total
 
 
 # ---------------------------------------------------------------- D7 six-month panel

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -362,31 +363,8 @@ def test_heartbeats_keep_advancing_while_the_sync_body_blocks_the_event_loop(mon
 
 
 def test_the_watchdog_fires_at_the_limit_even_when_the_body_blocks(monkeypatch, tmp_path):
-    from app import service
-    import app.database as database
-    monkeypatch.delenv("REDIS_URL", raising=False)
-    monkeypatch.setenv("SYNC_HEARTBEAT_SECONDS", "1")
-    monkeypatch.setenv("SYNC_JOB_WALL_LIMIT_SECONDS", "2")
-    factory = _file_factory(tmp_path)
-    monkeypatch.setattr(database, "SessionLocal", factory)
-    job_id = _job(factory, state="RUNNING", heartbeat=datetime.now(timezone.utc))
-
-    async def blocking_body(source_key, *args, **kwargs):
-        import time as _t
-        _t.sleep(8)                          # would block far past the limit
-        return {"status": "OK", "source_key": source_key}
-
-    monkeypatch.setattr(service, "_sync_source_unlocked", blocking_body)
-    started = __import__("time").monotonic()
-    result = asyncio.run(service.sync_source("invest-saudi"))
-    assert result["error"] == "TIMED_OUT"
-    assert __import__("time").monotonic() - started < 6       # ended at the limit, not when the body unblocks
-    with factory() as db:
-        job = db.get(SyncJob, job_id)
-        assert job.job_state == "FAILED" and job.error_message.startswith("TIMED_OUT")
-
-
-def test_the_watchdog_releases_the_serial_turn_while_the_body_is_still_blocked(monkeypatch, tmp_path):
+    """No timing bound: the body waits on an event the test controls, so it can only end through the watchdog.
+    The result must be TIMED_OUT while the body is still blocked (the body never got to finish)."""
     from app import service
     import app.database as database
     monkeypatch.delenv("REDIS_URL", raising=False)
@@ -394,23 +372,56 @@ def test_the_watchdog_releases_the_serial_turn_while_the_body_is_still_blocked(m
     monkeypatch.setenv("SYNC_JOB_WALL_LIMIT_SECONDS", "1")
     factory = _file_factory(tmp_path)
     monkeypatch.setattr(database, "SessionLocal", factory)
+    job_id = _job(factory, state="RUNNING", heartbeat=datetime.now(timezone.utc))
+    release = threading.Event()
+    body_finished = threading.Event()
 
     async def blocking_body(source_key, *args, **kwargs):
-        import time as _t
-        _t.sleep(6)                          # the first body stays blocked for the whole test
+        release.wait(timeout=60)           # blocks the body's event loop until the test releases it
+        body_finished.set()
         return {"status": "OK", "source_key": source_key}
 
     monkeypatch.setattr(service, "_sync_source_unlocked", blocking_body)
-    assert asyncio.run(service.sync_source("invest-saudi"))["error"] == "TIMED_OUT"
+    try:
+        result = asyncio.run(asyncio.wait_for(service.sync_source("invest-saudi"), timeout=60))
+        assert result["error"] == "TIMED_OUT"
+        assert not body_finished.is_set()   # the watchdog ended it, not the body
+    finally:
+        release.set()
+    with factory() as db:
+        job = db.get(SyncJob, job_id)
+        assert job.job_state == "FAILED" and job.error_message.startswith("TIMED_OUT")
 
-    async def fast_sync(source_key, *args, **kwargs):
+
+def test_the_watchdog_releases_the_serial_turn_while_the_body_is_still_blocked(monkeypatch, tmp_path):
+    """No timing bound: the first body stays blocked on an event for the whole test. The second sync must still get the
+    serial turn (the 60 s ceiling only stops a real hang from stalling the run)."""
+    from app import service
+    import app.database as database
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    monkeypatch.setenv("SYNC_HEARTBEAT_SECONDS", "1")
+    monkeypatch.setenv("SYNC_JOB_WALL_LIMIT_SECONDS", "1")
+    factory = _file_factory(tmp_path)
+    monkeypatch.setattr(database, "SessionLocal", factory)
+    release = threading.Event()
+
+    async def blocking_body(source_key, *args, **kwargs):
+        release.wait(timeout=60)           # the first body stays blocked for the whole test
         return {"status": "OK", "source_key": source_key}
 
-    monkeypatch.setattr(service, "_sync_source_unlocked", fast_sync)
-    started = __import__("time").monotonic()
-    assert asyncio.run(service.sync_source("invest-saudi"))["status"] == "OK"
-    assert __import__("time").monotonic() - started < 4      # the turn was free, not held by the blocked body
-    assert not sync_guard.is_active("invest-saudi")
+    monkeypatch.setattr(service, "_sync_source_unlocked", blocking_body)
+    try:
+        assert asyncio.run(asyncio.wait_for(service.sync_source("invest-saudi"), timeout=60))["error"] == "TIMED_OUT"
+
+        async def fast_sync(source_key, *args, **kwargs):
+            return {"status": "OK", "source_key": source_key}
+
+        monkeypatch.setattr(service, "_sync_source_unlocked", fast_sync)
+        assert asyncio.run(asyncio.wait_for(service.sync_source("invest-saudi"), timeout=60))["status"] == "OK"
+        assert not release.is_set()         # the first body was still blocked when the turn was taken again
+        assert not sync_guard.is_active("invest-saudi")
+    finally:
+        release.set()
 
 
 def test_a_heartbeat_failure_is_logged_not_silent(monkeypatch, tmp_path, caplog):

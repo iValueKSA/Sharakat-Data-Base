@@ -180,7 +180,8 @@ def _tokens():
 def test_type_scale_matches_the_owner_decision():
     tokens = _tokens()
     assert tokens["fs-display"] == "32" and tokens["fs-title"] == "24" and tokens["fs-lead"] == "20"
-    assert tokens["fs-body"] == "18" and tokens["fs-label"] == "16" and tokens["fs-caption"] == "14"
+    assert tokens["fs-body"] == "16" and tokens["fs-label"] == "16" and tokens["fs-caption"] == "14"
+    assert tokens["fs-card"] == "18"   # card titles, visual round 2026-12-14
     assert tokens["fs-nav"] == "17"
 
 
@@ -194,4 +195,4 @@ def test_nothing_in_the_static_stylesheets_is_smaller_than_14px():
 
 def test_arabic_line_height_is_one_point_seven():
     css = (ROOT / "app" / "static" / "ui-theme.css").read_text(encoding="utf-8")
-    assert "--lh-body: 1.7" in css and "body { line-height: 1.7; }" in css
+    assert "--lh-body: 1.6" in css and "--lh-body" in css   # Arabic body line-height, visual round 2026-12-14

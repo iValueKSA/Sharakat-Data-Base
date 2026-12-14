@@ -343,3 +343,5 @@ def test_sector_apply_uses_the_same_output_rule_and_never_writes_into_docs():
     assert not apply_module.resolve_output_dir(None).is_relative_to(runner.ROOT)
     source = Path(apply_module.__file__).read_text(encoding="utf-8")
     assert "docs/validation" not in source
+
+pytestmark = pytest.mark.usefixtures("staff_analytics")  # staff analytics view; see tests/conftest.py

@@ -16,7 +16,7 @@ from sqlalchemy import func, or_, select
 from .models import (AuditEvent, InvestorAccount, InvestorConsent, InvestorExportAudit, InvestorProfileAnswer,
                      PrivacyNoticeVersion, QuestionnaireVersion, SystemSetting)
 from .security import allow_rate, audit
-from .investors import accounts, auth as iauth, demand, export, matching, privacy, questionnaire, security as isec
+from .investors import accounts, approval, auth as iauth, demand, export, matching, privacy, questionnaire, security as isec
 from .investors.settings import (MIN_CELL, REGISTER_LIMIT_PER_HOUR, SETTING_TIERS, VERIFY_LIMIT_PER_HOUR,
                                  registration_enabled, tier_thresholds, validate_thresholds)
 
@@ -98,6 +98,17 @@ class AdminInvestorPayload(BaseModel):
     consent_confirmed: bool = False
 
 
+class DecisionPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(default="", max_length=approval.REASON_MAX)
+
+
+class BulkRejectPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ids: list[int] = Field(default_factory=list, max_length=approval.BULK_MAX)
+    reason: str = Field(default="", max_length=approval.REASON_MAX)
+
+
 class StatusPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
     active: bool
@@ -164,7 +175,7 @@ def register_token():
 
 
 @router.post("/api/investor/register", status_code=202)
-def register(payload: RegisterPayload, request: Request):
+def register(payload: RegisterPayload, request: Request, response: Response):
     _require_enabled()
     if not allow_rate("investor-register:" + _ip(request), REGISTER_LIMIT_PER_HOUR, 3600):
         raise HTTPException(429, "محاولات كثيرة، حاول لاحقاً.")
@@ -182,7 +193,53 @@ def register(payload: RegisterPayload, request: Request):
                                        notifications_accepted=payload.notifications_accepted)
         except RuntimeError:
             raise HTTPException(503, "خدمة البريد الإلكتروني غير متاحة حالياً. حاول لاحقاً.")
+        draft = result.pop("_session", None)
+        if draft:
+            iauth.set_cookie(response, draft)
         return result
+
+
+class RegistrationAnswersPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    answers: dict = Field(default_factory=dict)
+    complete: bool = False
+
+
+def _registration_account(db, request: Request):
+    _require_enabled()
+    account = iauth.registration_account_for_request(db, request)
+    if account is None:
+        raise HTTPException(401, "يلزم تسجيل الدخول كمستثمر.")
+    return account
+
+
+@router.get("/api/investor/registration/questionnaire")
+def registration_questionnaire(request: Request):
+    """The registration questionnaire for a pending investor (the draft session from registration only)."""
+    with _m().SessionLocal() as db:
+        account = _registration_account(db, request)
+        version = questionnaire.current_version(db)
+        if version is None:
+            raise HTTPException(409, "الاستبيان غير متاح حالياً.")
+        _, values, stale = questionnaire.usable_answers(db, account.id)
+        return {"definition": questionnaire.definition_payload(db, version), "answers": values, "stale": sorted(stale)}
+
+
+@router.put("/api/investor/registration/answers")
+def registration_save_answers(payload: RegistrationAnswersPayload, request: Request):
+    """Saves the draft (complete=false keeps partial answers) or the finished questionnaire (complete=true)."""
+    with _m().SessionLocal() as db:
+        account = _registration_account(db, request)
+        version = questionnaire.current_version(db)
+        if version is None:
+            raise HTTPException(409, "الاستبيان غير متاح حالياً.")
+        questionnaire.save_answers(db, account.id, version, payload.answers, require_all=payload.complete)
+        approval.refresh_alert(db, account)
+        audit(db, "INVESTOR_REGISTRATION_ANSWERS", None, "investor_account", str(account.id),
+              metadata={"version_no": version.version_no, "complete": payload.complete})
+        db.commit()
+        return {"ok": True, "complete": payload.complete, "status": account.status,
+                "summary": approval.answers_summary(db, account.id)}
 
 
 @router.post("/api/investor/resend-verification")
@@ -473,6 +530,7 @@ def admin_list(request: Request, x_admin_token: str | None = Header(default=None
             items.append({"id": account.id, "name": account.display_name, "email": account.email, "mobile": account.mobile,
                           "organization": account.organization_name, "status": account.status,
                           "is_active": account.is_active, "registered_at": _iso(account.created_at),
+                          "email_verified": account.email_verified_at is not None,
                           "budget": (values.get("budget") or [None])[0],
                           "investor_type": (values.get("investor_type") or [None])[0]})
         audit(db, "INVESTOR_LIST_VIEWED", identity.get("id") if identity else None, "investor_account", None,
@@ -480,6 +538,62 @@ def admin_list(request: Request, x_admin_token: str | None = Header(default=None
                                                                          "budget": budget, "investor_type": investor_type}})
         db.commit()
         return {"total": total, "limit": limit, "offset": offset, "items": items}
+
+
+def _pending_view(db, account: InvestorAccount) -> dict:
+    summary = approval.answers_summary(db, account.id)
+    return {"id": account.id, "name": account.display_name, "email": account.email, "mobile": account.mobile,
+            "organization": account.organization_name, "status": account.status,
+            "email_verified": account.email_verified_at is not None,
+            "registered_at": _iso(account.created_at),
+            "investor_type": summary["investor_type"] or approval.investor_type_label(account.organization_name),
+            "answers_summary": summary["items"], "answers_answered": summary["answered"],
+            "answers_required": summary["required"], "answers_complete": summary["complete"],
+            "answers_partial": summary["partial"]}
+
+
+@router.get("/api/admin/investors/pending")
+def admin_pending(x_admin_token: str | None = Header(default=None), limit: int = Query(50, ge=1, le=200),
+                  offset: int = Query(0, ge=0)):
+    identity = _admin(x_admin_token)
+    with _m().SessionLocal() as db:
+        query = select(InvestorAccount).where(InvestorAccount.status == approval.STATUS_PENDING)
+        query = query.order_by(InvestorAccount.created_at.asc(), InvestorAccount.id.asc())
+        rows = db.scalars(query.limit(limit).offset(offset)).all()
+        count = approval.pending_count(db)
+        audit(db, "INVESTOR_PENDING_LIST_VIEWED", identity.get("id") if identity else None, "investor_account", None,
+              metadata={"count": len(rows), "pending_total": count})
+        db.commit()
+        return {"count": count, "limit": limit, "offset": offset, "items": [_pending_view(db, a) for a in rows]}
+
+
+@router.post("/api/admin/investors/reject-bulk")
+def admin_reject_bulk(payload: BulkRejectPayload, x_admin_token: str | None = Header(default=None)):
+    identity = _admin(x_admin_token)
+    with _m().SessionLocal() as db:
+        return approval.reject_bulk(db, identity.get("id") if identity else None, payload.ids, payload.reason)
+
+
+@router.post("/api/admin/investors/{investor_id}/approve")
+def admin_approve(investor_id: int, x_admin_token: str | None = Header(default=None)):
+    identity = _admin(x_admin_token)
+    with _m().SessionLocal() as db:
+        account = db.get(InvestorAccount, investor_id)
+        if account is None:
+            raise HTTPException(404, "المستثمر غير موجود.")
+        approval.approve(db, identity.get("id") if identity else None, account)
+        return {"id": account.id, "status": account.status, "is_active": account.is_active}
+
+
+@router.post("/api/admin/investors/{investor_id}/reject")
+def admin_reject(investor_id: int, payload: DecisionPayload, x_admin_token: str | None = Header(default=None)):
+    identity = _admin(x_admin_token)
+    with _m().SessionLocal() as db:
+        account = db.get(InvestorAccount, investor_id)
+        if account is None:
+            raise HTTPException(404, "المستثمر غير موجود.")
+        approval.reject(db, identity.get("id") if identity else None, account, payload.reason)
+        return {"id": account.id, "status": account.status, "is_active": account.is_active}
 
 
 @router.get("/api/admin/investors/demand")

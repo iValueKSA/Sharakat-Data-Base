@@ -88,9 +88,11 @@ def classify_review(db: Session, item: dict[str, Any], recommendation: dict[str,
             return {"review_id": review_id, "review_type": domain, "resolution_class": "C_DETERMINISTIC_DUPLICATE_MERGE",
                     "action": "merge", "confidence": "HIGH", "business_change": "MASTER_MERGE",
                     "reason": "IDENTITY_PROVEN", "identity_proof": proof, "evidence": evidence}
-        return {"review_id": review_id, "review_type": domain, "resolution_class": "D_CONSERVATIVE_NOT_DUPLICATE",
-                "action": "reject", "confidence": "CONSERVATIVE", "business_change": "NO_BUSINESS_CHANGE",
-                "reason": "IDENTITY_NOT_PROVEN_KEEP_SEPARATE", "evidence": evidence}
+        # Without a deterministic identity proof the pair is a human decision. The resolver holds it PENDING and
+        # never rejects it: a rejection closes the pair for good (it was the source of the closed pairs in 2026-12).
+        return {"review_id": review_id, "review_type": domain, "resolution_class": "H_HUMAN_REVIEW_HOLD",
+                "action": "hold", "confidence": "CONSERVATIVE", "business_change": "NO_BUSINESS_CHANGE",
+                "reason": "IDENTITY_NOT_PROVEN_HUMAN_REVIEW", "evidence": evidence}
     if domain == "location":
         row = db.get(LocationReview, review_id)
         record = db.get(SourceOpportunity, row.source_record_id) if row and row.source_record_id else None
@@ -206,6 +208,10 @@ def apply_ledger(db: Session, ledger: list[dict[str, Any]], *, expected_versions
                 "source_url": evidence.get("source_url"), "source": evidence.get("source")}])
             note = decision["reason"]
             action = decision["action"]
+            if action == "hold":
+                # Left PENDING for a person: no status change and no audit event.
+                results["held_for_human"] = results.get("held_for_human", 0) + 1
+                continue
             if domain in {"field_conflict", "taxonomy_conflict"}:
                 master = db.get(Opportunity, row.opportunity_id)
                 source_record = db.get(SourceOpportunity, row.source_record_id)

@@ -1,3 +1,4 @@
+import pytest
 import csv
 import io
 from datetime import datetime, timezone
@@ -255,3 +256,5 @@ def test_dashboard_map_and_exports_use_the_same_governorate_set(monkeypatch):
     finally:
         client.close()
         engine.dispose()
+
+pytestmark = pytest.mark.usefixtures("staff_analytics")  # staff analytics view; see tests/conftest.py

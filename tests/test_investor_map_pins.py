@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -232,6 +233,54 @@ def test_the_filter_chips_and_the_mobile_layout_are_wired():
 
 
 def test_the_page_loads_the_investor_map_script_and_the_map_block_has_no_legacy_leaflet_markup():
-    assert "/static/investor-map.js?v=investor-map-1" in _INDEX
+    assert "/static/investor-map.js?v=investor-map-5" in _INDEX
     assert "invMapOverlay" not in _INDEX and "invMapKey" not in _INDEX and "invMapPop" not in _INV_JS
     assert 'id="invMap"' in _INDEX
+
+
+def _css_block(selector):
+    start = _INV_CSS.index(selector + " {")
+    return _INV_CSS[start:_INV_CSS.index("}", start)]
+
+
+def _token(name):
+    theme = (_ROOT / "app" / "static" / "ui-theme.css").read_text(encoding="utf-8")
+    return re.search(r"--" + name + r":\s*(#[0-9a-fA-F]{6})", theme).group(1)
+
+
+def _luminance(hex_colour):
+    channels = [int(hex_colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    channels = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+
+
+def _contrast(a, b):
+    hi, lo = sorted((_luminance(a), _luminance(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def test_drawer_body_and_secondary_text_meet_wcag_aa_on_the_drawer_background():
+    background = _token("ui-card")
+    assert _contrast(_token("ui-text"), background) >= 4.5
+    assert _contrast(_token("ui-muted"), background) >= 4.5
+    drawer = _css_block(".imap-drawer")
+    assert "background: var(--ui-card" in drawer and "color: var(--ui-text" in drawer
+    assert "opacity" not in drawer
+    secondary = _INV_CSS[_INV_CSS.index(".imap-drawer .inv-deadline"):_INV_CSS.index("}", _INV_CSS.index(".imap-drawer .inv-deadline"))]
+    assert "--ui-muted" in secondary and "--ui-dim" not in secondary
+
+
+def test_the_legend_sits_below_the_stage_and_never_over_the_pillars_or_the_oasis():
+    legend = _css_block(".imap-legend")
+    assert "position" not in legend and "absolute" not in legend
+    assert _MAP_JS.index('class="imap-legend"') > _MAP_JS.index('class="imap-drawer"')
+    assert _MAP_JS.index('class="imap-main"') < _MAP_JS.index('class="imap-stage"')
+    # the stage's own markup is closed before the legend (a missing </div> once put the legend inside the stage)
+    assert 'class="imap-tip" role="status" hidden></div>' in _MAP_JS
+    assert _MAP_JS.index('class="imap-drawer"') < _MAP_JS.index('</aside>\n      </div>\n      <details class="imap-legend">')
+
+
+def test_chosen_town_labels_are_always_drawn_while_other_clashing_labels_are_left_out():
+    assert "if (clash && !label.chosen) return;" in _MAP_JS
+    assert "order.forEach(label => {" in _MAP_JS
+    assert "placed.push({ x0: bx" in _MAP_JS and _MAP_JS.index("placed.push({ x0: bx") > _MAP_JS.index("if (clash && !label.chosen) return;")
