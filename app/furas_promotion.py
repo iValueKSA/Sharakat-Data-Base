@@ -260,6 +260,38 @@ def apply(db, source, public_ids: set[int], *, now=None) -> dict:
     return done
 
 
+AUTO_PROMOTION_FLAG = "FURAS_AUTO_PROMOTION_ENABLED"
+
+
+def auto_promotion_enabled(environ=None) -> bool:
+    """On unless explicitly switched off (owner decision 2026-12-07: approve new Furas rows automatically)."""
+    import os
+    value = (os.environ if environ is None else environ).get(AUTO_PROMOTION_FLAG, "true")
+    return str(value).strip().casefold() not in {"0", "false", "no", "off"}
+
+
+def auto_promote(db, source, public_ids, *, now=None) -> dict:
+    """Run apply() after a complete, successful Furas scan, inside a savepoint.
+
+    public_ids is the scan's own membership snapshot, so no extra request is made. Duplicates are never created:
+    exact evidence links the row to its existing Master, and an ambiguous match goes to the review queue.
+    A failure here rolls back only the promotion; the sync result stands and the error is reported.
+    """
+    if not auto_promotion_enabled():
+        return {"status": "DISABLED"}
+    ids = {int(value) for value in public_ids}
+    if not ids:
+        return {"status": "SKIPPED_NO_SNAPSHOT"}
+    savepoint = db.begin_nested()
+    try:
+        done = apply(db, source, ids, now=now)
+        savepoint.commit()
+        return {"status": "APPLIED", **done}
+    except Exception as exc:  # the sync itself already succeeded; keep it
+        savepoint.rollback()
+        return {"status": "FAILED", "error": f"{type(exc).__name__}: {exc}"[:300]}
+
+
 class PromotionRefused(RuntimeError):
     """The apply was refused; nothing was written."""
 

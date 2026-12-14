@@ -369,3 +369,60 @@ def test_apply_links_links_only_the_approved_row_and_refuses_bad_plans(db, monke
     other = db.scalar(select(SourceOpportunity).where(SourceOpportunity.source_opportunity_id == "f-other"))
     assert other.master_opportunity_id is None
     assert db.scalar(select(func.count(AuditEvent.id)).where(AuditEvent.event_type == "FURAS_PROMOTION_LINK")) == 1
+
+
+def _fake_create(monkeypatch, created):
+    def fake_safe_record(session, source, raw, counts, **kwargs):
+        assert kwargs["match_existing"] is False and kwargs["allow_master_creation"] is True
+        master = _master(session, f"auto-{raw.external_id}", raw.title)
+        row = session.scalar(select(SourceOpportunity).where(SourceOpportunity.source_opportunity_id == raw.external_id))
+        row.master_opportunity_id = master.id
+        created.append(master.id)
+    import app.service as service
+    monkeypatch.setattr(service, "_safe_record", fake_safe_record)
+
+
+def test_auto_promote_creates_new_rows_and_never_duplicates(db, monkeypatch):
+    monkeypatch.delenv(furas_promotion.AUTO_PROMOTION_FLAG, raising=False)
+    existing = _master(db, "same-oid")
+    _furas_row(db, "f-old", 1301, "سجل مربوط", master=existing)
+    new_row = _furas_row(db, "f-new", 1302, "فرصة جديدة")
+    same_oid = _furas_row(db, "f-same-oid", 1301, "سجل مربوط")
+    _furas_row(db, "f-ambiguous", 1303, "عنوان مكرر")
+    _master(db, "dup", "عنوان مكرر")
+    db.commit()
+    created = []
+    _fake_create(monkeypatch, created)
+    result = furas_promotion.auto_promote(db, db.furas, [1301, 1302, 1303], now=NOW)
+    db.commit()
+    assert result == {"status": "APPLIED", "CREATE": 1, "LINK": 1, "REVIEW": 1, "BLOCKED": 0}
+    assert len(created) == 1 and db.get(SourceOpportunity, new_row.id).master_opportunity_id == created[0]
+    assert db.get(SourceOpportunity, same_oid.id).master_opportunity_id == existing.id   # linked, not a second master
+    assert db.scalar(select(func.count(QualificationReview.id))) == 1                      # ambiguous -> review queue
+    again = furas_promotion.auto_promote(db, db.furas, [1301, 1302, 1303], now=NOW)
+    assert again == {"status": "APPLIED", "CREATE": 0, "LINK": 0, "REVIEW": 0, "BLOCKED": 0}
+
+
+def test_auto_promote_can_be_switched_off_and_needs_a_snapshot(db, monkeypatch):
+    _furas_row(db, "f-off", 1401, "فرصة جديدة")
+    db.commit()
+    created = []
+    _fake_create(monkeypatch, created)
+    monkeypatch.setenv(furas_promotion.AUTO_PROMOTION_FLAG, "false")
+    assert furas_promotion.auto_promote(db, db.furas, [1401], now=NOW) == {"status": "DISABLED"}
+    monkeypatch.setenv(furas_promotion.AUTO_PROMOTION_FLAG, "true")
+    assert furas_promotion.auto_promote(db, db.furas, [], now=NOW) == {"status": "SKIPPED_NO_SNAPSHOT"}
+    assert created == []
+
+
+def test_auto_promote_failure_rolls_back_only_the_promotion(db, monkeypatch):
+    monkeypatch.delenv(furas_promotion.AUTO_PROMOTION_FLAG, raising=False)
+    row = _furas_row(db, "f-boom", 1501, "فرصة جديدة")
+    db.commit()
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("simulated")
+    monkeypatch.setattr(furas_promotion, "apply", boom)
+    result = furas_promotion.auto_promote(db, db.furas, [1501], now=NOW)
+    assert result["status"] == "FAILED" and "simulated" in result["error"]
+    assert db.get(SourceOpportunity, row.id).master_opportunity_id is None

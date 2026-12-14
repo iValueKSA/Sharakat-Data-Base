@@ -1413,7 +1413,7 @@ async def _sync_furas_checkpointed(db:Session,source:Source,job:SyncJob,counts:d
                 # It covers the old local scope, but old local absence counters
                 # are not treated as national removal evidence on this run.
                 metrics["reconciliation_executed"]=False
-                source.sync_status="HEALTHY";source.last_successful_sync=NOW()
+                source.sync_status="HEALTHY";source.technical_health="HEALTHY";source.last_successful_sync=NOW()
             elif removal_allowed and guard["safe"]:
                 removed,guard=reconcile_furas_missing_records(db,source,set(checkpoint.get("processed_source_ids",[])),NOW(),job,metrics,True)
                 metrics["reconciliation_guard"]=guard;metrics["reconciliation_safe"]=guard["safe"]
@@ -1423,6 +1423,8 @@ async def _sync_furas_checkpointed(db:Session,source:Source,job:SyncJob,counts:d
             else:metrics["reconciliation_executed"]=False
             if not first_national_bootstrap:
                 source.sync_status="HEALTHY" if outcome=="SUCCESS" else "RECONCILIATION_SCOPE_WARNING"
+                # A complete scan clears health left behind by an earlier transient failure.
+                source.technical_health="HEALTHY" if outcome=="SUCCESS" else "WARNING"
                 source.last_successful_sync=NOW()
         else:
             source.sync_status="INCOMPLETE_COLLECTION_WARNING";source.technical_health="WARNING"
@@ -1444,6 +1446,8 @@ async def _sync_furas_checkpointed(db:Session,source:Source,job:SyncJob,counts:d
                 finished_at=finished,allowed_from={"RUNNING"},values={"heartbeat_at":finished}):
             raise SyncJobFinalizationConflict(f"Sync job {job.id} was finalized by another writer")
         if outcome=="SUCCESS":
+            from .furas_promotion import auto_promote
+            metrics["FURAS_AUTO_PROMOTION"]=auto_promote(db,source,checkpoint.get("snapshot_object_ids") or [],now=NOW())
             from .authority_sector import classify_all as classify_authority_sectors
             metrics["AUTHORITY_SECTOR_COUNTS"]=classify_authority_sectors(db,now=NOW())
             from .data_quality import evaluate_data_quality
