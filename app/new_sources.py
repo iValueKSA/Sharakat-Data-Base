@@ -27,9 +27,14 @@ from collections import Counter
 from dataclasses import asdict
 from urllib import robotparser
 
+from typing import TYPE_CHECKING
+
 import httpx
 from bs4 import BeautifulSoup
 from sqlalchemy import select
+
+if TYPE_CHECKING:  # annotation only (the runtime import stays inside the function that builds the record)
+    from .adapters import RawOpportunity
 
 
 ZATCA_KEY = "zatca-elan"
