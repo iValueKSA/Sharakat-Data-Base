@@ -1024,3 +1024,20 @@ class InvestorFavourite(Base):
     note: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# Indexes that migrations 0014/0027/0035 create. They are declared here so that a fresh install
+# (create_all from these models, see migrations/env.py) gets the same indexes as an upgraded database.
+# Each name matches the migration exactly; the migrations guard their own creation by name.
+Index("ix_opportunities_status_prod", Opportunity.__table__.c.status)
+Index("ix_opportunities_sector_prod", Opportunity.__table__.c.sector)
+Index("ix_opportunities_submission_deadline_prod", Opportunity.__table__.c.submission_deadline)
+Index("ix_opportunities_created_at_prod", Opportunity.__table__.c.created_at)
+Index("ix_opportunities_updated_at_prod", Opportunity.__table__.c.updated_at)
+Index("ix_opportunities_title_trgm", Opportunity.__table__.c.normalized_title,
+      postgresql_using="gin", postgresql_ops={"normalized_title": "gin_trgm_ops"})  # needs pg_trgm (see env.py)
+Index("ix_source_opportunities_source_opportunity_id_prod", SourceOpportunity.__table__.c.source_opportunity_id)
+Index("ix_opportunity_documents_source_opportunity_id", OpportunityDocument.__table__.c.source_opportunity_id)
+Index("ix_opportunity_documents_publication_status", OpportunityDocument.__table__.c.publication_status)
+Index("ix_investor_profile_answers_investor_version", InvestorProfileAnswer.__table__.c.investor_id,
+      InvestorProfileAnswer.__table__.c.version_id)

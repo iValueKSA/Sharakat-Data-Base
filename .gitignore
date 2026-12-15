@@ -18,6 +18,8 @@ __pycache__/
 .pytest_cache/
 # Native runtime state (SHARAKAT_HOME when kept inside the project)
 .sharakat/
+# CI smoke test home on Windows (created and removed by .github/workflows/ci.yml)
+smoke-home/
 .claude/settings.local.json
 
 # Secrets and environment files — never commit (only the name-only example is tracked)

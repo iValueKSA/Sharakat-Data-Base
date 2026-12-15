@@ -4,6 +4,7 @@ Investment -> "<n> شهر" (months; years = n/12 internal). TemporaryRental -> "
 Other types, zero, negative or unit text -> unchanged, the review stays open."""
 from __future__ import annotations
 
+import csv
 import io
 import json
 from datetime import datetime, timezone
@@ -239,12 +240,18 @@ def test_api_and_exports_show_months_or_unknown_and_no_rental_number(monkeypatch
         item = items[ids[key]["master"]]
         assert (item["duration"], item["duration_unit"], item["duration_text"]) == (None, None, UNKNOWN_DURATION_LABEL)
         detail = client.get(f"/api/opportunities/{ids[key]['master']}", cookies=cookies).json()
-        assert detail["duration_text"] == UNKNOWN_DURATION_LABEL and number not in json.dumps(detail, ensure_ascii=False)
+        # Only the duration fields: the payload also carries timestamps, where a short number can occur by chance.
+        duration_fields = {key: detail.get(key) for key in ("duration", "duration_unit", "duration_text")}
+        assert detail["duration_text"] == UNKNOWN_DURATION_LABEL and number not in json.dumps(duration_fields, ensure_ascii=False)
     assert items[ids["inv_conflicting_master"]["master"]]["duration_text"] == "20 سنة"
 
     csv_text = client.get("/api/export.csv", cookies=_analyst(factory)).text
     assert "300 شهر" in csv_text and "36 شهر" in csv_text and csv_text.count(UNKNOWN_DURATION_LABEL) == 3
-    assert "366" not in csv_text and "181" not in csv_text and "25.0" not in csv_text
+    csv_rows = list(csv.reader(io.StringIO(csv_text)))
+    csv_header = next(i for i, row in enumerate(csv_rows) if "مدة العقد" in row)
+    csv_column = csv_rows[csv_header].index("مدة العقد")
+    csv_durations = [row[csv_column] for row in csv_rows[csv_header + 1:] if len(row) > csv_column]
+    assert not any(value.startswith(("366", "181", "25.0")) for value in csv_durations)
 
     response = client.get("/api/export.xlsx", cookies=cookies)
     assert response.status_code == 200
