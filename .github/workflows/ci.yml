@@ -75,11 +75,27 @@ jobs:
       - name: Redis for macOS
         if: runner.os == 'macOS'
         run: brew install redis
+      # Windows: the smoke home is created under the checkout, not in the runner's profile temp directory
+      # (initdb could not create pgdata there: "Permission denied"). The smoke script does not delete a home
+      # passed with --home, so the workflow removes it before and after the run.
+      - name: Clear the Windows smoke home
+        if: runner.os == 'Windows'
+        run: python -c "import shutil; shutil.rmtree(r'${{ github.workspace }}\smoke-home', ignore_errors=True)"
+      - name: End-to-end smoke test (no Docker, Windows)
+        if: runner.os == 'Windows'
+        env:
+          ENVIRONMENT: ""
+          DATABASE_URL: ""
+        run: python scripts/native/smoke_test.py --home "${{ github.workspace }}\smoke-home"
       - name: End-to-end smoke test (no Docker)
+        if: runner.os != 'Windows'
         env:
           ENVIRONMENT: ""
           DATABASE_URL: ""
         run: python scripts/native/smoke_test.py
+      - name: Remove the Windows smoke home
+        if: always() && runner.os == 'Windows'
+        run: python -c "import shutil; shutil.rmtree(r'${{ github.workspace }}\smoke-home', ignore_errors=True)"
   repo-guard:
     # Forbidden paths, blobs over 1 MB and secrets (scripts/repo_guard.py, stdlib only).
     # Exceptions need review: .repo-guard-allow.yml. GitHub secret scanning and push

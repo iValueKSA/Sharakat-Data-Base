@@ -7,12 +7,14 @@
   <meta name="description" content="منصة وطنية موحدة لاستكشاف الفرص الاستثمارية المنشورة عبر المصادر الرسمية في المملكة العربية السعودية.">
   <title>رصد | منصة الفرص الاستثمارية في المملكة</title>
     <link rel="stylesheet" href="/static/brand-tokens.css?v=gold-g2-v1">
-    <link rel="stylesheet" href="/static/styles.css?v=filters-layout-2">
+    <link rel="stylesheet" href="/static/styles.css?v=filters-layout-3">
     <link rel="stylesheet" href="/static/data-dashboard.css?v=14-dashboard-layout-cleanup">
-    <link rel="stylesheet" href="/static/ui-theme.css?v=ui-fix-11">
-    <link rel="stylesheet" href="/static/geo-map.css?v=geo-map-13">
+    <link rel="stylesheet" href="/static/ui-theme.css?v=ui-theme-navy-13">
+    <link rel="stylesheet" href="/static/geo-map.css?v=geo-map-16">
     <link rel="stylesheet" href="/static/document-review.css?v=doc-review-v1">
     <link rel="stylesheet" href="/static/new-source-review.css?v=nsr-1">
+  <link rel="stylesheet" href="/static/alert-sound.css?v=alert-sound-3">
+    <link rel="stylesheet" href="/static/investor.css?v=investor-19">
     <link rel="stylesheet" href="/static/vendor/leaflet-1.9.4/leaflet.css">
     <link rel="stylesheet" href="/static/vendor/leaflet-markercluster-1.5.3/MarkerCluster.css">
     <link rel="stylesheet" href="/static/vendor/leaflet-markercluster-1.5.3/MarkerCluster.Default.css">
@@ -21,9 +23,22 @@
 <svg class="ui-icon-defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
   <symbol id="ui-icon-home" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7"/><path d="M5 9v12h14V9M9 21v-7h6v7"/></symbol>
   <symbol id="ui-icon-chart" viewBox="0 0 24 24"><path d="M4 19V5M4 19h17"/><path d="m7 15 4-4 3 2 6-7"/><path d="M16 6h4v4"/></symbol>
-  <symbol id="ui-icon-briefcase" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18M10 12v2h4v-2"/></symbol>
+  <symbol id="ui-icon-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 13.5a6.5 6.5 0 0 1 3.5 6"/></symbol><symbol id="ui-icon-briefcase" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18M10 12v2h4v-2"/></symbol>
   <symbol id="ui-icon-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></symbol>
   <symbol id="ui-icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="ui-icon-star" viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 17l-5.3 2.6 1-5.8L3.5 9.7l5.9-.9z"/></symbol>
+  <symbol id="ui-icon-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
+  <symbol id="ui-icon-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></symbol>
+  <symbol id="ui-icon-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></symbol>
+  <symbol id="ui-icon-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/></symbol>
+  <symbol id="ui-icon-pin" viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></symbol>
+  <symbol id="ui-icon-leaf" viewBox="0 0 24 24"><path d="M5 19c0-8 5-13 14-14-1 9-6 14-14 14zM5 19l7-7"/></symbol>
+  <symbol id="ui-icon-truck" viewBox="0 0 24 24"><path d="M3 6h11v10H3zM14 10h4l3 3v3h-7z"/><circle cx="7" cy="18" r="1.8"/><circle cx="17" cy="18" r="1.8"/></symbol>
+  <symbol id="ui-icon-book" viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 19V5"/></symbol>
+  <symbol id="ui-icon-building" viewBox="0 0 24 24"><path d="M4 21V4h10v17M14 9h6v12M2 21h20M8 8h2M8 12h2M8 16h2"/></symbol>
+  <symbol id="ui-icon-wallet" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 9h16M16 12.5h2"/></symbol>
+  <symbol id="ui-icon-compare" viewBox="0 0 24 24"><path d="M4 6h7M4 18h7M13 6h7M13 18h7M8 3v6M16 15v6"/></symbol>
+  <symbol id="ui-icon-route" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H14a3 3 0 0 1 0 6h-4a3 3 0 0 0 0 6h5.5"/></symbol>
   <symbol id="ui-icon-clipboard-check" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4.5V3h6v1.5M8 12l2.2 2.2L16 9"/></symbol>
   <symbol id="ui-icon-bell" viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></symbol>
   <symbol id="ui-icon-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.7 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.7-1l-1.7.7-1.4-2.4 1.4-1.1a8 8 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.7-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.7 1l1.7-.7 1.4 2.4-1.4 1.1a8 8 0 0 1 0 2Z" transform="translate(-1 -1)"/></symbol>
@@ -58,10 +73,11 @@
     <nav class="nav-list">
       <button class="nav-item active" data-view="overview"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-home"/></svg></span><span>نظرة عامة</span></button>
       <button class="nav-item" data-view="opportunities"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-briefcase"/></svg></span><span>الفرص الاستثمارية</span><span class="nav-count" id="navCount">—</span></button>
+      <button class="nav-item" data-view="investors" data-role="admin,analyst"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-users"/></svg></span><span>المستثمرون</span></button>
       <button class="nav-item" data-view="sources"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-database"/></svg></span><span>المصادر</span></button>
       <button class="nav-item" data-view="review" data-role="admin,analyst"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-clipboard-check"/></svg></span><span>المراجعة</span><span class="nav-count" id="reviewCount">—</span></button>
       <button class="nav-item" data-view="alerts" data-role="admin"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-bell"/></svg></span><span>التنبيهات</span><span class="nav-count" id="alertCount">—</span></button>
-      <button class="nav-item" data-view="admin" data-role="admin"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-settings"/></svg></span><span>إعدادات المنصة</span></button>
+      <button class="nav-item" data-view="admin" data-role="admin,analyst"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-settings"/></svg></span><span>إعدادات المنصة</span></button>
     </nav>
     <div class="sidebar-bottom">
       <div class="live-card"><span class="live-dot"></span><div><b>قاعدة البيانات متصلة</b><small id="sidebarStatus">التحديث وفق جداول المصادر</small></div></div>
@@ -74,9 +90,10 @@
     <header class="topbar">
       <div class="topbar-start"><button class="mobile-menu-button" id="sidebarToggle" type="button" aria-label="فتح قائمة التنقل" aria-controls="sidebar" aria-expanded="false"><span></span><span></span><span></span></button><div class="crumb"><span>رصد</span><span class="crumb-separator" aria-hidden="true">/</span><b id="pageCrumb">نظرة عامة</b></div></div>
       <div class="top-actions">
-        <span class="updated"><span class="status-dot" aria-hidden="true"></span><span id="topbarUpdateLabel">جارٍ تحميل آخر تحديث…</span></span><span class="stale-note" id="staleSourceNote" hidden></span>
+        <span class="updated"><span class="status-dot" aria-hidden="true"></span><span id="topbarUpdateLabel">جارٍ تحميل آخر تحديث…</span></span><span class="stale-note" id="staleSourceNote" data-role="admin,analyst" hidden></span>
         <button class="icon-button" id="refreshBtn" title="تحديث البيانات" aria-label="تحديث البيانات"><svg class="ui-icon"><use href="#ui-icon-refresh"/></svg></button>
-        <div class="account-menu-container"><button class="user-button" id="userButton" title="تسجيل الدخول" aria-haspopup="menu" aria-expanded="false"><span class="avatar">م</span><span id="userLabel">زائر</span></button><div class="account-menu" id="accountMenu" role="menu" aria-label="الحساب الشخصي" hidden><b>الحساب الشخصي</b><button type="button" role="menuitem" id="openChangePassword"><svg class="menu-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>تغيير كلمة المرور</span></button><button type="button" role="menuitem" id="logoutButton"><svg class="menu-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg><span>تسجيل الخروج</span></button></div></div>
+        <button class="icon-button alert-sound-toggle" id="alertSoundToggle" type="button" data-role="admin,analyst" hidden aria-pressed="false" title="تفعيل صوت التنبيهات" aria-label="تفعيل صوت التنبيهات"><span class="alert-sound-glyph" aria-hidden="true">🔕</span></button>
+        <div class="account-menu-container"><button class="user-button" id="userButton" title="تسجيل الدخول" aria-haspopup="menu" aria-expanded="false"><span class="avatar">م</span><span id="userLabel">زائر</span></button><div class="account-menu" id="accountMenu" role="menu" aria-label="الحساب الشخصي" hidden><b>الحساب الشخصي</b><button type="button" role="menuitem" class="visitor-only" id="visitorLoginItem"><span>تسجيل الدخول</span></button><button type="button" role="menuitem" class="visitor-only" id="visitorRegisterItem" hidden><span>إنشاء حساب مستثمر</span></button><button type="button" role="menuitem" id="openChangePassword" data-role="admin,analyst,viewer"><svg class="menu-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>تغيير كلمة المرور</span></button><button type="button" role="menuitem" id="logoutButton" data-role="admin,analyst,viewer"><svg class="menu-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg><span>تسجيل الخروج</span></button></div></div>
       </div>
     </header>
 
@@ -88,47 +105,72 @@
     <div id="mapHeroRuntime" class="mh-canvas" role="region" aria-label="خريطة محافظة الأحساء"></div>
     <aside class="mh-side" aria-label="الأحساء في الأرقام">
       <ul class="mh-legend">
-        <li><i class="em-dot em-dot-tender" aria-hidden="true"></i>منافسات</li>
-        <li><i class="em-dot em-dot-open" aria-hidden="true"></i>فرص ترويجية</li>
+        <li><a class="mh-type-link" href="?view=opportunities&amp;tab=list&amp;opportunity_type=opportunity_type:investment"><i class="em-dot em-dot-tender" aria-hidden="true"></i>استثمار <b class="mh-count" data-mh-type="investment">—</b></a></li>
+        <li><a class="mh-type-link" href="?view=opportunities&amp;tab=list&amp;opportunity_type=opportunity_type:temporary_rental"><i class="em-dot em-dot-open" aria-hidden="true"></i>تأجير مؤقت <b class="mh-count" data-mh-type="temporary_rental">—</b></a></li>
+        <li><a class="mh-type-link" href="?view=opportunities&amp;tab=list&amp;opportunity_type=__none__"><i class="em-dot em-dot-missing" aria-hidden="true"></i>غير محدد <b class="mh-count" data-mh-type="missing">—</b></a></li>
         <li><i class="em-dot em-dot-cluster" aria-hidden="true"></i>أكثر من فرصة في الموقع نفسه</li>
       </ul>
       <p class="mh-note" id="mhUnmapped"></p>
-      <section class="mh-review" id="mhReview" aria-label="مواقع تحتاج مراجعة" hidden></section>
+      <section class="mh-review" id="mhReview" data-role="admin,analyst" aria-label="مواقع تحتاج مراجعة" hidden></section>
       <p class="mh-attr" id="mhAttr"></p>
     </aside>
   </div>
 </section>
+<section class="visitor-only vo" id="visitorOverview" aria-labelledby="voTitle">
+  <div class="vo-hero">
+    <span class="vo-kicker">الأحساء في أرقام</span>
+    <h2 class="vo-title" id="voTitle">فرص استثمارية في محافظة الأحساء</h2>
+    <p class="vo-sub">أرقام محسوبة من المصادر الرسمية المنشورة على المنصة</p>
+    <div class="vo-kpis">
+      <div class="vo-kpi"><span class="vo-kpi-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/></svg></span><div><b class="vo-num" id="voAvailable">—</b><span>فرصة متاحة</span></div></div>
+      <div class="vo-kpi"><span class="vo-kpi-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/></svg></span><div><b class="vo-num" id="voArea">—</b><span id="voAreaNote">مساحة الأراضي المعلومة</span></div></div>
+      <div class="vo-kpi"><span class="vo-kpi-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></span><div><b class="vo-num" id="voSources">—</b><span>مصدراً رسمياً</span></div></div>
+      <div class="vo-kpi"><span class="vo-kpi-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></svg></span><div><b class="vo-num" id="voClosing">—</b><span>تُغلق خلال 30 يومًا</span></div></div>
+    </div>
+  </div>
+  <div class="vo-dash">
+    <section class="vo-card-block vo-span-2" aria-labelledby="voSectorsTitle"><header class="vo-card-head"><h3 id="voSectorsTitle">القطاعات</h3><span class="vo-card-note">عدد الفرص المتاحة في كل قطاع</span></header><div id="voPriority"></div><ul class="vo-other" id="voOther" hidden></ul></section>
+    <section class="vo-card-block" aria-labelledby="voSectorShareTitle"><header class="vo-card-head"><h3 id="voSectorShareTitle">حصة القطاعات</h3></header><div id="voSectorShare"></div></section>
+    <section class="vo-card-block" aria-labelledby="voSplitTitle"><header class="vo-card-head"><h3 id="voSplitTitle">نوع الفرصة</h3></header><div id="voSplit"></div></section>
+    <section class="vo-card-block vo-span-2" aria-labelledby="voClosingTitle"><header class="vo-card-head"><h3 id="voClosingTitle">تُغلق قريبًا</h3></header><div class="vo-cards" id="voClosingList"></div></section>
+    <section class="vo-card-block" aria-labelledby="voNewTitle"><header class="vo-card-head"><h3 id="voNewTitle">جديد هذا الأسبوع</h3></header><div class="vo-strip" id="voNewList"></div></section>
+  </div>
+  <p class="vo-booklets" id="voBooklets"></p>
+  <section class="vo-card-block vo-teaser" aria-labelledby="voTeaserTitle"><header class="vo-card-head"><h3 id="voTeaserTitle">جرّب قبل أن تسجّل</h3></header><p class="vo-teaser-text">أجب عن 6 أسئلة واحصل على فرص مطابقة لك</p><div class="vo-teaser-cards" id="voTeaser"></div><button type="button" class="button button-gold" id="voTeaserCta" hidden>سجّل كمستثمر</button></section>
+  <section class="vo-card-block vo-why" id="voWhy" aria-labelledby="voWhyTitle" hidden><header class="vo-card-head"><h3 id="voWhyTitle">لماذا الأحساء؟</h3></header><div class="vo-why-text" id="voWhyText"></div></section>
+</section>
+<section class="vo-block vo-why-staff" data-role="admin,analyst" hidden aria-labelledby="voWhyStaffTitle"><h3 id="voWhyStaffTitle" class="vo-h">لماذا الأحساء؟ <small>(للمسؤولين فقط)</small></h3><p class="vo-staff-note" id="voWhyStaffNote"></p><label class="vo-why-label" for="voWhyInput">النص التعريفي للزوار</label><textarea id="voWhyInput" rows="5" maxlength="1200" placeholder="نص تعريفي بانتظار اعتماد الهيئة" data-role="admin"></textarea><div class="vo-why-actions" data-role="admin"><button type="button" class="button button-dark" id="voWhySave">حفظ النص</button><span id="voWhyStatus" role="status" class="vo-staff-note"></span></div></section>
 <div class="overview-content">
-  <p class="overview-export"><a class="button button-dark" href="/api/export/executive.pdf" data-pdf-export download>تصدير لوحة البيانات (PDF)</a><a class="button button-dark" href="/api/export/data-appendix.xlsx" download>ملحق البيانات (Excel)</a></p>
+  <p class="overview-export" data-role="admin,analyst"><a class="button button-dark" href="/api/export/executive.pdf" data-pdf-export download data-role="admin,analyst">تصدير لوحة البيانات (PDF)</a><a class="button button-dark" href="/api/export/data-appendix.xlsx" download data-role="admin,analyst">ملحق البيانات (Excel)</a></p>
         <div class="section-heading"><div><span class="section-kicker">الوضع الحالي</span><h2>الفرص المتاحة في الأحساء</h2></div></div>
         <nav class="kpi-tiles" aria-label="مؤشرات الفرص">
           <a class="kpi-tile" id="tileAvailableLink" href="?view=opportunities&tab=list"><span class="kpi-label">الفرص المتاحة</span><b class="kpi-value" id="tileAvailable">—</b><small id="tileAvailableKinds">غير المنتهية</small></a>
           <a class="kpi-tile" id="tileNewWeekLink" href="?view=opportunities&tab=list"><span class="kpi-label">جديدة هذا الأسبوع</span><b class="kpi-value" id="tileNewWeek">—</b><small>أُضيفت خلال 7 أيام</small></a>
           <a class="kpi-tile" id="tileClosingLink" href="?view=opportunities&tab=list"><span class="kpi-label">تنتهي خلال 30 يومًا</span><b class="kpi-value" id="tileClosing">—</b><small>حسب موعد التقديم</small></a>
           <a class="kpi-tile" id="tileBookletLink" href="?view=opportunities&tab=list&booklet=any"><span class="kpi-label">لها كراسة منشورة</span><b class="kpi-value" id="tileBooklet">—</b><small>من الفرص المتاحة، للمتاحة فقط</small></a>
-          <a class="kpi-tile" href="?view=sources"><span class="kpi-label">المصادر السليمة تقنيًا</span><b class="kpi-value" id="tileSources">—</b><small id="tileSourcesNote">المصادر في نطاق الأحساء</small></a>
+          <a class="kpi-tile" href="?view=sources" data-role="admin,analyst"><span class="kpi-label">المصادر السليمة تقنيًا</span><b class="kpi-value" id="tileSources">—</b><small id="tileSourcesNote">المصادر في نطاق الأحساء</small></a>
           <a class="kpi-tile" id="tileReviewLink" href="?view=review&tab=data" data-role="admin,analyst"><span class="kpi-label">بنود بانتظار قرار</span><b class="kpi-value" id="tileReview">—</b><small>للمراجعة اليدوية</small></a>
         </nav>
         <section class="ov-hero" id="ovHero" aria-labelledby="ovHeroTitle"><h2 id="ovHeroTitle" class="ov-sr">الفرص المتاحة</h2><div class="ov-loading">جارٍ تحميل البيانات…</div></section>
         <div class="ov-grid">
-          <section class="ov-panel" aria-labelledby="ovAssetsTitle"><div class="ov-panel-head"><span class="ov-kicker">حسب نوع الأصل</span><h2 id="ovAssetsTitle">أنواع الأصول</h2></div><div id="ovAssets" class="ov-rows"></div></section>
-          <section class="ov-panel" aria-labelledby="ovNearestTitle"><div class="ov-panel-head"><span class="ov-kicker">المواعيد القريبة</span><h2 id="ovNearestTitle">أقرب مواعيد الإغلاق</h2></div><div id="ovNearest" class="ov-rows"></div></section>
+          <section class="ov-panel" aria-labelledby="ovAssetsTitle" data-role="admin,analyst"><div class="ov-panel-head"><span class="ov-kicker">حسب نوع الأصل</span><h2 id="ovAssetsTitle">أنواع الأصول</h2></div><div id="ovAssets" class="ov-rows"></div></section>
+          <section class="ov-panel" aria-labelledby="ovNearestTitle" data-role="admin,analyst"><div class="ov-panel-head"><span class="ov-kicker">المواعيد القريبة</span><h2 id="ovNearestTitle">أقرب مواعيد الإغلاق</h2></div><div id="ovNearest" class="ov-rows"></div></section>
         </div>
         <div class="overview-charts">
           <section class="panel" aria-labelledby="sectorChartTitle"><div class="panel-heading"><div><span class="section-kicker">التوزيع</span><h2 id="sectorChartTitle">القطاعات</h2><p>القطاعات التي تبلغ 2% من الفرص المتاحة فأكثر، والقطاعات الأربعة ذات الأولوية، والباقي في «قطاعات أخرى» · النسبة من الفرص المتاحة</p></div></div><div id="sectorChart" class="sector-chart"></div></section>
-          <section class="panel" aria-labelledby="deadlineMonthsTitle"><div class="panel-heading"><div><span class="section-kicker">المواعيد</span><h2 id="deadlineMonthsTitle">مواعيد التقديم حسب الشهر</h2><p>الفرص المتاحة التي لم ينقضِ موعدها</p></div></div><div id="deadlineMonths" class="sector-chart"></div></section>
+          <section class="panel" aria-labelledby="deadlineMonthsTitle" data-role="admin,analyst"><div class="panel-heading"><div><span class="section-kicker">المواعيد</span><h2 id="deadlineMonthsTitle">مواعيد التقديم حسب الشهر</h2><p>الفرص المتاحة التي لم ينقضِ موعدها</p></div></div><div id="deadlineMonths" class="sector-chart"></div></section>
         </div>
       </div>
 </section>
 
-            <section class="page-view" id="view-opportunities"><nav class="page-tabs" role="tablist" aria-label="أقسام الصفحة" data-tab-bar="opportunities"><button type="button" role="tab" class="page-tab" data-tab-link="opportunities" data-tab-name="list" aria-selected="false">القائمة</button><button type="button" role="tab" class="page-tab" data-tab-link="opportunities" data-tab-name="analysis" aria-selected="false">التحليل</button></nav><div class="tab-panel" data-tab-group="opportunities" data-tab-name="list" id="panel-opportunities">
-        <div class="page-heading compact"><div><div class="eyebrow">قاعدة الفرص الموحدة</div><h1>الفرص الاستثمارية</h1><p>راجع الفرص وابحث فيها مع الاحتفاظ برابط كل سجل إلى مصدره الأصلي.</p></div><div class="heading-actions"><a class="button button-quiet" href="/api/export.xlsx">تصدير Excel <span aria-hidden="true">↓</span></a><button class="button button-dark" id="syncAll2" data-role="admin,analyst">⟳ مزامنة الآن</button></div></div>
-                <section class="panel table-panel"><div class="filter-bar" id="filterBar"><div class="filter-search"><label class="search-box filter-search-box"><span aria-hidden="true">⌕</span><input id="searchInput" type="search" placeholder="ابحث باسم الفرصة أو الجهة أو الرقم المرجعي" aria-label="البحث في الفرص"></label></div><div class="filter-primary"><label class="filter-field" data-filter-field="sectorFilter"><span class="filter-label">القطاع</span><select id="sectorFilter" class="filter-select" aria-label="تصفية حسب القطاع"><option value="">كل القطاعات</option></select></label><label class="filter-field" data-filter-field="typeFilter"><span class="filter-label">النوع</span><select id="typeFilter" class="filter-select" aria-label="تصفية حسب نوع الفرصة"><option value="">كل الأنواع</option></select></label><label class="filter-field" data-filter-field="ownerFilter"><span class="filter-label">الجهة المالكة</span><select id="ownerFilter" class="filter-select" aria-label="تصفية حسب الجهة المالكة"><option value="">كل الجهات</option></select></label><label class="filter-field" data-filter-field="lifecycleFilter"><span class="filter-label">الموعد</span><select id="lifecycleFilter" class="filter-select" aria-label="تصفية حسب النطاق الزمني للحالة"><option value="">كل السجلات</option><option value="active">الحالة متاحة ومؤكدة</option><option value="historical">السجلات التاريخية</option></select></label><label class="filter-field" data-filter-field="statusFilter" data-role="admin,analyst"><span class="filter-label">الحالة</span><select id="statusFilter" class="filter-select" aria-label="تصفية حسب الحالة"><option value="">كل الحالات</option></select></label><div class="filter-toggle-wrap"><label class="relist-toggle filter-pill" for="relistedFilter"><input id="relistedFilter" type="checkbox"><span>سبق طرحها</span><span class="relist-count" id="relistedCount" aria-live="polite"></span></label></div><button class="button button-quiet filter-reset" id="resetFilters" type="button">إعادة الضبط</button></div><details class="filter-more" id="filterMore"><summary>فلاتر إضافية <span class="filter-more-count" id="filterMoreCount"></span></summary><div class="filter-more-grid"><label class="filter-field" data-filter-field="activityFilter"><span class="filter-label">النشاط</span><select id="activityFilter" class="filter-select" aria-label="تصفية حسب النشاط"><option value="">كل الأنشطة</option></select></label><label class="filter-field" data-filter-field="subActivityFilter"><span class="filter-label">النشاط الفرعي</span><select id="subActivityFilter" class="filter-select" aria-label="تصفية حسب النشاط الفرعي"><option value="">كل الأنشطة الفرعية</option></select></label><label class="filter-field" data-filter-field="subsectorFilter"><span class="filter-label">القطاع الفرعي</span><select id="subsectorFilter" class="filter-select" aria-label="تصفية حسب القطاع الفرعي"><option value="">كل القطاعات الفرعية</option></select></label><label class="filter-field" data-filter-field="kindFilter"><span class="filter-label">الصيغة</span><select id="kindFilter" class="filter-select" aria-label="صيغة الفرصة: منافسة أو فرصة ترويجية"><option value="">كل الصيغ</option><option value="tender">منافسة</option><option value="open">فرصة ترويجية</option><option value="uncertain">قيد التحقق</option></select></label><label class="filter-field" data-filter-field="sourceFilter"><span class="filter-label">المصدر</span><select id="sourceFilter" class="filter-select" aria-label="تصفية حسب المصدر"><option value="">كل المصادر</option></select></label><label class="filter-field" data-filter-field="bookletFilter"><span class="filter-label">كراسة منشورة</span><select id="bookletFilter" class="filter-select" aria-label="تصفية حسب كراسة الشروط المنشورة في المصدر المعتمد"><option value="">كل الفرص</option><option value="any">كراسة منشورة: الكل</option><option value="direct">كراسة منشورة: تحميل مباشر</option><option value="purchase">كراسة منشورة: تتطلب الشراء</option><option value="page">كراسة منشورة: صفحة رسمية</option></select></label><label class="filter-field" data-filter-field="priceFilter"><span class="filter-label">قيمة الكراسة</span><select id="priceFilter" class="filter-select" aria-label="تصفية حسب قيمة الكراسة من المصدر: مجانية أو بمقابل أو غير معروفة"><option value="">كل القيم</option><option value="free">قيمة الكراسة: مجانية</option><option value="paid">قيمة الكراسة: بمقابل</option><option value="no_booklet">قيمة الكراسة: لا تتطلب كراسة (تأجير مؤقت)</option><option value="unknown">قيمة الكراسة: غير معروفة</option></select></label><label class="filter-field" data-filter-field="investmentModelFilter"><span class="filter-label">نموذج الاستثمار</span><select id="investmentModelFilter" class="filter-select" aria-label="تصفية حسب نموذج الاستثمار"><option value="">كل نماذج الاستثمار</option></select></label><label class="filter-field" data-filter-field="assetFacilityTypeFilter"><span class="filter-label">نوع الأصل أو الموقع</span><select id="assetFacilityTypeFilter" class="filter-select" aria-label="تصفية حسب نوع الأصل أو الموقع"><option value="">كل أنواع الأصول والمواقع</option></select></label><label class="filter-field" data-filter-field="archiveFilter" data-role="admin,analyst"><span class="filter-label">العرض</span><select id="archiveFilter" class="filter-select" data-role="admin,analyst" aria-label="عرض الفرص المتاحة أو المنتهية" title="الفرص المنتهية لا تظهر للعموم"><option value="">الفرص المتاحة</option><option value="recent">منتهية حديثاً (حتى 30 يوماً)</option><option value="archive">الأرشيف (أكثر من 30 يوماً)</option></select></label></div></details></div><div class="active-filters" id="activeFilters" aria-live="polite"></div><div class="table-wrap"><div class="opportunity-sort-bar" role="group" aria-label="ترتيب الفرص"><span>ترتيب حسب</span><button type="button" class="table-sort" data-sort-key="title" data-sort-label="الفرصة" data-column="opportunity">الفرصة</button><button type="button" class="table-sort" data-sort-key="owner" data-sort-label="الجهة المالكة" data-column="owner">الجهة المالكة</button><button type="button" class="table-sort" data-sort-key="sector" data-sort-label="القطاع" data-column="sector">القطاع</button><button type="button" class="table-sort" data-sort-key="activity" data-sort-label="النشاط" data-column="activity">النشاط</button><button type="button" class="table-sort" data-sort-key="area" data-sort-label="المساحة" data-column="area">المساحة</button><button type="button" class="table-sort" data-sort-key="deadline" data-sort-label="آخر موعد" data-column="deadline">آخر موعد</button><button type="button" class="table-sort" data-sort-key="status" data-sort-label="الحالة" data-column="status">الحالة</button></div><div id="opportunityRows" class="opportunity-list" role="list" aria-label="قائمة الفرص الاستثمارية"></div><div id="emptyTable" class="table-empty">لا توجد فرص مطابقة لمعايير البحث الحالية.</div></div><div class="table-footer"><span id="tableCount">—</span><div class="table-pagination" aria-label="التنقل بين صفحات الفرص"><button id="previousPage" class="page-button" aria-label="الصفحة السابقة">السابق</button><span id="pageSummary" aria-live="polite">—</span><button id="nextPage" class="page-button" aria-label="الصفحة التالية">التالي</button></div><span>القيم غير المنشورة من المصدر تظل فارغة.</span></div></section>
-      </div><div class="tab-panel" data-tab-group="opportunities" data-tab-name="analysis" hidden><section class="dashboard-rebuild" id="view-data-dashboard" aria-busy="true">
+            <section class="page-view" id="view-opportunities"><nav class="page-tabs" role="tablist" aria-label="أقسام الصفحة" data-tab-bar="opportunities"><button type="button" role="tab" class="page-tab" data-tab-link="opportunities" data-tab-name="list" aria-selected="false">القائمة</button><button type="button" role="tab" class="page-tab" data-tab-link="opportunities" data-tab-name="analysis" data-role="admin,analyst" aria-selected="false">التحليل</button></nav><div class="tab-panel" data-tab-group="opportunities" data-tab-name="list" id="panel-opportunities">
+        <div class="page-heading compact"><div><div class="eyebrow">قاعدة الفرص الموحدة</div><h1>الفرص الاستثمارية</h1><p>راجع الفرص وابحث فيها مع الاحتفاظ برابط كل سجل إلى مصدره الأصلي.</p></div><div class="heading-actions"><a class="button button-quiet" href="/api/export.xlsx" data-role="admin,analyst">تصدير Excel <span aria-hidden="true">↓</span></a><button class="button button-dark" id="syncAll2" data-role="admin,analyst">⟳ مزامنة الآن</button></div></div>
+                <section class="panel table-panel"><div class="filter-bar" id="filterBar"><div class="filter-search"><label class="search-box filter-search-box"><span aria-hidden="true">⌕</span><input id="searchInput" type="search" placeholder="ابحث باسم الفرصة أو الجهة أو الرقم المرجعي" aria-label="البحث في الفرص"></label></div><div class="filter-primary"><label class="filter-field" data-filter-field="sectorFilter"><span class="filter-label">القطاع</span><select id="sectorFilter" class="filter-select" aria-label="تصفية حسب القطاع"><option value="">كل القطاعات</option></select></label><label class="filter-field" data-filter-field="typeFilter"><span class="filter-label">النوع</span><select id="typeFilter" class="filter-select" aria-label="تصفية حسب نوع الفرصة"><option value="">كل الأنواع</option></select></label><label class="filter-field" data-filter-field="ownerFilter"><span class="filter-label">الجهة المالكة</span><select id="ownerFilter" class="filter-select" aria-label="تصفية حسب الجهة المالكة"><option value="">كل الجهات</option></select></label><label class="filter-field" data-filter-field="lifecycleFilter"><span class="filter-label">الموعد</span><select id="lifecycleFilter" class="filter-select" aria-label="تصفية حسب النطاق الزمني للحالة"><option value="">كل السجلات</option><option value="active">الحالة متاحة ومؤكدة</option><option value="historical">السجلات التاريخية</option></select></label><label class="filter-field" data-filter-field="statusFilter" data-role="admin,analyst"><span class="filter-label">الحالة</span><select id="statusFilter" class="filter-select" aria-label="تصفية حسب الحالة"><option value="">كل الحالات</option></select></label><div class="filter-toggle-wrap"><label class="relist-toggle filter-pill" for="relistedFilter"><input id="relistedFilter" type="checkbox"><span>سبق طرحها</span><span class="relist-count" id="relistedCount" aria-live="polite"></span></label></div><button class="button button-quiet filter-reset" id="resetFilters" type="button">إعادة الضبط</button></div><details class="filter-more" id="filterMore"><summary>فلاتر إضافية <span class="filter-more-count" id="filterMoreCount"></span></summary><div class="filter-more-grid"><label class="filter-field" data-filter-field="activityFilter"><span class="filter-label">النشاط</span><select id="activityFilter" class="filter-select" aria-label="تصفية حسب النشاط"><option value="">كل الأنشطة</option></select></label><label class="filter-field" data-filter-field="subActivityFilter"><span class="filter-label">النشاط الفرعي</span><select id="subActivityFilter" class="filter-select" aria-label="تصفية حسب النشاط الفرعي"><option value="">كل الأنشطة الفرعية</option></select></label><label class="filter-field" data-filter-field="subsectorFilter"><span class="filter-label">القطاع الفرعي</span><select id="subsectorFilter" class="filter-select" aria-label="تصفية حسب القطاع الفرعي"><option value="">كل القطاعات الفرعية</option></select></label><label class="filter-field" data-filter-field="kindFilter"><span class="filter-label">الصيغة</span><select id="kindFilter" class="filter-select" aria-label="صيغة الفرصة: منافسة أو فرصة ترويجية"><option value="">كل الصيغ</option><option value="tender">منافسة</option><option value="open">فرصة ترويجية</option><option value="uncertain">قيد التحقق</option></select></label><label class="filter-field" data-filter-field="sourceFilter"><span class="filter-label">المصدر</span><select id="sourceFilter" class="filter-select" aria-label="تصفية حسب المصدر"><option value="">كل المصادر</option></select></label><label class="filter-field" data-filter-field="bookletFilter"><span class="filter-label">كراسة منشورة</span><select id="bookletFilter" class="filter-select" aria-label="تصفية حسب كراسة الشروط المنشورة في المصدر المعتمد"><option value="">كل الفرص</option><option value="any">كراسة منشورة: الكل</option><option value="direct">كراسة منشورة: تحميل مباشر</option><option value="purchase">كراسة منشورة: تتطلب الشراء</option><option value="page">كراسة منشورة: صفحة رسمية</option></select></label><label class="filter-field" data-filter-field="priceFilter"><span class="filter-label">قيمة الكراسة</span><select id="priceFilter" class="filter-select" aria-label="تصفية حسب قيمة الكراسة من المصدر: مجانية أو بمقابل أو غير محدد"><option value="">كل القيم</option><option value="free">قيمة الكراسة: مجانية</option><option value="paid">قيمة الكراسة: بمقابل</option><option value="no_booklet">قيمة الكراسة: لا تتطلب كراسة (تأجير مؤقت)</option><option value="unknown">قيمة الكراسة: غير محدد</option></select></label><label class="filter-field" data-filter-field="investmentModelFilter"><span class="filter-label">نموذج الاستثمار</span><select id="investmentModelFilter" class="filter-select" aria-label="تصفية حسب نموذج الاستثمار"><option value="">كل نماذج الاستثمار</option></select></label><label class="filter-field" data-filter-field="assetFacilityTypeFilter"><span class="filter-label">نوع الأصل أو الموقع</span><select id="assetFacilityTypeFilter" class="filter-select" aria-label="تصفية حسب نوع الأصل أو الموقع"><option value="">كل أنواع الأصول والمواقع</option></select></label><label class="filter-field" data-filter-field="archiveFilter" data-role="admin,analyst"><span class="filter-label">العرض</span><select id="archiveFilter" class="filter-select" data-role="admin,analyst" aria-label="عرض الفرص المتاحة أو المنتهية" title="الفرص المنتهية لا تظهر للعموم"><option value="">الفرص المتاحة</option><option value="recent">منتهية حديثاً (حتى 30 يوماً)</option><option value="archive">الأرشيف (أكثر من 30 يوماً)</option></select></label></div></details></div><div class="active-filters" id="activeFilters" aria-live="polite"></div><div class="table-wrap"><div class="opportunity-sort-bar" role="group" aria-label="ترتيب الفرص"><span>ترتيب حسب</span><button type="button" class="table-sort" data-sort-key="title" data-sort-label="الفرصة" data-column="opportunity">الفرصة</button><button type="button" class="table-sort" data-sort-key="owner" data-sort-label="الجهة المالكة" data-column="owner">الجهة المالكة</button><button type="button" class="table-sort" data-sort-key="sector" data-sort-label="القطاع" data-column="sector">القطاع</button><button type="button" class="table-sort" data-sort-key="activity" data-sort-label="النشاط" data-column="activity">النشاط</button><button type="button" class="table-sort" data-sort-key="area" data-sort-label="المساحة" data-column="area">المساحة</button><button type="button" class="table-sort" data-sort-key="deadline" data-sort-label="آخر موعد" data-column="deadline">آخر موعد</button><button type="button" class="table-sort" data-sort-key="status" data-sort-label="الحالة" data-column="status">الحالة</button></div><div id="opportunityRows" class="opportunity-list" role="list" aria-label="قائمة الفرص الاستثمارية"></div><div id="emptyTable" class="table-empty">لا توجد فرص مطابقة لمعايير البحث الحالية.</div></div><div class="table-footer"><span id="tableCount">—</span><div class="table-pagination" aria-label="التنقل بين صفحات الفرص"><button id="previousPage" class="page-button" aria-label="الصفحة السابقة">السابق</button><span id="pageSummary" aria-live="polite">—</span><button id="nextPage" class="page-button" aria-label="الصفحة التالية">التالي</button></div><span>القيم غير المنشورة من المصدر تظل فارغة.</span></div></section>
+      </div><div class="tab-panel" data-tab-group="opportunities" data-tab-name="analysis" data-role="admin,analyst" hidden><section class="dashboard-rebuild" id="view-data-dashboard" aria-busy="true">
         
         <header class="rd-page-head">
           <div class="rd-title-group"><h1>تحليل الفرص الاستثمارية</h1></div>
-          <div class="rd-page-actions"><a class="button button-dark" id="dashExportXlsx" href="/api/export.xlsx" download>تصدير Excel</a></div>
+          <div class="rd-page-actions"><a class="button button-dark" id="dashExportXlsx" href="/api/export.xlsx" download data-role="admin,analyst">تصدير Excel</a></div>
         </header>
                 
         <div id="dataDashboardError" class="rd-error" role="alert" hidden></div>
@@ -147,7 +189,18 @@
         
         <p class="rd-footnote">المصدر: قاعدة الفرص الموحدة. يستبعد إجمالي الفرص السجلات المدمجة؛ وتبقى السجلات المصدرية لأغراض التتبع.</p>
       </section></div></section>
-<section class="page-view" id="view-sources"><nav class="page-tabs" role="tablist" aria-label="أقسام الصفحة" data-tab-bar="sources"><button type="button" role="tab" class="page-tab" data-tab-link="sources" data-tab-name="sources" aria-selected="false">المصادر</button><button type="button" role="tab" class="page-tab" data-tab-link="sources" data-tab-name="log" aria-selected="false" data-role="admin">السجل</button></nav><div class="tab-panel" data-tab-group="sources" data-tab-name="sources" id="panel-sources"><div class="page-heading compact"><div><div class="eyebrow">سجل الناشرين الرسميين</div><h1>المصادر الرسمية</h1><p>حالة كل مصدر رسمي، وما يتيحه من فرص.</p><p class="last-update-line"><b>آخر تحديث ناجح:</b> <span id="sourcesLastUpdate">جارٍ التحميل…</span></p></div><div class="heading-actions"><button class="button button-dark" id="syncAll3" data-role="admin,analyst">⟳ مزامنة المصادر المفعّلة</button></div></div><div class="coverage-legend"><span title="المصدر ينشر كل فرصه للعموم"><i class="coverage-full"></i>مكتملة من المصدر العام</span><span title="مكتملة للجزء الذي تتابعه المنصة من المصدر"><i class="coverage-defined"></i>مكتملة ضمن النطاق المحدد</span><span title="المصدر لا ينشر كل فرصه للعموم"><i class="coverage-limited"></i>المصدر يتيح بيانات محدودة</span></div><div id="sourceCards" class="source-cards"></div><p class="sources-note" id="sourcesNote" aria-live="polite"></p></div><div class="tab-panel" data-tab-group="sources" data-tab-name="log" hidden><section id="view-activity"><div class="page-heading compact"><div><div class="eyebrow">سجل النظام</div><h1>سجل تحديث المصادر</h1><p>كل مرة قرأت فيها المنصة مصدرًا رسميًا، ونتيجتها.</p></div></div><section class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>المصدر</th><th>بدأ</th><th title="وقت الانتهاء ومدة التحديث">انتهى</th><th>النتيجة</th><th title="رقم المحاولة لهذا التحديث">المحاولة</th><th title="عدد صفحات موقع المصدر التي قُرئت">الصفحات</th><th title="كل الإعلانات التي قُرئت من المصدر">الإعلانات المقروءة</th><th title="الإعلانات الواقعة ضمن نطاق الأحساء">ضمن الأحساء</th><th title="فرص لم تكن موجودة من قبل">جديدة</th><th title="فرص موجودة تغيّرت بياناتها">تحديثات</th><th>ملاحظة</th></tr></thead><tbody id="jobRows"></tbody></table><div id="emptyJobs" class="table-empty">لم تتم أي عملية تحديث بعد.</div></div></section></section></div></section>
+<section class="page-view" id="view-sources"><div class="visitor-only vs" id="visitorSources"><div class="page-heading compact"><div><div class="eyebrow">سجل الناشرين الرسميين</div><h1>المصادر الرسمية</h1><p id="vsSummary">الجهات الرسمية التي نجمع منها فرص الأحساء</p></div></div>
+  <div class="vs-kpis">
+    <div class="vs-kpi"><b class="vo-num" id="vsKpiSources">—</b><span>مصدراً رسمياً نرصده</span></div>
+    <div class="vs-kpi"><b class="vo-num" id="vsKpiAvailable">—</b><span>فرصة متاحة</span></div>
+    <div class="vs-kpi"><b class="vo-num" id="vsKpiSectors">—</b><span>قطاعاً تغطيه الفرص</span></div>
+  </div>
+  <div class="vs-charts">
+    <section class="vs-card-block" aria-labelledby="vsPieTitle"><header class="vo-card-head"><h2 id="vsPieTitle">حصة الفرص حسب المنصة الناشرة</h2></header><div id="vsPie"></div></section>
+  </div>
+  <div class="vs-grid" id="vsGrid"></div>
+  <section class="vs-zero" aria-labelledby="vsZeroTitle"><h2 id="vsZeroTitle">مصادر نرصدها باستمرار</h2><p class="vs-zero-note">تُضاف فرصها تلقائياً عند نشرها.</p><ul class="vs-chips" id="vsZeroChips"></ul></section>
+</div><nav class="page-tabs" role="tablist" aria-label="أقسام الصفحة" data-tab-bar="sources"><button type="button" role="tab" class="page-tab" data-tab-link="sources" data-tab-name="sources" aria-selected="false">المصادر</button><button type="button" role="tab" class="page-tab" data-tab-link="sources" data-tab-name="log" data-role="admin" aria-selected="false" data-role="admin">السجل</button></nav><div class="tab-panel" data-tab-group="sources" data-tab-name="sources" id="panel-sources"><div class="page-heading compact"><div><div class="eyebrow">سجل الناشرين الرسميين</div><h1>المصادر الرسمية</h1><p>حالة كل مصدر رسمي، وما يتيحه من فرص.</p><p class="last-update-line"><b>آخر تحديث ناجح:</b> <span id="sourcesLastUpdate">جارٍ التحميل…</span></p></div><div class="heading-actions"><button class="button button-dark" id="syncAll3" data-role="admin,analyst">⟳ مزامنة المصادر المفعّلة</button></div></div><div class="coverage-legend"><span title="المصدر ينشر كل فرصه للعموم"><i class="coverage-full"></i>مكتملة من المصدر العام</span><span title="مكتملة للجزء الذي تتابعه المنصة من المصدر"><i class="coverage-defined"></i>مكتملة ضمن النطاق المحدد</span><span title="المصدر لا ينشر كل فرصه للعموم"><i class="coverage-limited"></i>المصدر يتيح بيانات محدودة</span></div><div id="sourceCards" class="source-cards"></div><p class="sources-note" id="sourcesNote" aria-live="polite"></p></div><div class="tab-panel" data-tab-group="sources" data-tab-name="log" data-role="admin" hidden><section id="view-activity"><div class="page-heading compact"><div><div class="eyebrow">سجل النظام</div><h1>سجل تحديث المصادر</h1><p>كل مرة قرأت فيها المنصة مصدرًا رسميًا، ونتيجتها.</p></div></div><section class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>المصدر</th><th>بدأ</th><th title="وقت الانتهاء ومدة التحديث">انتهى</th><th>النتيجة</th><th title="رقم المحاولة لهذا التحديث">المحاولة</th><th title="عدد صفحات موقع المصدر التي قُرئت">الصفحات</th><th title="كل الإعلانات التي قُرئت من المصدر">الإعلانات المقروءة</th><th title="الإعلانات الواقعة ضمن نطاق الأحساء">ضمن الأحساء</th><th title="فرص لم تكن موجودة من قبل">جديدة</th><th title="فرص موجودة تغيّرت بياناتها">تحديثات</th><th>ملاحظة</th></tr></thead><tbody id="jobRows"></tbody></table><div id="emptyJobs" class="table-empty">لم تتم أي عملية تحديث بعد.</div></div></section></section></div></section>
 <section class="page-view" id="view-review"><section class="panel nsr-panel" id="newSourceReview" hidden aria-labelledby="newSourceReviewTitle">
   <div class="nsr-head"><h2 id="newSourceReviewTitle">فرص جديدة من مصادر جديدة — بانتظار الاعتماد <span id="newSourceReviewCount" class="nsr-count" aria-live="polite">—</span></h2>
   <p class="nsr-muted">هذه الفرص محفوظة للمراجعة فقط ولا تظهر للمستخدمين. الاعتماد ينشئ فرصة جديدة ويعرضها في الفرص المتاحة. الرفض يخفيها ولا ينشرها، ويجب كتابة سبب للرفض.</p></div>
@@ -216,13 +269,179 @@
             
       <section class="page-view" id="view-alerts"><div class="page-heading compact"><div><div class="eyebrow">متابعة النظام</div><h1>التنبيهات</h1><p>حالات تتطلب الاطلاع أو الإقرار من المسؤول.</p></div><div class="heading-actions"><select id="alertStatus"><option value="OPEN">مفتوحة</option><option value="ACKNOWLEDGED">تم الاطلاع</option><option value="RESOLVED">تمت المعالجة</option></select></div></div><div id="alertsList" class="alerts-list"></div><div id="emptyAlerts" class="panel table-empty show">لا توجد تنبيهات بهذه الحالة.</div></section>
 
-      <section class="page-view" id="view-admin"><div class="panel" id="hiddenSourcesPanel"><h2>المصادر المخفية من صفحات الأحساء</h2><p>لا تُحذف هذه المصادر ولا تُعطَّل: تبقى مسجلة ومهيأة، وتظهر هنا للمشرف فقط.</p><div id="hiddenSourcesList"></div></div><div class="page-heading compact"><div><div class="eyebrow">إعدادات المنصة</div><h1>إعدادات المنصة</h1><p>عمليات النظام والمستخدمون والجداول. التفاصيل التقنية متاحة للمسؤولين.</p></div><button class="button button-quiet" id="adminRefresh">تحديث الحالة</button></div><section class="panel admin-status-panel"><div class="panel-heading"><div><span class="section-kicker">حالة التشغيل</span><h2>حالة الخدمات</h2></div></div><div id="systemStatus" class="admin-metrics"></div></section><section class="panel raw-panel dq-status-panel"><div class="panel-heading"><div><span class="section-kicker">سلامة البيانات</span><h2>آخر فحص جودة</h2><p id="dqRunMeta">لم يُسجّل فحص بعد.</p></div><button class="button button-quiet" id="dqRunNow">تشغيل فحص كامل</button></div><div id="dqStatusSummary" class="admin-metrics"></div><div id="dqFailureDetails" class="dq-failures" aria-live="polite"></div></section><section class="panel raw-panel"><div class="panel-heading"><div><span class="section-kicker">الجدولة</span><h2>جداول المصادر</h2></div><div class="heading-actions"><button class="button button-quiet" data-operation="pause-schedules">إيقاف الجداول</button><button class="button button-quiet" data-operation="resume-schedules">استئناف الجداول</button></div></div><div id="scheduleList" class="schedule-list"></div></section><section class="panel raw-panel"><div class="panel-heading"><div><span class="section-kicker">الصلاحيات</span><h2>المستخدمون</h2></div></div><form id="userCreateForm" class="user-form"><label>الاسم<input name="display_name" required maxlength="200"></label><label>البريد الإلكتروني<input name="email" type="email" required></label><label>الدور<select name="role"><option value="viewer">مشاهد</option><option value="analyst">محلل</option><option value="admin">مسؤول</option></select></label><label>كلمة المرور المؤقتة<input name="password" type="password" minlength="12" required></label><button class="button button-dark" type="submit">إضافة مستخدم</button></form><div id="userList" class="user-list"></div></section></section>
+      <section class="page-view" id="view-investors">
+<nav class="page-tabs" role="tablist" aria-label="أقسام المستثمرين" data-tab-bar="investors"><button type="button" role="tab" class="page-tab" data-tab-link="investors" data-tab-name="database" aria-selected="false" data-role="admin">قاعدة بيانات المستثمرين</button><button type="button" role="tab" class="page-tab" data-tab-link="investors" data-tab-name="pending" aria-selected="false" data-role="admin">بانتظار الموافقة <span class="tab-badge" id="invPendingBadge" hidden></span></button><button type="button" role="tab" class="page-tab" data-tab-link="investors" data-tab-name="demand" aria-selected="false" data-role="admin,analyst">طلب المستثمرين</button><button type="button" role="tab" class="page-tab" data-tab-link="investors" data-tab-name="questions" aria-selected="false" data-role="admin">الأسئلة</button><button type="button" role="tab" class="page-tab" data-tab-link="investors" data-tab-name="settings" aria-selected="false" data-role="admin">إعدادات المطابقة وسياسة الخصوصية</button></nav>
+<div class="tab-panel" data-tab-group="investors" data-tab-name="database" id="panel-investors-database">
+  <div class="page-heading compact"><div><div class="eyebrow">المستثمرون المسجلون</div><h1>قاعدة بيانات المستثمرين</h1><p>بيانات الأشخاص للمدير فقط. كل اطلاع وتصدير يُسجَّل باسم من قام به وتاريخه.</p></div></div>
+  <section class="panel inv-panel">
+    <div class="inv-filters">
+      <input id="invQ" type="search" placeholder="بحث بالاسم أو البريد أو الجهة" aria-label="بحث">
+      <select id="invStatus" aria-label="الحالة"><option value="">كل الحالات</option><option value="ACTIVE">نشط</option><option value="PENDING_VERIFICATION">بانتظار التأكيد</option><option value="PENDING_APPROVAL">بانتظار الموافقة</option><option value="REJECTED">مرفوض</option><option value="DELETION_REQUESTED">طلب حذف</option><option value="DELETED">محذوف</option></select>
+      <select id="invBudget" aria-label="الميزانية"><option value="">كل الميزانيات</option><option value="under_500k">أقل من 500 ألف</option><option value="500k_5m">500 ألف – 5 مليون</option><option value="5m_50m">5 – 50 مليون</option><option value="over_50m">أكثر من 50 مليون</option></select>
+      <select id="invType" aria-label="نوع المستثمر"><option value="">كل الأنواع</option><option value="individual">فرد</option><option value="sme">منشأة صغيرة ومتوسطة</option><option value="large_company">شركة كبيرة</option><option value="fund">صندوق أو جهة استثمارية</option></select>
+      <select id="invSector" aria-label="القطاع"><option value="">كل القطاعات</option></select>
+      <label class="inv-date">من <input id="invFrom" type="date"></label>
+      <label class="inv-date">إلى <input id="invTo" type="date"></label>
+      <button class="button button-quiet" type="button" id="invApply">تطبيق</button>
+      <button class="button button-gold" type="button" id="invExport">تصدير Excel</button>
+    </div>
+    <p class="investor-status" id="invCount"></p>
+    <div id="invList" class="inv-table-wrap"></div>
+    <div class="inv-pager"><button class="button button-quiet" type="button" id="invPrev">السابق</button><span id="invPage"></span><button class="button button-quiet" type="button" id="invNext">التالي</button></div>
+  </section>
+  <section class="panel inv-panel" id="invProfile" hidden></section>
+</div>
+<div class="tab-panel" data-tab-group="investors" data-tab-name="pending" id="panel-investors-pending" hidden>
+  <div class="page-heading compact"><div><div class="eyebrow">مراجعة الحسابات الجديدة</div><h1>بانتظار الموافقة</h1><p>حسابات سجّلها مستثمرون ولم تُفعَّل بعد. لا يستطيع أي منها الدخول قبل القرار. كل قرار يُسجَّل باسمك وتاريخه وسببه.</p></div></div>
+  <section class="panel inv-panel">
+    <p class="investor-status" id="invPendingCount"></p>
+    <p class="investor-status">الإجابات هنا ما أجاب به المستثمر أثناء التسجيل. «جزئي» يعني أن المستثمر أغلق المعالج قبل الإكمال، وسيكمله بعد الموافقة.</p>
+    <div class="inv-bulk"><label>سبب الرفض للمحدد (اختياري)<input id="invBulkReason" maxlength="500"></label><button class="button button-quiet" type="button" id="invBulkReject">رفض المحدد</button></div>
+    <div id="invPendingList" class="inv-table-wrap"></div>
+  </section>
+</div>
+<div class="tab-panel" data-tab-group="investors" data-tab-name="demand" id="panel-investors-demand" hidden>
+  <div class="page-heading compact"><div><div class="eyebrow">طلب المستثمرين</div><h1>الطلب مقابل الفرص المتاحة</h1><p>أرقام تجميعية فقط. الخانات التي فيها أقل من خمسة مستثمرين مُخفاة. التطابق استرشادي ولا يمثل قيمة استثمارية رسمية.</p></div></div>
+  <section class="panel inv-panel" id="invDemand"></section>
+</div>
+<div class="tab-panel" data-tab-group="investors" data-tab-name="questions" id="panel-investors-questions" hidden>
+  <div class="page-heading compact"><div><div class="eyebrow">استبيان المستثمرين</div><h1>الأسئلة</h1><p>أسئلة المطابقة مرتبطة بقواعد المطابقة: يمكن تعديل نصها وترتيبها وإضافة خيارات مدعومة، ولا يمكن حذفها أو إخفاؤها. أسئلة المعلومات يمكن إضافتها أو إخفاؤها.</p></div></div>
+  <div id="invEditor"></div>
+</div>
+<div class="tab-panel" data-tab-group="investors" data-tab-name="settings" id="panel-investors-settings" hidden>
+  <div class="page-heading compact"><div><div class="eyebrow">المطابقة والخصوصية</div><h1>إعدادات المطابقة وسياسة الخصوصية</h1><p>حدود شرائح الحجم المستخدمة في المطابقة، ونص إشعار الخصوصية الذي يوافق عليه المستثمر.</p></div></div>
+  <div id="invSettings"></div>
+</div>
+</section>
+<section class="page-view" id="view-admin"><div class="panel" id="alertSoundSettings">
+<h2>صوت التنبيهات</h2>
+<p class="muted">اختر مستوى الصوت ونغمة التنبيه. هذه الإعدادات خاصة بهذا المتصفح، أما مستويات التنبيه فتُحدَّد للمنصة كلها من قبل المشرف.</p>
+<label class="setting-row"><input type="checkbox" id="alertSoundEnabled"> <span>تشغيل صوت التنبيهات</span></label>
+<label class="setting-row"><span>مستوى الصوت</span> <input type="range" id="alertSoundVolume" min="0" max="100" step="5" value="80" aria-label="مستوى الصوت"> <output id="alertSoundVolumeValue" for="alertSoundVolume">80%</output></label>
+<fieldset class="setting-row"><legend>نغمة التنبيه</legend>
+<label><input type="radio" name="alertSoundTone" value="bell" checked> جرس</label>
+<label><input type="radio" name="alertSoundTone" value="sharp"> تنبيه حاد</label>
+<label><input type="radio" name="alertSoundTone" value="calm"> نغمة هادئة</label>
+</fieldset>
+<fieldset class="setting-row" id="alertSoundSeverities"><legend>مستويات التنبيه التي تُسمع (للمنصة كلها)</legend>
+<label><input type="checkbox" value="CRITICAL"> حرج</label>
+<label><input type="checkbox" value="HIGH"> مرتفع</label>
+<label><input type="checkbox" value="WARNING"> تحذير</label>
+<label><input type="checkbox" value="INFO"> معلومة</label>
+</fieldset>
+<div class="setting-row alert-sound-actions"><button class="button button-gold" id="alertSoundSaveSeverities" type="button" hidden>حفظ مستويات التنبيه للمنصة</button> <button class="button button-quiet" id="alertSoundTest" type="button">تجربة الصوت</button></div>
+<p id="alertSoundStatus" role="status" class="muted"></p>
+</div>
+<div class="panel admin-only" id="hiddenSourcesPanel"><h2>المصادر المخفية من صفحات الأحساء</h2><p>لا تُحذف هذه المصادر: تبقى مسجلة بسجلاتها وتاريخها، وتظهر هنا للمشرف فقط. بعضها مُعطَّل بقرار المالك فلا يُزامَن ولا يظهر في صفحات الأحساء.</p><div id="hiddenSourcesList"></div></div><div class="page-heading compact"><div><div class="eyebrow">إعدادات المنصة</div><h1>إعدادات المنصة</h1><p>عمليات النظام والمستخدمون والجداول. التفاصيل التقنية متاحة للمسؤولين.</p></div><button class="button button-quiet" id="adminRefresh">تحديث الحالة</button></div><section class="panel admin-status-panel admin-only"><div class="panel-heading admin-only"><div><span class="section-kicker">حالة التشغيل</span><h2>حالة الخدمات</h2></div></div><div id="systemStatus" class="admin-metrics"></div></section><section class="panel raw-panel dq-status-panel"><div class="panel-heading"><div><span class="section-kicker">سلامة البيانات</span><h2>آخر فحص جودة</h2><p id="dqRunMeta">لم يُسجّل فحص بعد.</p></div><button class="button button-quiet" id="dqRunNow">تشغيل فحص كامل</button></div><div id="dqStatusSummary" class="admin-metrics"></div><div id="dqFailureDetails" class="dq-failures" aria-live="polite"></div></section><section class="panel raw-panel"><div class="panel-heading"><div><span class="section-kicker">الجدولة</span><h2>جداول المصادر</h2></div><div class="heading-actions"><button class="button button-quiet" data-operation="pause-schedules">إيقاف الجداول</button><button class="button button-quiet" data-operation="resume-schedules">استئناف الجداول</button></div></div><div id="scheduleList" class="schedule-list"></div></section><section class="panel raw-panel"><div class="panel-heading"><div><span class="section-kicker">الصلاحيات</span><h2>المستخدمون</h2></div></div><form id="userCreateForm" class="user-form"><label>الاسم<input name="display_name" required maxlength="200"></label><label>البريد الإلكتروني<input name="email" type="email" required></label><label>الدور<select name="role"><option value="viewer">مشاهد</option><option value="analyst">محلل</option><option value="admin">مسؤول</option><option value="investor">مستثمر</option></select></label><label>الجوال (للمستثمر فقط)<input name="mobile" type="tel" maxlength="30" placeholder="05XXXXXXXX"></label><label>الجهة (اختياري، للمستثمر)<input name="organization" maxlength="300"></label><label class="investor-consent"><input name="consent_confirmed" type="checkbox"> أقرّ بأن المستثمر وافق على إشعار الخصوصية (للمستثمر فقط)</label><label>كلمة المرور المؤقتة<input name="password" type="password" minlength="12" required></label><button class="button button-dark" type="submit">إضافة مستخدم</button></form><div id="userList" class="user-list"></div></section></section>
     </div>
   </main>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="modal" aria-hidden="true"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><button class="modal-close" id="modalClose" aria-label="إغلاق">×</button><div id="modalBody"></div></section></div>
 <dialog id="loginDialog" class="login-dialog"><form id="loginForm"><div class="login-brand"><img class="login-authority-logo" src="/static/brand/ahda-logo-primary.svg" alt="هيئة تطوير الأحساء | Al Ahsa Development Authority" width="363" height="122"></div><h2>تسجيل الدخول</h2><p>أدخل بيانات حسابك للوصول إلى أدوات العمل.</p><label>البريد الإلكتروني<input id="loginEmail" type="email" autocomplete="username" required></label><label>كلمة المرور<input id="loginPassword" type="password" autocomplete="current-password" required></label><button class="button button-dark" type="submit">دخول</button><p id="loginError" role="alert"></p></form></dialog>
+<div class="investor-notice" id="investorNotice" role="status" hidden></div>
+<dialog id="investorRegisterDialog" class="investor-dialog"><div class="investor-dialog-body"><form id="investorRegisterForm"><h2>إنشاء حساب مستثمر</h2><p class="investor-status">أنشئ حسابك لعرض الفرص المناسبة لك. نحتاج إلى تأكيد بريدك الإلكتروني أولاً.</p><label>الاسم الكامل<input type="text" name="name" required maxlength="200" autocomplete="name"></label><label>البريد الإلكتروني<input type="email" name="email" required maxlength="255" autocomplete="email"></label><label>رقم الجوال<input type="tel" name="mobile" required maxlength="30" placeholder="05XXXXXXXX" autocomplete="tel"></label><label>الجهة (اختياري)<input type="text" name="organization" maxlength="300"></label><label>كلمة المرور<input type="password" name="password" required minlength="12" maxlength="256" autocomplete="new-password"></label><p class="investor-status">12 حرفاً على الأقل، تتضمن حروفاً وأرقاماً.</p><label class="investor-consent"><input type="checkbox" name="privacy_accepted" required> أوافق على إشعار الخصوصية وعلى معالجة بياناتي لغرض عرض الفرص المناسبة لي.</label><label class="investor-consent"><input type="checkbox" name="notifications_accepted"> أرغب في تلقي إشعارات بالفرص الجديدة (اختياري، ويمكن إلغاؤه لاحقاً).</label><div class="investor-hp" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"><label>لا تملأ هذا الحقل<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div><input type="hidden" id="investorFormToken" value=""><p class="investor-error" id="investorRegisterError" role="alert"></p><div class="investor-actions"><button class="button button-gold" type="submit">إنشاء الحساب</button><button class="button button-quiet" type="button" onclick="document.getElementById('investorRegisterDialog').close()">إلغاء</button></div></form></div></dialog>
+<div class="investor-shell" id="investorShell" hidden>
+  <header class="inv-topbar">
+    <div class="inv-brand"><span class="inv-brand-mark" aria-hidden="true">رصد</span><span class="inv-brand-title">مساحتي الاستثمارية</span></div>
+    <div class="inv-account">
+      <button type="button" class="inv-account-btn" id="invAccountBtn" aria-haspopup="menu" aria-expanded="false"><span class="inv-avatar" id="invAvatar" aria-hidden="true">م</span><span id="invUserName">المستثمر</span></button>
+      <div class="inv-menu" id="invMenu" role="menu" aria-label="قائمة الحساب" hidden>
+        <button type="button" role="menuitem" data-inv-go="dashboard"><svg class="ui-icon" aria-hidden="true"><use href="#ui-icon-star"/></svg>مساحتي</button>
+        <button type="button" role="menuitem" data-inv-go="saved"><svg class="ui-icon" aria-hidden="true"><use href="#ui-icon-list"/></svg>قائمتي</button>
+        <button type="button" role="menuitem" data-inv-go="timeline"><svg class="ui-icon" aria-hidden="true"><use href="#ui-icon-calendar"/></svg>مواعيدي</button>
+        <button type="button" role="menuitem" data-inv-go="account"><svg class="ui-icon" aria-hidden="true"><use href="#ui-icon-shield"/></svg>الحساب والخصوصية</button>
+        <button type="button" role="menuitem" id="invLogout"><svg class="ui-icon" aria-hidden="true"><use href="#ui-icon-logout"/></svg>تسجيل الخروج</button>
+      </div>
+    </div>
+  </header>
+  <nav class="inv-tabs" role="tablist" aria-label="أقسام مساحتي">
+    <button type="button" role="tab" class="inv-tab is-active" data-inv-tab="dashboard" aria-selected="true">مساحتي</button>
+    <button type="button" role="tab" class="inv-tab" data-inv-tab="saved" aria-selected="false">قائمتي</button>
+    <button type="button" role="tab" class="inv-tab" data-inv-tab="timeline" aria-selected="false">مواعيدي</button>
+    <button type="button" role="tab" class="inv-tab" data-inv-tab="account" aria-selected="false">الحساب والخصوصية</button>
+  </nav>
+
+  <section class="inv-panel" data-inv-panel="dashboard" id="invPanelDashboard">
+    <div class="inv-hero">
+      <div class="inv-hero-text">
+        <p class="inv-eyebrow">مساحتك الاستثمارية</p>
+        <h1 id="invGreeting">أهلاً بك</h1>
+        <div class="inv-chips" id="invChips" aria-label="ملفك الاستثماري"></div>
+        <button type="button" class="button button-quiet inv-edit-profile" id="invEditProfile">تعديل الملف الاستثماري</button>
+      </div>
+    </div>
+    <div class="inv-kpis" role="list">
+      <article class="inv-kpi" role="listitem"><span class="inv-kpi-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-star"/></svg></span><b id="kpiMatched">0</b><small>فرص مناسبة لك</small></article>
+      <article class="inv-kpi inv-kpi-warn" role="listitem"><span class="inv-kpi-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-calendar"/></svg></span><b id="kpiClosing">0</b><small>تُغلق خلال 30 يوماً</small></article>
+      <article class="inv-kpi inv-kpi-new" role="listitem"><span class="inv-kpi-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-pin"/></svg></span><b id="kpiNew">0</b><small>جديد منذ آخر زيارة</small></article>
+    </div>
+    <p class="inv-newbanner" id="invNewBanner" hidden></p>
+    <div class="inv-toolbar">
+      <div class="inv-seg" role="group" aria-label="طريقة العرض">
+        <button type="button" class="is-active" data-inv-view="cards" aria-pressed="true">بطاقات</button>
+        <button type="button" data-inv-view="map" aria-pressed="false">خريطة</button>
+      </div>
+      <span class="investor-status" id="invCountLine" aria-live="polite"></span>
+    </div>
+    <h3 class="inv-section-title" id="invMatchedTitle">مطابقة لاهتماماتك</h3>
+    <div class="inv-cards" id="invCards"></div>
+    <section class="inv-other" id="invOtherWrap" aria-labelledby="invOtherTitle" hidden>
+      <h3 class="inv-section-title" id="invOtherTitle">فرص أخرى قد تهمك</h3>
+      <p class="investor-status" id="invOtherCount" aria-live="polite"></p>
+      <div class="inv-cards" id="invOther"></div>
+    </section>
+    <div class="inv-map-wrap" id="invMapWrap" hidden>
+      <div class="inv-map" id="invMap"></div>
+    </div>
+    <p class="investor-disclaimer" id="invDisclaimer"></p>
+    <div class="inv-empty" id="invEmpty" hidden></div>
+  </section>
+
+  <section class="inv-panel" data-inv-panel="saved" id="invPanelSaved" hidden>
+    <div class="inv-toolbar"><h2 class="inv-h2">قائمتي</h2><span class="investor-status" id="invSavedCount"></span></div>
+    <div class="inv-saved" id="invSaved"></div>
+    <div class="inv-compare-tray" id="invCompareTray" hidden>
+      <span id="invCompareCount"></span>
+      <button type="button" class="button button-gold" id="invCompareOpen">قارن المحدد</button>
+      <button type="button" class="button button-quiet" id="invCompareClear">مسح التحديد</button>
+    </div>
+    <div class="inv-compare" id="invCompare" hidden></div>
+  </section>
+
+  <section class="inv-panel" data-inv-panel="timeline" id="invPanelTimeline" hidden>
+    <div class="inv-toolbar"><h2 class="inv-h2">مواعيدي</h2></div>
+    <ol class="inv-timeline" id="invTimeline"></ol>
+    <p class="investor-status" id="invTimelineEmpty" hidden>لا توجد مواعيد قادمة لقائمتك أو لفرصك المناسبة.</p>
+  </section>
+
+  <section class="inv-panel" data-inv-panel="account" id="invPanelAccount" hidden>
+    <h2 class="inv-h2">الحساب والخصوصية</h2>
+    <div class="inv-account-card">
+      <label class="investor-consent"><input type="checkbox" id="investorNotifications"> أوافق على إشعارات الفرص الجديدة المناسبة لي.</label>
+      <p class="investor-status">تُسجَّل موافقتك على النسخة الحالية من إشعار الخصوصية.</p>
+      <div class="investor-actions">
+        <button type="button" class="button button-quiet" id="investorDeleteBtn">طلب حذف حسابي وبياناتي</button>
+        <button type="button" class="button button-quiet" id="investorLogoutBtn">تسجيل الخروج</button>
+      </div>
+    </div>
+  </section>
+
+</div>
+  <div class="inv-wizard" id="invWizard" role="dialog" aria-modal="true" aria-labelledby="invWizTitle" hidden>
+    <div class="inv-wiz-head">
+      <button type="button" class="button button-quiet" id="invWizClose" aria-label="إغلاق المعالج">إغلاق</button>
+      <div class="inv-progress" role="progressbar" aria-label="تقدم الإعداد" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="invProgressBar"></span></div>
+      <span class="investor-status" id="invWizStep"></span>
+    </div>
+    <div class="inv-wiz-body" id="invWizBody"></div>
+    <div class="inv-wiz-foot">
+      <button type="button" class="button button-quiet" id="invWizBack">رجوع</button>
+      <span class="inv-live" id="invWizCount" aria-live="polite"></span>
+      <button type="button" class="button button-gold" id="invWizNext">التالي</button>
+    </div>
+  </div>
+
 <dialog id="changePasswordDialog" class="login-dialog change-password-dialog" aria-labelledby="changePasswordTitle"><form id="changePasswordForm"><h2 id="changePasswordTitle">تغيير كلمة المرور</h2><p>اختر كلمة مرور جديدة لحسابك.</p><label for="currentPassword">كلمة المرور الحالية</label><div class="password-input-row"><input id="currentPassword" name="current_password" type="password" autocomplete="current-password" required maxlength="256"><button type="button" class="password-visibility" data-password-target="currentPassword" aria-label="إظهار كلمة المرور">إظهار</button></div><label for="newPassword">كلمة المرور الجديدة</label><div class="password-input-row"><input id="newPassword" name="new_password" type="password" autocomplete="new-password" required minlength="12" maxlength="256" aria-describedby="changePasswordPolicy"><button type="button" class="password-visibility" data-password-target="newPassword" aria-label="إظهار كلمة المرور">إظهار</button></div><small id="changePasswordPolicy" class="password-policy">12 محرفًا على الأقل</small><label for="confirmNewPassword">تأكيد كلمة المرور الجديدة</label><div class="password-input-row"><input id="confirmNewPassword" name="confirm_new_password" type="password" autocomplete="new-password" required minlength="12" maxlength="256"><button type="button" class="password-visibility" data-password-target="confirmNewPassword" aria-label="إظهار كلمة المرور">إظهار</button></div><p id="changePasswordError" class="change-password-error" role="alert" aria-live="assertive"></p><p id="changePasswordSuccess" class="change-password-success" role="status" aria-live="polite"></p><div class="change-password-actions"><button class="button button-dark" id="saveNewPassword" type="submit">حفظ كلمة المرور الجديدة</button><button class="button button-quiet" id="cancelPasswordChange" type="button">إلغاء</button></div></form></dialog>
 <script src="/static/vendor/leaflet-1.9.4/leaflet.js" defer></script>
 <script src="/static/vendor/leaflet-markercluster-1.5.3/leaflet.markercluster.js" defer></script>
@@ -230,12 +449,18 @@
 <script src="/static/national-geography.js?v=ui-clarity-1" defer></script>
 <script src="/static/labels.js?v=status-groups-1" defer></script>
 <script src="/static/sector-rows.js?v=ui-cleanup-1" defer></script>
-<script src="/static/geo-map.js?v=geo-map-13" defer></script>
-<script src="/static/app.js?v=ui-fix-11" defer></script>
-<script src="/static/data-dashboard.js?v=ui-fix-7" defer></script>
+<script src="/static/geo-map.js?v=geo-map-19" defer></script>
+<script src="/static/app-dialog.js?v=app-dialog-1" defer></script>
+<script src="/static/bar-helper.js?v=bar-helper-1" defer></script>
+<script src="/static/app.js?v=app-visitor-10" defer></script>
+<script src="/static/investor-map.js?v=investor-map-5" defer></script>
+<script src="/static/investor.js?v=investor-17" defer></script>
+<script src="/static/investor-admin.js?v=investor-admin-5" defer></script>
+<script src="/static/data-dashboard.js?v=ui-fix-8" defer></script>
 <script src="/static/ui-interactions.js?v=platform-dark-bento-v2" defer></script>
 <script src="/static/document-review.js?v=doc-review-v1" defer></script>
 <script src="/static/new-source-review.js?v=nsr-1" defer></script>
+    <script src="/static/alert-sound.js?v=alert-sound-3" defer></script>
 </body>
 </html>
 

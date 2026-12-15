@@ -120,3 +120,12 @@ def pytest_runtest_call(item):
         yield
     finally:
         finished.set()
+
+
+@pytest.fixture
+def staff_analytics(monkeypatch):
+    """Analytics and export parity tests read the staff view (admin or analyst). The visitor gate itself, and the
+    anonymous 401 on every download, is tested in tests/test_visitor_overview.py."""
+    from app import main as app_main
+    monkeypatch.setattr(app_main, "require_staff_session", lambda: {"role": "analyst"})
+    monkeypatch.setattr(app_main, "requester_sees_internal_detail", lambda: True)

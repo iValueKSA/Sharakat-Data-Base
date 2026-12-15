@@ -221,19 +221,23 @@ def gather(db, *, today: date):
     keys_by_master: dict[int, list[str]] = {}
     official: dict[int, tuple[str, str]] = {}   # master id -> (official page url, official reference)
     if ids:
-        from .source_links import resolve_source_link
+        from .source_links import UNAVAILABLE_CONFIRMED, preferred_official_record
+        from .document_collection.booklet_scope import active_not_found_ids
+        dead_ids = active_not_found_ids(db)
+        records_by_master: dict[int, list] = {}
         for record, source in db.execute(select(SourceOpportunity, Source).join(
                 Source, Source.id == SourceOpportunity.source_id).where(SourceOpportunity.master_opportunity_id.in_(ids))
                 .order_by(SourceOpportunity.id)).all():
             keys_by_master.setdefault(record.master_opportunity_id, []).append(source.source_key)
-            # Prefer the Furas record (the official listing); otherwise the first record in id order.
-            preferred = official.get(record.master_opportunity_id)
-            if preferred is None or (source.source_key == "furas" and preferred[2] != "furas"):
-                url = resolve_source_link(record, source).get("url") or ""
-                # Display rule: the official reference, or a plain numeric source id. A URL or slug is not a reference.
-                sid = record.source_opportunity_id or ""
-                reference = record.source_reference_number or (sid if _PLAIN_ID.fullmatch(sid) else "")
-                official[record.master_opportunity_id] = (url, reference, source.source_key)
+            records_by_master.setdefault(record.master_opportunity_id, []).append(record)
+        for master_id, records in records_by_master.items():
+            # The shared official-link rule (source_links.preferred_official_record), the same as the public page and
+            # the exports. An unavailable link is not printed as a clickable URL; the official reference still is.
+            chosen, link = preferred_official_record(records, dead_ids)
+            url = "" if link.get("link_health") == UNAVAILABLE_CONFIRMED else (link.get("url") or "")
+            sid = (chosen.source_opportunity_id if chosen else "") or ""
+            reference = (chosen.source_reference_number if chosen else None) or (sid if _PLAIN_ID.fullmatch(sid) else "")
+            official[master_id] = (url, reference, chosen.source.source_key if chosen and chosen.source else "")
     out = []
     for m in masters:
         kind = kind_for(m.submission_deadline, m.status, keys_by_master.get(m.id, []))

@@ -10,7 +10,7 @@ from .models import (ChangeHistory, DuplicateCandidate, FieldProvenance, MergeAu
                      Opportunity, OpportunityConflict, OpportunityDocument,
                      SourceOpportunity, SystemEvent)
 from .normalization import normalize_reference
-from .service import source_authority
+from .service import source_authority, queue_conflict_idempotently
 from .entity_resolution import values_equivalent
 from .review_lifecycle import reevaluate_open_conflicts
 from .review_evidence import re_evaluate_review_evidence
@@ -133,9 +133,12 @@ def merge_candidate(db: Session, candidate: DuplicateCandidate, *, performed_by:
                 (x.source_id for x in provenance if x.field_name == field),
                 key=lambda sid: source_authority(next((r.source.source_key for r in source_records if r.source_id == sid), "")),
                 default=source_records[0].source_id)), source_records[0])
-            db.add(OpportunityConflict(opportunity_id=target.id, field_name=field,
-                selected_value=str(selected), conflicting_value=str(incoming if selected != incoming else current),
-                source_id=record.source_id, source_record_id=record.id, detected_at=now, status="OPEN"))
+            # 2026-12-09: through the shared helper, so a merge cannot regenerate a case a reviewer already
+            # settled when the two values have not materially changed (same normalizers, same fingerprint).
+            queue_conflict_idempotently(db, opportunity_id=target.id, field_name=field,
+                conflict_type="FIELD_VALUE_CONFLICT", selected_value=str(selected),
+                conflicting_value=str(incoming if selected != incoming else current),
+                source_id=record.source_id, source_record_id=record.id, detected_at=now)
         if selected != current:
             change = ChangeHistory(opportunity_id=target.id, changed_field=field,
                 previous_value=None if current is None else str(current), new_value=str(selected),

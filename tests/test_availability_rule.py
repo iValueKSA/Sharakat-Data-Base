@@ -125,3 +125,5 @@ def test_admin_conflict_list_shows_past_open_status_without_a_source_and_the_mal
     assert "PAST-OPEN-SOURCE" not in passed            # a source says open: it is available, not a conflict
     malformed = {item["canonical_id"] for item in body["malformed_deadline"]["items"]}
     assert malformed == {"MALFORMED"}
+
+pytestmark = pytest.mark.usefixtures("staff_analytics")  # staff analytics view; see tests/conftest.py

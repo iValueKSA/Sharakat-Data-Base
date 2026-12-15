@@ -47,7 +47,7 @@ window.AHDAFormatters = Object.freeze({ number: formatNumberLatin, integer: form
 const safe = value => toLatinDigits(value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
 const geographyStatusMarkup = item => item?.geography?.confirmed ? "" : `<small class="geo-status">${safe(item?.geography?.status_ar || "الموقع غير محدد")}</small>`;
 const aggregatedOtherSectorValue = "__aggregated_other_sectors__";
-const roleLabel = role => ({ admin: "مسؤول", analyst: "محلل", viewer: "مشاهد" }[role] || "زائر");
+const roleLabel = role => ({ admin: "مسؤول", analyst: "محلل", viewer: "مشاهد", investor: "مستثمر" }[role] || "زائر");
 const coverageLabel = value => ahdaLabel("coverage", value);
 const ownerLabel = value => ahdaLabel("owner", value);
 const locationLabel = value => ahdaLabel("location", value);
@@ -80,7 +80,10 @@ function sectorIconMarkup(value) {
   return `<svg class="ui-icon sector-icon" aria-hidden="true" focusable="false"><use href="#sector-icon-${icon}"></use></svg>`;
 }
 const opportunityTypeNames = { "غير محدد": "غير محدد", "أخرى": "أخرى" };
-const opportunityTypeLabel = value => opportunityTypeNames[value] || "غير محدد";
+// The API already sends display labels (e.g. "تأجير مؤقت"). Keep them; only an empty value or an
+// untranslated Latin code falls back to "غير محدد". Mapping every unknown label to "غير محدد" made
+// "تأجير مؤقت" collide with the real "غير محدد" option (health check 2026-12-08).
+const opportunityTypeLabel = value => { const text = String(value ?? "").trim(); if (!text) return "غير محدد"; return opportunityTypeNames[text] || (/^[A-Za-z]/.test(text) ? "غير محدد" : text); };
 function toast(message) { const el = $("toast"); el.textContent = message; el.classList.add("show"); clearTimeout(window.toastTimer); window.toastTimer = setTimeout(() => el.classList.remove("show"), 3600); }
 
 // All logos represent the publishing platform identified by the source adapter key.
@@ -121,7 +124,7 @@ function renderOpportunityDetail(item, documentsMarkup) {
   return `<div class="detail-head"><div class="eyebrow">${safe(item.canonical_id)}</div><h2 id="modalTitle">${safe(item.title)}</h2><p>الجهة المالكة: ${safe(item.owner || "غير محددة")} · الحالة الموحدة: ${safe(statusLabel(item.status))}</p>${relistCallout}</div>${grid}${documentsMarkup}${admin ? technical : publicBlock}`;
 }
 function GRID_FIELDS(item) {
-  return [["القطاع حسب تصنيف الهيئة", item.sector], ["القطاع في المصدر", item.source_sector], ["النشاط", item.activity], ["النشاط الفرعي", item.sub_activity], ["نوع الفرصة", item.type], ["نموذج الاستثمار", item.investment_model], ["نوع الأصل أو الموقع", item.asset_facility_type || "غير محدد"], ["الدولة", item.geography?.country], ["المنطقة", item.geography?.region], ["المحافظة", item.geography?.governorate], ["المدينة / الموقع", item.geography?.locality || (item.geography?.confirmed ? item.geography?.governorate : item.geography?.status_ar)], ["الحي", item.geography?.district], ["حالة الموقع الجغرافي", item.geography?.status_ar], ["سبب المراجعة", item.geography?.reason], ["وصف الموقع", item.location], ["المساحة", item.area !== null && item.area !== undefined ? areaText(item) : null], ["القيمة الاستثمارية", item.investment_value !== null && item.investment_value !== undefined ? Number(item.investment_value).toLocaleString("en-US") + (item.currency ? " " + item.currency : "") : null], ["مدة العقد", item.duration !== null && item.duration !== undefined ? item.duration + " " + (item.duration_unit === "year" ? "سنة" : item.duration_unit) : null], ["آخر موعد للتقديم", item.deadline || "غير محدد"], ["الرقم المرجعي", item.reference || item.canonical_id], ["مستوى ثقة الموقع", Math.round((item.confidence || 0) * 100) + "٪"], ["عدد المصادر", item.source_count]];
+  return [["القطاع حسب تصنيف الهيئة", item.sector], ["القطاع في المصدر", item.source_sector], ["النشاط", item.activity], ["النشاط الفرعي", item.sub_activity], ["نوع الفرصة", item.type], ["نموذج الاستثمار", item.investment_model], ["نوع الأصل أو الموقع", item.asset_facility_type || "غير محدد"], ["الدولة", item.geography?.country], ["المنطقة", item.geography?.region], ["المحافظة", item.geography?.governorate], ["المدينة / الموقع", item.geography?.locality || (item.geography?.confirmed ? item.geography?.governorate : item.geography?.status_ar)], ["الحي", item.geography?.district], ["حالة الموقع الجغرافي", item.geography?.status_ar], ["سبب المراجعة", item.geography?.reason], ["وصف الموقع", item.location], ["المساحة", item.area !== null && item.area !== undefined ? areaText(item) : null], ["القيمة الاستثمارية", item.investment_value !== null && item.investment_value !== undefined ? Number(item.investment_value).toLocaleString("en-US") + (item.currency ? " " + item.currency : "") : null], ["مدة العقد", item.duration_text || null], ["آخر موعد للتقديم", item.deadline || "غير محدد"], ["الرقم المرجعي", item.reference || item.canonical_id], ["مستوى ثقة الموقع", Math.round((item.confidence || 0) * 100) + "٪"], ["عدد المصادر", item.source_count]];
 }
 function SOURCES_TECHNICAL(item) {
   return `<div class="detail-sources"><h3>النشر حسب المصدر</h3>${(item.sources || []).map(source => `<article>${sourceAnnouncementMarkup(source)}<small class="source-location-evidence">جهة النشر: ${safe(source.publishing_entity || "غير محددة في سجل المصدر")} · مشغل المنصة: ${safe(source.source_operator || "غير محدد")}</small>${source.source_external_id ? `<small class="source-location-evidence">معرّف المصدر التقني: ${safe(source.source_external_id)}</small>` : ""}<small class="source-location-evidence">الحالة: ${safe(statusLabel(source.canonical_status))} · كما وردت في المصدر: ${safe(source.raw_status ? statusLabel(source.raw_status) : "غير محددة")}</small>${source.status_review_flags?.length ? `<small class="source-location-evidence">تنبيه مراجعة: ${safe(source.status_review_flags.map(flag => ahdaLabel("status_review_flag", flag)).join("، "))}</small>` : ""}${source.raw_location ? `<small class="source-location-evidence">الموقع كما ورد: ${safe(source.raw_location)}</small>` : ""}</article>`).join("") || "—"}</div>`;
@@ -185,8 +188,16 @@ async function promptLogin() {
       try {
         const response = await fetch("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ email: $("loginEmail").value, password: $("loginPassword").value }) });
         if (response.status === 429) throw Error("محاولات كثيرة، حاول بعد دقائق.");
-        if (!response.ok) throw Error("تعذر تسجيل الدخول. تحقق من البريد وكلمة المرور.");
-        state.user = (await response.json()).user; $("loginPassword").value = ""; dialog.close(); setUserLabel(); applyRoleVisibility(); finish(true);
+        if (!response.ok) {
+          // 403 carries the investor's own decision message (pending review, or rejected with its reason).
+          let detail = "";
+          if (response.status === 403) { try { detail = (await response.json()).detail || ""; } catch (error) { detail = ""; } }
+          throw Error(typeof detail === "string" && detail ? detail : "تعذر تسجيل الدخول. تحقق من البريد وكلمة المرور.");
+        }
+        const signedIn = (await response.json()).user;
+        $("loginPassword").value = ""; dialog.close();
+        if (signedIn && signedIn.kind === "investor") { state.user = null; setUserLabel(); if (window.investorSignedIn) window.investorSignedIn(signedIn); finish(true); return; }
+        state.user = signedIn; setUserLabel(); applyRoleVisibility(); if (window.initAlertSound) window.initAlertSound(); finish(true);
       } catch (error) { $("loginError").textContent = error.message; }
     };
   });
@@ -202,7 +213,7 @@ async function api(url, options = {}) {
     if (method === "GET") throw Error(AUTH_NOTE);
     if (await promptLogin()) response = await fetch(url, { ...options, headers, credentials: "same-origin" });
   }
-  if (!response.ok) { let message = "تعذر إكمال الطلب"; try { const detail = (await response.json()).detail; if (typeof detail === "string" && detail) message = ahdaLabel("api_message", detail); } catch {} throw Error(message); }
+  if (!response.ok) { let message = "تعذر إكمال الطلب"; try { const detail = (await response.json()).detail; if (typeof detail === "string" && detail) message = ahdaLabel("api_message", detail); } catch {} const failure = Error(message); failure.status = response.status; throw failure; }
   return response.status === 204 ? null : response.json();
 }
 function applyRoleVisibility() {
@@ -210,27 +221,185 @@ function applyRoleVisibility() {
   document.body.dataset.userRole = role || "";
   if (!role) {
     document.querySelectorAll("[data-role]").forEach(element => { element.hidden = true; });
-    document.querySelectorAll("[data-view='review'],[data-view='documents'],[data-view='alerts'],[data-view='admin'],[data-view='activity']").forEach(element => { element.hidden = true; });
-    if (["review", "documents", "alerts", "admin", "activity"].includes(state.view)) view("overview");
+    document.querySelectorAll("[data-view='review'],[data-view='documents'],[data-view='alerts'],[data-view='admin'],[data-view='activity'],[data-view='investors']").forEach(element => { element.hidden = true; });
+    if (["review", "documents", "alerts", "admin", "activity", "investors"].includes(state.view)) view("overview");
+    if (state.view === "opportunities" && state.tab === "analysis") view("opportunities", "list");
+    syncVisitorCta();
     return;
   }
   document.querySelectorAll("[data-role]").forEach(element => { element.hidden = !element.dataset.role.split(",").includes(role); });
   if (role === "viewer") document.querySelectorAll("[data-view='alerts'],[data-view='admin'],[data-view='activity']").forEach(element => { element.hidden = true; });
-  if ((state.view === "admin" && role !== "admin") || (state.view === "alerts" && role !== "admin") || (state.view === "review" && !["admin", "analyst"].includes(role))) view("overview");
+  if ((state.view === "admin" && !["admin", "analyst"].includes(role)) || (state.view === "alerts" && role !== "admin") || (state.view === "review" && !["admin", "analyst"].includes(role)) || (state.view === "investors" && !["admin", "analyst"].includes(role))) view("overview");
+  if (state.view === "opportunities" && state.tab === "analysis" && !["admin", "analyst"].includes(role)) view("opportunities", "list");
+  syncVisitorCta();
+}
+// The visitor call to action: only for a visitor (no signed-in user) while investor registration is open.
+function syncVisitorCta() {
+  const cta = $("visitorCta");
+  if (cta) cta.hidden = !(document.body.dataset.userRole === "" && window.investorRegistrationEnabled === true);
 }
 function setUserLabel() {
   $("userLabel").textContent = state.user ? `${state.user.display_name || state.user.email} · ${roleLabel(state.user.role)}` : "زائر";
+  const fullName = state.user ? `${state.user.display_name || state.user.email} · ${roleLabel(state.user.role)}` : "زائر";
+  $("userLabel").title = fullName;   // the full name is a tooltip when the top bar truncates it
   $("userButton").title = state.user ? "الحساب الشخصي" : "تسجيل الدخول";
   $("userButton").setAttribute("aria-label", state.user ? `الحساب الشخصي: ${state.user.display_name || state.user.email}` : "تسجيل الدخول");
   if (!state.user) closeAccountMenu();
 }
 
-const pageNames = { overview: "نظرة عامة", opportunities: "الفرص الاستثمارية", sources: "المصادر", review: "المراجعة", alerts: "التنبيهات", admin: "إعدادات المنصة" };
+// ---- Visitor overview (signed-out visitors). Public aggregates from /api/visitor/overview; nothing internal.
+const VO_ICONS = {
+  "sector:tourism": '<path d="M3 20l6-10 4 6 3-4 5 8z"/>',
+  "sector:agriculture": '<path d="M12 21V11"/><path d="M12 11c-4 0-6-3-6-6 4 0 6 3 6 6z"/><path d="M12 14c3 0 5-2 5-5-3 0-5 2-5 5z"/>',
+  "sector:logistics": '<path d="M3 7h11v9H3z"/><path d="M14 10h4l3 3v3h-7"/><circle cx="7" cy="17.5" r="1.5"/><circle cx="17" cy="17.5" r="1.5"/>',
+  "sector:culture": '<path d="M4 5h6a2 2 0 0 1 2 2v12a2 2 0 0 0-2-2H4z"/><path d="M20 5h-6a2 2 0 0 0-2 2v12a2 2 0 0 1 2-2h6z"/>'
+};
+const voInt = value => Number(value || 0).toLocaleString("en-US-u-nu-latn");
+const voIcon = id => `<svg class="vo-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${VO_ICONS[id] || ""}</svg>`;
+const voSectorHref = id => `?view=opportunities&tab=list&sector_values=${encodeURIComponent(JSON.stringify([id]))}`;
+// Counters count up once; with prefers-reduced-motion the final value is written straight away.
+function voCountUp(element, target, format) {
+  // The final value is written first, so the number is readable at once; the count-up only runs on top of it.
+  element.textContent = format(target);
+  if (!target || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  const start = performance.now();
+  const step = now => { const t = Math.min(1, (now - start) / 900); element.textContent = format(target * (1 - Math.pow(1 - t, 3))); if (t < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+function isStaffUser() { return ["admin", "analyst"].includes(state.user?.role); }
+// ---- Charts: inline SVG only (no library). Every number comes from the same counts as the KPI tiles.
+const VO_SLICE_COLORS = ["#d8ad4a", "#378aa4", "#6c8ff0", "#b58ae0", "#5fb58b", "#94a3b8"];   // at most six slices
+const voPct = value => `${Number(value || 0).toLocaleString("en-US-u-nu-latn", { maximumFractionDigits: 1 })}%`;
+const voSaudiDay = offsetDays => new Date(Date.now() + 3 * 3600e3 + offsetDays * 864e5).toISOString().slice(0, 10);
+// The three type groups open the list filtered to that type; the missing group uses the reserved value __none__.
+const TYPE_KEYS = ["investment", "temporary_rental", "missing"];
+const TYPE_COLOR = { investment: "var(--type-investment)", temporary_rental: "var(--type-temporary-rental)", missing: "var(--type-missing)" };
+const typeFilterValue = key => key === "missing" ? "__none__" : encodeURIComponent(key === "investment" ? "استثمار" : "تأجير مؤقت");
+const voTypeHref = slice => TYPE_KEYS.includes(slice.key) ? `?view=opportunities&tab=list&opportunity_type=${typeFilterValue(slice.key)}` : "";
+// Horizontal bars: name, a proportional fill (4px minimum in CSS so small values stay visible), and the value.
+// One horizontal-bar rule for every chart: the bar grows from the right edge (the RTL start), the name sits at the
+// right, the value at the left end. Lengths are proportional to the largest row; the CSS keeps a 4px minimum.
+function voBarWidth(count, max) {
+  return RasdBar.percent(count, max);
+}
+function voBars(rows, hrefFor) {
+  const max = Math.max(0, ...rows.map(row => row.count));
+  return `<ul class="vo-bars">${rows.map(row => {
+    const body = `<span class="vo-bar-name">${safe(row.name)}</span><span class="vo-bar-track" aria-hidden="true"><span class="vo-bar-fill" style="width:${voBarWidth(row.count, max)}%"></span></span><b class="vo-bar-value">${voInt(row.count)}</b>`;
+    const href = hrefFor ? hrefFor(row) : "";
+    return `<li>${href ? `<a href="${safe(href)}">${body}</a>` : `<span class="vo-bar-row">${body}</span>`}</li>`;
+  }).join("")}</ul>`;
+}
+// Donut: slices from the server (already grouped: at most six, small ones merged into "أخرى"). Each slice links to its
+// filtered list where a filter exists. The accessible name lists the numbers; a hidden table repeats them for screen readers.
+function voDonut(chart, { title, hrefFor, colorFor } = {}) {
+  const total = Number(chart?.total || 0);
+  const slices = chart?.slices || [];
+  if (!total || !slices.length) return '<p class="vo-empty">لا توجد بيانات بعد.</p>';
+  const radius = 54, circumference = 2 * Math.PI * radius;
+  let offset = 0;
+  const arcs = slices.map((slice, index) => {
+    const length = slice.count / total * circumference;
+    const color = colorFor ? colorFor(slice, index) : VO_SLICE_COLORS[index % VO_SLICE_COLORS.length];
+    const href = hrefFor ? hrefFor(slice) : "";
+    const circle = `<circle class="vo-arc" cx="70" cy="70" r="${radius}" fill="none" style="stroke:${color}" stroke-width="22" stroke-dasharray="${length} ${circumference - length}" stroke-dashoffset="${-offset}" transform="rotate(-90 70 70)"><title>${safe(slice.label)}: ${voInt(slice.count)} (${voPct(slice.pct)})</title></circle>`;
+    offset += length;
+    return href ? `<a href="${safe(href)}">${circle}</a>` : circle;
+  }).join("");
+  const legend = slices.map((slice, index) => {
+    const color = colorFor ? colorFor(slice, index) : VO_SLICE_COLORS[index % VO_SLICE_COLORS.length];
+    const href = hrefFor ? hrefFor(slice) : "";
+    const row = `<i class="vo-dot" style="background:${color}" aria-hidden="true"></i><span class="vo-leg-name">${safe(slice.label)}</span><b>${voInt(slice.count)}</b><small>${voPct(slice.pct)}</small>`;
+    const members = slice.members ? `<details class="vo-members"><summary>ما تشمله «${safe(slice.label)}»</summary><ul>${slice.members.map(member => `<li>${safe(member.label)}: ${voInt(member.count)}</li>`).join("")}</ul></details>` : "";
+    return `<li>${href ? `<a class="vo-leg" href="${safe(href)}">${row}</a>` : `<span class="vo-leg">${row}</span>`}${members}</li>`;
+  }).join("");
+  const summary = slices.map(slice => `${slice.label} ${voInt(slice.count)} (${voPct(slice.pct)})`).join("، ");
+  const table = `<div class="sr-only"><table><caption>${safe(title)}</caption><thead><tr><th scope="col">الفئة</th><th scope="col">العدد</th><th scope="col">النسبة</th></tr></thead><tbody>${slices.map(slice => `<tr><td>${safe(slice.label)}</td><td>${voInt(slice.count)}</td><td>${voPct(slice.pct)}</td></tr>`).join("")}</tbody></table></div>`;
+  return `<div class="vo-donut"><svg class="vo-donut-svg" viewBox="0 0 140 140" role="img" aria-label="${safe(`${title}: الإجمالي ${voInt(total)}. ${summary}`)}"><circle cx="70" cy="70" r="${radius}" fill="none" stroke="rgba(148,163,184,.14)" stroke-width="22"/>${arcs}<text x="70" y="70" text-anchor="middle" class="vo-donut-total">${voInt(total)}</text><text x="70" y="90" text-anchor="middle" class="vo-donut-label">إجمالي</text></svg><ul class="vo-donut-legend">${legend}</ul>${table}</div>`;
+}
+function renderVoPriority(rows) {
+  // All sectors with at least one opportunity, largest first; each bar opens the filtered list.
+  // "غير مصنف" is always the last row, whatever its count.
+  const unclassified = row => row.name === "غير مصنف" || row.canonical_id?.endsWith(":missing");
+  const sorted = rows.filter(row => row.count > 0).sort((a, b) => (unclassified(a) - unclassified(b)) || b.count - a.count || String(a.name).localeCompare(String(b.name), "ar"));
+  $("voPriority").innerHTML = sorted.length ? voBars(sorted.map(row => ({ name: row.name || sectorLabel(row.canonical_id), count: row.count, key: row.canonical_id })), row => voSectorHref(row.key)) : '<p class="vo-empty">لا توجد فرص متاحة حاليًا.</p>';
+}
+function renderVoClosing(items) {
+  $("voClosingList").innerHTML = items.length ? items.map(item => `<button type="button" class="vo-card" data-detail="${safe(item.id)}"><span class="vo-card-sector">${safe(sectorLabel(item.sector))}</span><b class="vo-card-title">${safe(item.title)}</b><span class="vo-countdown">${item.days_left === null ? "" : `يتبقى ${voInt(item.days_left)} يومًا`}</span><small>${safe(item.deadline || "")}</small></button>`).join("") : '<p class="vo-empty">لا توجد مواعيد خلال 30 يومًا.</p>';
+  bindDetailButtons();
+}
+function renderVoNew(items) {
+  $("voNewList").innerHTML = items.length ? items.map(item => `<button type="button" class="vo-chip" data-detail="${safe(item.id)}"><span>${safe(sectorLabel(item.sector))}</span>${safe(item.title)}</button>`).join("") : '<p class="vo-empty">لا توجد فرص جديدة خلال الأسبوع.</p>';
+  bindDetailButtons();
+}
+function renderVoTeaser(items) {
+  const lock = '<svg class="vo-lock-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+  $("voTeaser").innerHTML = items.map(item => `<article class="vo-tcard"><span class="vo-tsector">${safe(item.sector)}</span><b class="vo-tblur">${safe(item.title)}</b><span class="vo-tlock" role="img" aria-label="سجّل لتفاصيل الفرصة" title="سجّل لتفاصيل الفرصة">${lock}</span></article>`).join("");
+}
+function renderVoWhy(text) {
+  $("voWhy").hidden = !String(text || "").trim();
+  $("voWhyText").textContent = text || "";
+}
+async function loadVisitorOverview() {
+  const data = await api("/api/visitor/overview");
+  const pctText = Number(data.area.share_pct || 0).toLocaleString("en-US-u-nu-latn", { maximumFractionDigits: 1 });
+  voCountUp($("voAvailable"), data.available, voInt);
+  voCountUp($("voArea"), data.area.total_sqm / 1e6, value => value.toLocaleString("en-US-u-nu-latn", { maximumFractionDigits: 2 }));
+  $("voAreaNote").textContent = `مليون م² من ${voInt(data.area.known_count)} فرصة لها مساحة معلومة (${pctText}%)`;
+  voCountUp($("voSources"), data.sources.official_total, voInt);
+  voCountUp($("voClosing"), data.closing_30, voInt);
+  renderVoPriority([...data.priority_sectors, ...data.other_sectors]);
+  $("voSectorShare").innerHTML = voDonut(data.sector_slices, { title: "حصة القطاعات", hrefFor: slice => (slice.key === "other" || slice.key.endsWith(":missing")) ? "" : voSectorHref(slice.key) });
+  $("voSplit").innerHTML = voDonut(data.type_slices, { title: "نوع الفرصة", hrefFor: voTypeHref, colorFor: slice => TYPE_COLOR[slice.key] || "var(--type-missing)" });
+  renderVoClosing(data.closing_soon);
+  // The strip is hidden when more than half of the available opportunities would count as new (a fresh server).
+  $("voNewTitle").closest("section").hidden = !data.new_week_visible;
+  renderVoNew(data.new_this_week);
+  $("voBooklets").textContent = `${voInt(data.booklets.available)} كراسة متاحة، منها ${voInt(data.booklets.free)} مجانية`;
+  renderVoTeaser(data.teaser);
+  renderMapTypeCounts(data);
+  $("voTeaserCta").hidden = !data.registration_enabled;
+  renderVoWhy(data.why_text);
+}
+// Staff only: the editor for the "لماذا الأحساء؟" text. The placeholder is shown in the field while the text is empty.
+async function loadWhyEditor() {
+  const data = await api("/api/visitor/overview");
+  $("voWhyInput").value = data.why_text || "";
+  $("voWhyStaffNote").textContent = data.why_text ? "يظهر هذا النص للزوار أسفل القطاعات." : "لم يُحفظ نص بعد، ولن يظهر للزوار حتى يُحفظ.";
+}
+$("voWhySave").onclick = async () => {
+  const status = $("voWhyStatus");
+  try {
+    await api("/api/admin/visitor-why", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: $("voWhyInput").value }) });
+    status.textContent = "تم الحفظ."; await loadWhyEditor();
+  } catch (error) { status.textContent = error.message; }
+};
+// Visitors: the official sources page. Only name, official link and available count come from /api/visitor/sources;
+// the sector count and the platform split come from the public overview.
+const vsInitials = name => String(name).split(/\s+/).filter(word => /\p{L}/u.test(word) && !["–", "-", "و"].includes(word))
+  .map(word => word.replace(/^ال(?=.)/u, "")).slice(0, 2).map(word => [...word][0]).join("");
+async function renderVisitorSources() {
+  const [data, overview] = await Promise.all([api("/api/visitor/sources"), api("/api/visitor/overview")]);
+  const withOpportunities = data.sources.filter(source => source.available_count > 0);
+  const zero = data.sources.filter(source => !source.available_count);
+  voCountUp($("vsKpiSources"), data.official_total, voInt);
+  voCountUp($("vsKpiAvailable"), data.available_total, voInt);
+  voCountUp($("vsKpiSectors"), overview.sectors_covered, voInt);
+  $("vsPie").innerHTML = voDonut(overview.platform_slices, { title: "حصة الفرص حسب المنصة الناشرة" });
+  $("vsGrid").innerHTML = withOpportunities.map(source => {
+    const share = data.available_total ? source.available_count / data.available_total * 100 : 0;
+    return `<article class="vs-feature"><div class="vs-feature-head"><span class="vs-monogram" aria-hidden="true">${safe(vsInitials(source.name))}</span><h3>${safe(source.name)}</h3></div><div class="vs-feature-stats"><b class="vo-num">${voInt(source.available_count)}</b><span>فرصة متاحة · ${voPct(share)}</span></div><span class="vs-bar" aria-hidden="true"><span class="vs-bar-fill" style="width:${voBarWidth(share, 100)}%"></span></span><a class="vs-link" href="${safe(safeExternalHref(source.url) || "#")}" target="_blank" rel="noopener noreferrer">زيارة المصدر ↗</a></article>`;
+  }).join("");
+  $("vsZeroChips").innerHTML = zero.map(source => `<li class="vs-chip"><span>${safe(source.name)}</span><a href="${safe(safeExternalHref(source.url) || "#")}" target="_blank" rel="noopener noreferrer">زيارة المصدر ↗</a></li>`).join("");
+  $("vsZeroChips").closest("section").hidden = !zero.length;
+}
+
+const pageNames = { overview: "نظرة عامة", opportunities: "الفرص الاستثمارية", investors: "المستثمرون", sources: "المصادر", review: "المراجعة", alerts: "التنبيهات", admin: "إعدادات المنصة" };
 // Old views now live inside the four pages (or in the admin pages). Old links keep working through these redirects.
 const ROUTE_ALIASES = { "data-dashboard": ["opportunities", "analysis"], activity: ["sources", "log"], documents: ["review", "documents"], executive: ["overview"] };
-const PAGE_TABS = { opportunities: ["list", "analysis"], sources: ["sources", "log"], review: ["data", "documents"] };
-const PAGE_ROLES = { review: ["admin", "analyst"], alerts: ["admin"], admin: ["admin"] };
-const TAB_ROLES = { "sources/log": ["admin"] };
+const PAGE_TABS = { opportunities: ["list", "analysis"], investors: ["database", "pending", "demand", "questions", "settings"], sources: ["sources", "log"], review: ["data", "documents"] };
+const PAGE_ROLES = { review: ["admin", "analyst"], alerts: ["admin"], admin: ["admin", "analyst"], investors: ["admin", "analyst"] };
+const TAB_ROLES = { "opportunities/analysis": ["admin", "analyst"], "sources/log": ["admin"], "investors/database": ["admin"], "investors/pending": ["admin"], "investors/questions": ["admin"], "investors/settings": ["admin"] };
 function resolveRoute(name) { return Boolean(ROUTE_ALIASES[name] || $("view-" + name)); }
 function view(name, tab) {
   const alias = ROUTE_ALIASES[name];
@@ -240,9 +409,9 @@ function view(name, tab) {
   const restricted = PAGE_ROLES[name];
   if (restricted && (!role || !restricted.includes(role))) { toast(role ? "لا تملك صلاحية الوصول إلى هذه الصفحة" : "سجّل الدخول للوصول إلى هذه الصفحة"); return; }
   const tabs = PAGE_TABS[name] || [];
-  let active = tabs.includes(tab) ? tab : (tabs[0] || "");
-  const tabRoles = TAB_ROLES[`${name}/${active}`];
-  if (tabRoles && !tabRoles.includes(role)) active = tabs[0];
+  // A tab is open to a role when TAB_ROLES does not restrict it, or lists the role. Fall back to the first open tab.
+  const tabAllowed = t => { const allowed = TAB_ROLES[`${name}/${t}`]; return !allowed || (role && allowed.includes(role)); };
+  const active = tabs.includes(tab) && tabAllowed(tab) ? tab : (tabs.find(tabAllowed) || tabs[0] || "");
   state.view = name; state.tab = active;
   const current = new URLSearchParams(window.location.search); current.set("view", name);
   if (active) current.set("tab", active); else current.delete("tab");
@@ -257,8 +426,15 @@ function view(name, tab) {
   if (name === "sources") { if (active === "log") loadJobs(); else loadSources(); }
   if (name === "review") { window.loadNewSourceReview?.(); if (active === "documents") window.loadDocumentReview?.(); else loadReview(); }
   if (name === "alerts") loadAlerts();
+  if (name === "investors") window.loadInvestorsPage?.(active);
   if (name === "overview") loadDashboard();   // opening ?view=overview directly (or via an old link) must load the panels too
-  if (name === "admin") loadAdmin();
+  if (name === "admin") {
+    // Analysts open the same page for the alert-sound section only; the other panels are admin-only (CSS hides them).
+    const isAdmin = state.user?.role === "admin";
+    $("view-admin")?.classList.toggle("analyst-view", !isAdmin);
+    if (isAdmin) loadAdmin();
+    window.renderAlertSoundSettings?.();
+  }
 }
 // One-click PDF export from the overview. If the server has no Chrome (503), open the print view instead.
 document.querySelectorAll("[data-pdf-export]").forEach(link => link.addEventListener("click", async event => {
@@ -301,19 +477,21 @@ document.addEventListener("keydown", event => { if (event.key === "Escape" && $(
 $("brand")?.addEventListener("click", event => { event.preventDefault(); view("overview"); });
 if ($("openSources")) $("openSources").onclick = () => view("sources");
 $("userButton").onclick = async () => {
-  if (!state.user) { await promptLogin(); return; }
+  // A visitor gets the small menu (sign in, and register when registration is open); staff and investors keep their menu.
+  if (!state.user) { const visitorMenu = $("accountMenu"), openingVisitor = visitorMenu.hidden; visitorMenu.hidden = !openingVisitor; $("userButton").setAttribute("aria-expanded", String(openingVisitor)); if (openingVisitor) $("visitorLoginItem").focus(); return; }
   const menu = $("accountMenu"), opening = menu.hidden;
   menu.hidden = !opening; $("userButton").setAttribute("aria-expanded", String(opening));
   if (opening) $("openChangePassword").focus();
 };
 function closeAccountMenu() { $("accountMenu").hidden = true; $("userButton").setAttribute("aria-expanded", "false"); }
+$("visitorLoginItem").onclick = () => { closeAccountMenu(); promptLogin(); };
 $("openChangePassword").onclick = () => {
   closeAccountMenu(); $("changePasswordError").textContent = ""; $("changePasswordSuccess").textContent = "";
   $("changePasswordForm").reset(); $("changePasswordDialog").showModal(); $("currentPassword").focus();
 };
 $("logoutButton").onclick = async () => {
   closeAccountMenu();
-  try { await api("/api/auth/logout", { method: "POST" }); state.user = null; setUserLabel(); applyRoleVisibility(); toast("تم تسجيل الخروج"); }
+  try { await api("/api/auth/logout", { method: "POST" }); state.user = null; setUserLabel(); applyRoleVisibility(); if (window.initAlertSound) window.initAlertSound(); toast("تم تسجيل الخروج"); }
   catch (error) { toast(error.message); }
 };
 document.addEventListener("click", event => {
@@ -364,17 +542,20 @@ async function loadKpiTiles(dashboard) {
   const newWeek = `created_after=${weekAgo}`, closing = `deadline_after=${today}&deadline_before=${thirtyDays}`, booklet = "booklet=any";
   const linkBase = "?view=opportunities&tab=list";
   $("tileNewWeekLink").href = `${linkBase}&${newWeek}`; $("tileClosingLink").href = `${linkBase}&${closing}`; $("tileBookletLink").href = `${linkBase}&${booklet}`;
+  // Visitors do not request the source list: it carries health and sync detail that only staff see on the overview.
   const [available, recent, closingCount, withBooklet, sources] = await Promise.all([
-    listTotal(""), listTotal(newWeek), listTotal(closing), listTotal(booklet), api("/api/sources")]);
+    listTotal(""), listTotal(newWeek), listTotal(closing), listTotal(booklet), isStaffUser() ? api("/api/staff/sources") : null]);
   const show = (id, value) => { $(id).textContent = Number(value || 0).toLocaleString("en-US-u-nu-latn"); };
   // The split by kind (tenders, promotional) is shown once, in the overview's availability panel; the tile names the kinds only.
   $("tileAvailableKinds").textContent = "منافسات وفرص ترويجية";
   show("tileAvailable", available); show("tileNewWeek", recent); show("tileClosing", closingCount); show("tileBooklet", withBooklet);
-  const enabled = sources.filter(source => source.enabled), healthy = enabled.filter(source => source.technical_health === "HEALTHY");
-  const stale = enabled.filter(source => source.freshness_status === "STALE").length;
-  renderStaleSourceNote(sources);
-  $("tileSources").textContent = `${dashNum(healthy.length)} من ${dashNum(enabled.length)}`;
-  $("tileSourcesNote").textContent = `${dashNum(enabled.length - healthy.length)} تحتاج متابعة · ${dashNum(stale)} متأخرة عن حدّ التحديث`;
+  if (sources) {
+    const enabled = sources.filter(source => source.enabled), healthy = enabled.filter(source => source.technical_health === "HEALTHY");
+    const stale = enabled.filter(source => source.freshness_status === "STALE").length;
+    renderStaleSourceNote(sources);
+    $("tileSources").textContent = `${dashNum(healthy.length)} من ${dashNum(enabled.length)}`;
+    $("tileSourcesNote").textContent = `${dashNum(enabled.length - healthy.length)} تحتاج متابعة · ${dashNum(stale)} متأخرة عن حدّ التحديث`;
+  }
   if ($("tileReview") && "pending_review_total" in dashboard) show("tileReview", dashboard.pending_review_total);
 }
 // ---- Overview panels (same numbers as the PDF: every count comes from /api/executive, the summary engine).
@@ -388,31 +569,37 @@ function ovClickable(href, body, cls = "") {
 }
 function ovStatic(body, cls = "") { return `<div class="ov-static ${cls}">${body}</div>`; }
 function renderOverviewHero(exec) {
-  // Proportions are exact (tenders : promotional of the available total). The small segment is never thinner than
-  // 4% of the track, and that minimum is taken from the large segment, so the two segments always fill the track.
-  const tender = exec.kinds.tender, open = exec.kinds.open, uncertain = exec.kinds.uncertain;
-  const available = tender + open;
-  // One continuous track. The promotional segment sits next to the tender segment (no gap, no overlap).
-  // A segment never renders thinner than 4% of the track; that minimum is taken from the large segment.
-  const share = available ? open / available * 100 : 0;
-  const openPct = open ? Math.min(tender ? 96 : 100, Math.max(4, share)) : 0;
-  const tenderPct = 100 - openPct;
-  const legendItem = (kind, href, label, count) => `<a class="ov-legend-item" href="${safe(href)}"><i class="ov-dot ov-dot-${kind}" aria-hidden="true"></i><span>${label}</span> <b>${ovNum(count)}</b> <span class="ov-legend-share">· ${ovPct(count, available)}</span></a>`;
-  // The total is in the KPI row above; this panel carries the split only.
-  $("ovHero").innerHTML = `<div class="ov-hero-main"><span class="ov-kicker">حسب النوع</span><span class="ov-hero-sub">من الفرص المتاحة${uncertain ? ` · قيد التحقق (غير مشمول): ${ovNum(uncertain)}` : ""}</span></div>
-    <div class="ov-split-wrap"><div class="ov-split" aria-hidden="true">
-      <a class="ov-seg ov-seg-tender" href="${OV_BASE}&kind=tender" style="width:${tenderPct}%" tabindex="-1"></a><a class="ov-seg ov-seg-open" href="${OV_BASE}&kind=open" style="width:${openPct}%" tabindex="-1"></a></div>
-      <nav class="ov-legend" aria-label="تصفية الفرص حسب النوع">${legendItem("tender", `${OV_BASE}&kind=tender`, "منافسات", tender)}${legendItem("open", `${OV_BASE}&kind=open`, "فرص ترويجية", open)}</nav></div>`;
+  // The split by opportunity type, the same three groups the visitor overview shows; counts come from /api/executive.
+  const types = exec.types || { investment: 0, temporary_rental: 0, missing: 0 };
+  const total = types.investment + types.temporary_rental + types.missing;
+  const pct = count => `${(total ? count / total * 100 : 0).toLocaleString("en-US-u-nu-latn", { maximumFractionDigits: 1 })}%`;
+  const segment = (cls, count, href, label) => `<a class="ov-seg ${cls}" href="${safe(href)}" title="${safe(label)} ${ovNum(count)}" aria-label="${safe(label)}: ${ovNum(count)}" style="width:${total ? count / total * 100 : 0}%"></a>`;
+  const legend = (cls, label, count, href) => {
+    const body = `<i class="ov-dot ${cls}" aria-hidden="true"></i><span>${label}</span> <b>${ovNum(count)}</b> <span class="ov-legend-share">· ${pct(count)}</span>`;
+    return href ? `<a class="ov-legend-item" href="${safe(href)}">${body}</a>` : `<span class="ov-legend-item">${body}</span>`;
+  };
+  const base = `${OV_BASE}&opportunity_type=`;
+  $("ovHero").innerHTML = `<div class="ov-hero-main"><span class="ov-kicker">حسب النوع</span><span class="ov-hero-sub">من الفرص المتاحة</span></div>
+    <div class="ov-split-wrap"><nav class="ov-split" aria-label="تصفية الفرص حسب النوع">${segment("ov-seg-tender", types.investment, base + typeFilterValue("investment"), "استثمار")}${segment("ov-seg-open", types.temporary_rental, base + typeFilterValue("temporary_rental"), "تأجير مؤقت")}${segment("ov-seg-missing", types.missing, base + typeFilterValue("missing"), "غير محدد")}</nav>
+      <nav class="ov-legend" aria-label="تصفية الفرص حسب النوع">${legend("ov-dot-tender", "استثمار", types.investment, base + encodeURIComponent("استثمار"))}${legend("ov-dot-open", "تأجير مؤقت", types.temporary_rental, base + encodeURIComponent("تأجير مؤقت"))}${legend("ov-dot-missing", "غير محدد", types.missing, base + typeFilterValue("missing"))}</nav></div>`;
 }
-// Public overview for visitors who are not signed in: the public available count, and a quiet note where the signed-in panels would be.
-function renderOverviewSignedOut(dashboard) {
-  const note = `<p class="ov-empty">${AUTH_NOTE}.</p>`;
-  $("ovHero").innerHTML = note;
-  for (const id of ["ovAssets", "ovNearest", "deadlineMonths"]) $(id).innerHTML = note;
+// Visitors (not signed in): the availability split by kind, counted from the public list. The staff panels are hidden for visitors.
+async function renderOverviewSignedOut() {
+  const data = await api("/api/visitor/overview");
+  renderOverviewHero({ types: data.types });
+  renderMapTypeCounts(data);
+}
+// The map side panel shows the same type counts as the overview (investment, temporary rental, not specified).
+function renderMapTypeCounts(data) {
+  document.querySelectorAll("[data-mh-type]").forEach(element => {
+    const slice = (data.type_slices?.slices || []).find(item => item.key === element.dataset.mhType);
+    element.textContent = voInt(slice ? slice.count : 0);
+  });
 }
 function renderOverviewAssets(exec) {
   const max = Math.max(1, ...exec.assets.top.map(row => row.count), exec.assets.other.count);
-  const bar = count => `<span class="ov-bar"><i style="width:${count ? Math.max(3, count / max * 100) : 0}%"></i></span>`;
+  // Proportional width; the 4px floor is a pixel minimum, so a count of 1 is not drawn as a large bar.
+  const bar = count => `<span class="ov-bar"><i style="width:${count && max ? count / max * 100 : 0}%;min-width:${count ? 4 : 0}px"></i></span>`;
   const rows = exec.assets.top.map(row => {
     const inner = `<span class="ov-row-name">${safe(row.name)}</span>${bar(row.count)}<b class="ov-row-value">${ovNum(row.count)}</b>`;
     // The "غير محدد" bucket is not a filter target: a click would open the list with that value selected.
@@ -436,13 +623,16 @@ function renderSectorChart(sectors, available) {
   const total = Number(available || counted);
   const rows = window.AHDA_sectorChartRows ? window.AHDA_sectorChartRows(sectors) : [];
   const unclassified = Math.max(0, total - counted);
-  const lines = [...rows.map(row => ({ label: row.aggregate ? row.name : sectorLabel(row.name), count: Number(row.count || 0), gap: !!row.gap })),
+  const lines = [...rows.map(row => ({ label: row.aggregate ? row.name : sectorLabel(row.name), count: Number(row.count || 0), gap: !!row.gap, priority: OV_PRIORITY.some(([id]) => id === row.canonical_id) })),
     ...(unclassified ? [{ label: "بدون تصنيف قطاعي", count: unclassified, gap: false }] : [])];
-  $("sectorChart").innerHTML = lines.length ? lines.map(({ label, count, gap }) => {
+  // "غير مصنف" and "متعدد القطاعات" always come last, whatever their counts.
+  const notSector = line => line.label === "غير مصنف" || line.label === "متعدد القطاعات" || line.label === "بدون تصنيف قطاعي";
+  lines.sort((a, b) => (notSector(a) - notSector(b)));
+  $("sectorChart").innerHTML = lines.length ? lines.map(({ label, count, gap, priority }) => {
     const share = total ? count / total * 100 : 0;
-    const width = count ? Math.max(4, share) : 0;
-    const badge = gap ? ' <small class="ov-gap">فجوة</small>' : "";
-    return `<div class="sector-item"><span>${safe(label)}${badge}</span><b>${ovNum(count)} · ${ovPct(count, total)}</b><div class="sector-line"><span style="width:${width}%"></span></div></div>`;
+    const width = count ? share : 0;
+    const badge = (priority ? ' <small class="ov-priority">أولوية</small>' : "") + (gap ? ' <small class="ov-gap">فجوة</small>' : "");
+    return `<div class="sector-item${priority ? " is-priority" : ""}"><span>${safe(label)}${badge}</span><b>${ovNum(count)} · ${ovPct(count, total)}</b><div class="sector-line"><span style="width:${width}%;min-width:${count ? 4 : 0}px"></span></div></div>`;
   }).join("") : '<div class="loading">ستظهر بيانات القطاعات عند توفر فرص مصنفة.</div>';
 }
 // Six calendar months from the current Riyadh month (zero months included), then the undated count.
@@ -462,7 +652,7 @@ function renderDeadlineMonths(months, undated) {
     const [year, month] = key.split("-");
     const count = counts.get(key) || 0;
     // Years are plain digits: no thousands separator (2026, never 2,026).
-    return `<div class="sector-item"><span>${OVERVIEW_MONTHS[Number(month) - 1]} ${year}</span><b>${ovNum(count)}</b><div class="sector-line"><span style="width:${count ? Math.max(4, count / max * 100) : 0}%"></span></div></div>`;
+    return `<div class="sector-item"><span>${OVERVIEW_MONTHS[Number(month) - 1]} ${year}</span><b>${ovNum(count)}</b><div class="sector-line"><span style="width:${count && max ? count / max * 100 : 0}%;min-width:${count ? 4 : 0}px"></span></div></div>`;
   }).join("");
   const later = months.filter(row => !keys.includes(row.month)).reduce((sum, row) => sum + Number(row.count || 0), 0);
   $("deadlineMonths").innerHTML = rows + (later ? `<p class="ov-note">${ovNum(later)} فرصة موعدها بعد هذه الفترة</p>` : "") + `<p class="ov-note">${ovNum(undated)} فرصة متاحة موعدها غير محدد</p>`;
@@ -511,13 +701,16 @@ async function loadDashboard() {
     const dashboard = await api("/api/dashboard");
     $("navCount").textContent = Number(dashboard.total || 0).toLocaleString("en-US-u-nu-latn");
     if ("pending_review_total" in dashboard) $("reviewCount").textContent = Number(dashboard.pending_review_total).toLocaleString("en-US-u-nu-latn");
+    // Visitors get the visitor overview only: public aggregates, no staff panels, no staff requests.
+    if (!state.user) { await loadVisitorOverview(); renderOverviewMap(); return; }
+    loadWhyEditor().catch(() => {});
     // The detailed summary is a protected endpoint: visitors who are not signed in never request it.
     const exec = state.user ? await api("/api/executive").catch(() => null) : null;
     if (exec) {
       renderOverviewHero(exec); renderOverviewAssets(exec); renderOverviewNearest(exec);
       renderDeadlineMonths(exec.months || [], exec.deadline_buckets?.undated || 0);
     } else {
-      renderOverviewSignedOut(dashboard);
+      await renderOverviewSignedOut();
     }
     renderSectorChart(dashboard.sectors || [], dashboard.total);
     await loadKpiTiles(dashboard);
@@ -530,6 +723,8 @@ let dashboardLoadSequence = 0;
 const optionId = (dimension, label) => state.filterOptionIds?.[dimension]?.[label] || label;
 function restoreFilterValue(select, value, dimension) {
   if (!value) return;
+  // The reserved __none__ value selects the "غير محدد" type option (its option value is the canonical id).
+  if (dimension === "types" && value === "__none__") value = "opportunity_type:missing";
   const values = [...select.options].map(option => option.value);
   if (values.includes(value)) { select.value = value; return; }
   const mapped = Object.entries(state.filterOptionIds?.[dimension] || {}).find(([label, id]) => label === value || id === value)?.[1];
@@ -711,7 +906,7 @@ async function loadOpportunities() {
       fillSelect("subsectorFilter", filters.subsectors || [], "كل القطاعات الفرعية", value => value, label => optionId("subsectors", label), counts.subsectors);
       fillSelect("ownerFilter", filters.owners, "كل الجهات", ownerLabel, label => optionId("owners", label), counts.owners);
       fillSelect("sourceFilter", filters.sources, "كل المصادر", item => item.name, item => item.key, counts.sources, item => item.key);
-      fillSelect("typeFilter", filters.types, "كل الأنواع", opportunityTypeLabel, label => optionId("types", label), counts.types);
+      fillSelect("typeFilter", filters.types, "كل الأنواع", opportunityTypeLabel, value => optionId("types", value), counts.types, value => value);
       fillSelect("investmentModelFilter", filters.investment_models || [], "كل نماذج الاستثمار", value => value, label => optionId("investment_models", label), counts.investment_models);
       fillSelect("assetFacilityTypeFilter", filters.asset_facility_types || [], "كل أنواع الأصول والمواقع", value => value, label => optionId("asset_facility_types", label), counts.asset_facility_types);
       state.filtersLoaded = true;
@@ -799,8 +994,9 @@ window.AHDADisplayLabels = Object.freeze({ sector: sectorLabel, opportunity_type
 function sourceTypeLabel(value) { return ahdaLabel("source_type", value); }
 function sourceCoverageNote(source) { const notes = { modon: "لا يعرض الكتالوج العام جردًا حيًا كاملًا للإتاحة الاستثمارية في الأحساء. النتائج العامة المحدودة لا تعني عدم توفر أصول.", ncp: "يرصد النطاق العام أرشيف الأخبار الإنجليزي ومقالاته المرتبطة. لا يشمل خط المستثمرين الأوسع، وتعذّر استكمال آخر صفحة من الأرشيف العربي.", nhc: "تعرض الصفحات العامة فئات الاستثمار ومسارات التأهيل والتقديم، ولا تعرض جردًا حاليًا مفصلًا للأحساء. الخدمات التي تتطلب تسجيل دخول خارج النطاق.", pif: "يعرض المسار العام صفحات المنظومات، لكن سجل الشركات والفرص لا يمكن استعراضه حاليًا بطريقة عامة حتمية. لم يُستدعَ أي واجه API خاصة.", mwan: "يشمل الرصد المشروعات الاستثمارية المنشورة صراحة. لم تُثبت الفرص العامة المنشورة ارتباطًا بمحافظة الأحساء.", "waha-development": source.coverage_notes || "تعرض الصفحات العامة مجالات استثمار فقط، ولا تعرض فرصًا تفصيلية متاحة للجمهور." , furas: "يعرض المصدر الفرص المنشورة في القنوات الرسمية العامة ضمن صفحات الكتالوج المتاحة.", "alahsa-opportunities": "يعرض المصدر إعلانات الفرص المحلية المنشورة للأحساء.", ahda: "يشمل الرصد المحتوى العام المنشور ضمن نطاق المصدر المعتمد.", "invest-saudi": "يعتمد الرصد واجهة بيانات الفرص الرسمية المنشورة، وتُراجع المطابقة المكانية قبل القبول.", kfu: "يشمل الرصد إعلانات الاستثمار والتشغيل المنشورة من الجامعة." }; return notes[source.key] || source.coverage_notes || source.notes || "لا توجد ملاحظات منشورة."; }
 async function loadSources(healthOnly = false) {
+  if (!isStaffUser()) { await renderVisitorSources(); return; }
   try {
-    const [sources, coverage] = await Promise.all([api("/api/sources"), api("/api/source-coverage")]);
+    const [sources, coverage] = await Promise.all([api("/api/staff/sources"), api("/api/source-coverage")]);
     const coverageByKey = new Map((coverage.sources || []).map(item => [item.source_key, item]));
     state.sources = sources.map(source => {
       const summary = coverageByKey.get(source.key);
@@ -817,7 +1013,7 @@ async function loadSources(healthOnly = false) {
     if (healthOnly) return;
     const appearances = state.sources.reduce((sum, source) => sum + Number(source.available_count || 0), 0);
     listTotal("").then(total => { $("sourcesNote").textContent = `بعض الفرص منشورة في أكثر من مصدر، لذلك مجموع أعداد المصادر (${dashNum(appearances)}) أكبر من عدد الفرص الفعلي (${dashNum(total)}).`; }).catch(() => {});
-    $("sourceCards").innerHTML = state.sources.map(source => `<article class="source-card"><div class="source-card-head">${sourceLogoMarkup(source.key)}<div class="source-title"><b>${safe(source.name)}</b></div><span class="source-state ${healthClass(source.technical_health || source.status)}" title="حالة آخر اتصال بالمصدر">${safe(ahdaLabel("source_status", source.technical_health || source.status))}</span></div><details class="source-opportunities" data-source-opportunities="${safe(source.key)}"><summary><span>فرص الأحساء من هذا المصدر</span><b class="source-opportunity-count">اضغط للعرض</b></summary><div class="source-opportunity-list"></div><button type="button" class="source-opportunity-more" hidden>عرض 50 فرصة أخرى</button></details><div class="source-meta source-public"><span>آخر تحديث ناجح<b dir="ltr">${source.last_success ? date(source.last_success) : "لم تتم مزامنة ناجحة بعد"}</b></span><span>الفرص المتاحة<b>${Number(source.available_count || 0).toLocaleString("en-US-u-nu-latn")}</b></span></div><details class="source-admin-only" data-role="admin"><summary>أرقام المصدر والتشغيل</summary><div class="source-meta"><span>التفعيل<b>${source.enabled ? "مفعّل" : "متوقف"}</b></span><span>إعلانات حالية في المصدر<b>${Number(source.record_count || 0).toLocaleString("en-US-u-nu-latn")}</b></span><span>التحديث القادم<b dir="ltr">${source.next_expected_check ? date(source.next_expected_check) : "—"}</b></span></div><div class="source-coverage"><b>ما يغطيه هذا المصدر</b><p>${safe(sourceCoverageNote(source))}</p></div><details class="source-freshness" data-role="admin"><summary>حداثة البيانات ومواعيد التحديث</summary><div class="source-meta"><span title="هل نجح آخر اتصال بموقع المصدر">حالة الاتصال<b>${safe(ahdaLabel("source_status", source.technical_health || source.status))}</b></span><span>ما يتيحه المصدر<b>${safe(coverageLabel(source.coverage_status))}</b></span><span title="مدى قرب آخر تحقق ناجح من موعده">حداثة البيانات<b>${safe(ahdaLabel("freshness", source.freshness_status || "UNKNOWN"))}${source.freshness_age_minutes != null ? ` · منذ ${Number(source.freshness_age_minutes).toLocaleString("en-US-u-nu-latn")} دقيقة` : ""}</b></span><span>آخر محاولة<b dir="ltr">${source.last_attempt ? date(source.last_attempt) : "—"}</b></span><span>آخر تحديث ناجح<b dir="ltr">${source.last_success ? date(source.last_success) : "لم تتم المزامنة بعد"}</b></span><span title="آخر مرة قُرئت فيها كل صفحات المصدر">آخر قراءة كاملة<b dir="ltr">${source.last_complete_scan ? date(source.last_complete_scan) : source.last_scope_verification ? "تحقق من الصفحات العامة · " + date(source.last_scope_verification) : "—"}</b></span><span>التحقق القادم<b dir="ltr">${source.next_expected_check ? date(source.next_expected_check) : "—"}</b></span><span title="كيف ينشر المصدر فرصه">طريقة نشر المصدر<b>${safe(ahdaLabel("operational_type", source.operational_type))}</b></span><span title="بعد هذه المدة دون تحديث ناجح يظهر تنبيه ثم تُعد البيانات قديمة">مهلة التنبيه / القِدم<b>${source.warning_threshold_minutes ?? "—"} / ${source.fail_threshold_minutes ?? "—"} دقيقة</b></span><span>محاولات فاشلة متتالية<b>${Number(source.consecutive_failures || 0).toLocaleString("en-US-u-nu-latn")}</b></span></div><p>${safe(ahdaLabel("freshness_explain", source.freshness_status || "UNKNOWN"))}</p></details><details class="source-tech" data-role="admin"><summary>تفاصيل آخر قراءة</summary><div class="source-meta"><span title="عدد الفرص الذي يعلنه المصدر مقابل ما قرأته المنصة">المعلن في المصدر / ما قُرئ<b>${source.source_total_reported ?? "—"} / ${source.unique_records ?? "—"} · ${source.collection_completeness_percent ?? "—"}%</b></span><span>الصفحات المقروءة<b>${source.pages_successful ?? 0} / ${source.pages_requested ?? 0} · ${source.pagination_complete === true ? "كاملة" : source.pagination_complete === false ? "ناقصة" : "غير محدد"}</b></span><span>ملاحظات مسجلة<b>${Number(source.errors || 0).toLocaleString("en-US-u-nu-latn")}</b></span><span title="إعلانات وصلت من المصدر / أمكن قراءتها">وصلت / قُرئت<b>${source.records_received ?? 0} / ${source.records_parsed ?? 0}</b></span><span title="ضمن نطاق الأحساء / خارج النطاق">ضمن النطاق / خارجه<b>${source.ahsa_records ?? 0} / ${source.rejected_records ?? 0}</b></span><span>مواقع تحتاج مراجعة<b>${source.location_review_count ?? 0}</b></span><span>جديدة / معدّلة / دون تغيير<b>${source.new_records ?? 0} / ${source.updated_records ?? 0} / ${source.unchanged_records ?? 0}</b></span></div></details></details>${source.sync_supported ? `<div class="source-card-actions" data-role="admin"><button class="button button-quiet" data-sync="${safe(source.key)}">مزامنة الآن</button><button class="button button-quiet" data-interval="${safe(source.key)}" data-current-interval="${source.interval}">تعديل الجدول</button><button class="toggle ${source.enabled ? "on" : ""}" title="${source.enabled ? "المصدر مفعّل" : "المصدر متوقف"}" aria-label="تفعيل أو إيقاف المصدر" data-toggle="${safe(source.key)}" data-enabled="${source.enabled}"></button></div>` : `<p class="source-coverage">${safe(source.enabled ? "لا يمكن تحديث هذا المصدر آليًا حاليًا." : "مصدر مرجعي فقط؛ لا ينشر فرصًا مفصلة يمكن جمعها.")}</p>`}</article>`).join("");
+    $("sourceCards").innerHTML = state.sources.map(source => `<article class="source-card"><div class="source-card-head">${sourceLogoMarkup(source.key)}<div class="source-title"><b>${safe(source.name)}</b>${Number(source.pending_promotion_count) > 0 ? `<span class="source-pending-chip" data-role="admin" title="صفوف فرص من الأحساء لم تُرحَّل بعد إلى المنصة (أمر promote-furas)">${Number(source.pending_promotion_count).toLocaleString("en-US-u-nu-latn")} بانتظار الترحيل</span>` : ""}</div><span class="source-state ${healthClass(source.technical_health || source.status)}" title="حالة آخر اتصال بالمصدر">${safe(ahdaLabel("source_status", source.technical_health || source.status))}</span></div><details class="source-opportunities" data-source-opportunities="${safe(source.key)}"><summary><span>فرص الأحساء من هذا المصدر</span><b class="source-opportunity-count">اضغط للعرض</b></summary><div class="source-opportunity-list"></div><button type="button" class="source-opportunity-more" hidden>عرض 50 فرصة أخرى</button></details><div class="source-meta source-public"><span>آخر تحديث ناجح<b dir="ltr">${source.last_success ? date(source.last_success) : "لم تتم مزامنة ناجحة بعد"}</b></span><span>الفرص المتاحة<b>${Number(source.available_count || 0).toLocaleString("en-US-u-nu-latn")}</b></span></div><details class="source-admin-only" data-role="admin"><summary>أرقام المصدر والتشغيل</summary><div class="source-meta"><span>التفعيل<b>${source.enabled ? "مفعّل" : "متوقف"}</b></span><span>إعلانات حالية في المصدر<b>${Number(source.record_count || 0).toLocaleString("en-US-u-nu-latn")}</b></span><span>التحديث القادم<b dir="ltr">${source.next_expected_check ? date(source.next_expected_check) : "—"}</b></span></div><div class="source-coverage"><b>ما يغطيه هذا المصدر</b><p>${safe(sourceCoverageNote(source))}</p></div><details class="source-freshness" data-role="admin"><summary>حداثة البيانات ومواعيد التحديث</summary><div class="source-meta"><span title="هل نجح آخر اتصال بموقع المصدر">حالة الاتصال<b>${safe(ahdaLabel("source_status", source.technical_health || source.status))}</b></span><span>ما يتيحه المصدر<b>${safe(coverageLabel(source.coverage_status))}</b></span><span title="مدى قرب آخر تحقق ناجح من موعده">حداثة البيانات<b>${safe(ahdaLabel("freshness", source.freshness_status || "UNKNOWN"))}${source.freshness_age_minutes != null ? ` · منذ ${Number(source.freshness_age_minutes).toLocaleString("en-US-u-nu-latn")} دقيقة` : ""}</b></span><span>آخر محاولة<b dir="ltr">${source.last_attempt ? date(source.last_attempt) : "—"}</b></span><span>آخر تحديث ناجح<b dir="ltr">${source.last_success ? date(source.last_success) : "لم تتم المزامنة بعد"}</b></span><span title="آخر مرة قُرئت فيها كل صفحات المصدر">آخر قراءة كاملة<b dir="ltr">${source.last_complete_scan ? date(source.last_complete_scan) : source.last_scope_verification ? "تحقق من الصفحات العامة · " + date(source.last_scope_verification) : "—"}</b></span><span>التحقق القادم<b dir="ltr">${source.next_expected_check ? date(source.next_expected_check) : "—"}</b></span><span title="كيف ينشر المصدر فرصه">طريقة نشر المصدر<b>${safe(ahdaLabel("operational_type", source.operational_type))}</b></span><span title="بعد هذه المدة دون تحديث ناجح يظهر تنبيه ثم تُعد البيانات قديمة">مهلة التنبيه / القِدم<b>${source.warning_threshold_minutes ?? "—"} / ${source.fail_threshold_minutes ?? "—"} دقيقة</b></span><span>محاولات فاشلة متتالية<b>${Number(source.consecutive_failures || 0).toLocaleString("en-US-u-nu-latn")}</b></span></div><p>${safe(ahdaLabel("freshness_explain", source.freshness_status || "UNKNOWN"))}</p></details><details class="source-tech" data-role="admin"><summary>تفاصيل آخر قراءة</summary><div class="source-meta"><span title="عدد الفرص الذي يعلنه المصدر مقابل ما قرأته المنصة">المعلن في المصدر / ما قُرئ<b>${source.source_total_reported ?? "—"} / ${source.unique_records ?? "—"} · ${source.collection_completeness_percent ?? "—"}%</b></span><span>الصفحات المقروءة<b>${source.pages_successful ?? 0} / ${source.pages_requested ?? 0} · ${source.pagination_complete === true ? "كاملة" : source.pagination_complete === false ? "ناقصة" : "غير محدد"}</b></span><span>ملاحظات مسجلة<b>${Number(source.errors || 0).toLocaleString("en-US-u-nu-latn")}</b></span><span title="إعلانات وصلت من المصدر / أمكن قراءتها">وصلت / قُرئت<b>${source.records_received ?? 0} / ${source.records_parsed ?? 0}</b></span><span title="ضمن نطاق الأحساء / خارج النطاق">ضمن النطاق / خارجه<b>${source.ahsa_records ?? 0} / ${source.rejected_records ?? 0}</b></span><span>مواقع تحتاج مراجعة<b>${source.location_review_count ?? 0}</b></span><span>جديدة / معدّلة / دون تغيير<b>${source.new_records ?? 0} / ${source.updated_records ?? 0} / ${source.unchanged_records ?? 0}</b></span></div></details></details>${source.sync_supported ? `<div class="source-card-actions" data-role="admin"><button class="button button-quiet" data-sync="${safe(source.key)}">مزامنة الآن</button><button class="button button-quiet" data-interval="${safe(source.key)}" data-current-interval="${source.interval}">تعديل الجدول</button><button class="toggle ${source.enabled ? "on" : ""}" title="${source.enabled ? "المصدر مفعّل" : "المصدر متوقف"}" aria-label="تفعيل أو إيقاف المصدر" data-toggle="${safe(source.key)}" data-enabled="${source.enabled}"></button></div>` : `<p class="source-coverage">${safe(source.enabled ? "لا يمكن تحديث هذا المصدر آليًا حاليًا." : "مصدر مرجعي فقط؛ لا ينشر فرصًا مفصلة يمكن جمعها.")}</p>`}</article>`).join("");
     document.querySelectorAll("[data-source-opportunities]").forEach(panel => { panel.addEventListener("toggle", () => { if (panel.open && !sourceOpportunityCache.has(panel.dataset.sourceOpportunities)) loadSourceOpportunities(panel.dataset.sourceOpportunities, panel); }); panel.querySelector(".source-opportunity-more").onclick = () => loadSourceOpportunities(panel.dataset.sourceOpportunities, panel, false); });
     document.querySelectorAll("[data-sync]").forEach(button => button.onclick = () => syncOne(button.dataset.sync, button));
     document.querySelectorAll("[data-toggle]").forEach(button => button.onclick = () => toggleSource(button));
@@ -922,7 +1118,7 @@ async function savePilotFeedback() {
 }
 function initializePilotControls() {
   $("pilotStartButton").onclick=async()=>{try{await api("/api/admin/review-workbench/pilot/events",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pilot_id:"AHSA-HUMAN-REVIEW-PILOT-2026-10",event_kind:"PILOT_STARTED"})});await fetchPilotState();reviewWorkbench.pilotMode=true;await loadReview(null);}catch(error){toast(error.message);}};
-  $("pilotExitButton").onclick=async()=>{if(reviewWorkbench.pendingPilotOutcome){toast("أكمل ملاحظات الحالة الحالية قبل الخروج.");return;}if(reviewWorkbench.dirty&&!window.confirm("لديك تغيير غير محفوظ. هل تريد الخروج من وضع التجربة؟"))return;reviewWorkbench.pilotMode=false;reviewWorkbench.dirty=false;$("pilotFeedbackPanel").hidden=true;await loadReview(null);renderPilotControls();};
+  $("pilotExitButton").onclick=async()=>{if(reviewWorkbench.pendingPilotOutcome){toast("أكمل ملاحظات الحالة الحالية قبل الخروج.");return;}if(reviewWorkbench.dirty&&!await appConfirm("لديك تغيير غير محفوظ. هل تريد الخروج من وضع التجربة؟"))return;reviewWorkbench.pilotMode=false;reviewWorkbench.dirty=false;$("pilotFeedbackPanel").hidden=true;await loadReview(null);renderPilotControls();};
   $("pilotKeepOpenButton").onclick=()=>beginPilotFeedback("KEPT_OPEN");
   $("pilotSourceRecheckButton").onclick=()=>beginPilotFeedback("SOURCE_RECHECK_REQUIRED");
   $("pilotFeedbackSubmitButton").onclick=async()=>{try{await savePilotFeedback();}catch(error){toast(error.message);}};
@@ -944,7 +1140,7 @@ function renderReviewQueue() {
   const typeCount = type => queue.filter(row => row.domain === type).length;
   $("reviewQueueShown").textContent = formatIntegerLatin(queue.length);
   list.innerHTML = queue.length ? ordered.map((item, index) => `${index === 0 || ordered[index - 1].domain !== item.domain ? `<header class="review-group-head"><h3>${safe(reviewDomainLabel(item.domain))} <span>${formatIntegerLatin(typeCount(item.domain))}</span></h3><p>${safe(REVIEW_TYPE_HELP[item.domain] || "")}</p></header>` : ""}<article class="review-queue-row">${!reviewWorkbench.pilotMode && item.domain === "field_conflict" && item.status === "OPEN" && item.disposition !== "SOURCE_RECHECK_REQUIRED" ? `<label class="review-batch-select"><input type="checkbox" data-batch-review="${safe(reviewItemKey(item))}" ${reviewWorkbench.batchSelection.has(reviewItemKey(item)) ? "checked" : ""}>تحديد لدفعة</label>` : ""}<button type="button" class="review-queue-item ${reviewWorkbench.selected === reviewItemKey(item) ? "is-selected" : ""}" data-review-key="${safe(reviewItemKey(item))}"><span class="review-queue-top"><b>${safe(item.priority || "P4")}</b><small>${safe(reviewDomainLabel(item.domain))} · ${formatIntegerLatin(item.age_days || 0)} يوم</small></span><strong>${safe(item.title || "مراجعة بدون عنوان")}</strong><span class="review-queue-meta">${safe(item.source || "عدة مصادر")} · ${safe(reviewStateLabel(item.disposition))}${item.pilot_completed ? " · اكتملت في التجربة" : ""}</span><span class="review-queue-master">${(item.master_ids || []).map(id => `Master ${formatIntegerLatin(id)}`).join(" · ") || "لا يوجد Master مرتبط"}</span></button></article>`).join("") : '<div class="review-empty-state">لا توجد حالات تحتاج قرارًا بهذه المرشحات.</div>';
-  list.querySelectorAll("[data-review-key]").forEach(button => button.onclick = () => { if (reviewWorkbench.dirty && !window.confirm("لديك قرار غير محفوظ. هل تريد تركه؟")) return; reviewWorkbench.dirty = false; loadReviewDetail(button.dataset.reviewKey); });
+  list.querySelectorAll("[data-review-key]").forEach(button => button.onclick = async () => { if (reviewWorkbench.dirty && !await appConfirm("لديك قرار غير محفوظ. هل تريد تركه؟")) return; reviewWorkbench.dirty = false; loadReviewDetail(button.dataset.reviewKey); });
   list.querySelectorAll("[data-batch-review]").forEach(box => box.onchange = () => { if (box.checked) reviewWorkbench.batchSelection.add(box.dataset.batchReview); else reviewWorkbench.batchSelection.delete(box.dataset.batchReview); renderReviewQueue(); });
   const batchPanel = $("reviewBatchPanel"); batchPanel.hidden = reviewWorkbench.batchSelection.size < 2;
   $("reviewBatchPreviewButton").onclick = previewReviewBatch; $("reviewBatchCommitButton").onclick = commitReviewBatch;
@@ -963,7 +1159,7 @@ async function previewReviewBatch() {
 async function commitReviewBatch() {
   try {
     const preview = reviewWorkbench.batchPreview; if (!preview?.eligible) throw new Error("عاين دفعة متجانسة قبل التأكيد");
-    if (!window.confirm(`تنفيذ قرار الإبقاء على القيمة لـ ${preview.items.length} مراجعة؟ ستُسجل مراجعة وتدقيق مستقل لكل حالة.`)) return;
+    if (!await appConfirm(`تنفيذ قرار الإبقاء على القيمة لـ ${preview.items.length} مراجعة؟ ستُسجل مراجعة وتدقيق مستقل لكل حالة.`)) return;
     const response = await api("/api/admin/review-workbench/batch/commit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items: preview.items, action: "keep", reason: preview.reason, batch_operation_id: preview.batch_operation_id, batch_signature: preview.signature, override_reason: $("reviewBatchOverrideReason").value || null, confirm: true }) });
     toast(`تم حفظ الدفعة وتدقيق ${response.individual_audit_count} حالات.`); reviewWorkbench.batchSelection.clear(); reviewWorkbench.batchPreview = null; await loadReview(null);
   } catch (error) { toast(error.message); }
@@ -978,7 +1174,7 @@ function duplicateValueText(value) {
 function renderWorkbenchDetail(detail) {
   const decision = $("reviewDecisionPanel"), evidencePane = $("reviewEvidencePanel"), domainLabel = reviewDomainLabel(detail.domain);
   const title = detail.title || detail.masters?.[0]?.title || "مراجعة";
-  const masters = (detail.masters || []).map(master => `<div class="review-master-context"><div><small>الفرصة الموحدة · ${formatIntegerLatin(master.id)}</small><b>${safe(master.title)}</b></div><span>${safe(statusLabel(master.status))}</span><dl><div><dt>الجهة المالكة</dt><dd>${valueText(master.owner)}</dd></div><div><dt>منصة النشر</dt><dd>${valueText(master.publication_platform)}</dd></div><div><dt>الناشرون</dt><dd>${valueText((detail.sources || []).filter(source => source.master_id === master.id).map(source => source.publisher).filter(Boolean).join("، "))}</dd></div><div><dt>القطاع</dt><dd>${valueText(master.sector)}</dd></div><div><dt>النشاط</dt><dd>${valueText(master.activity)}</dd></div><div><dt>المساحة</dt><dd>${master.area == null ? "غير محدد" : `${formatNumberLatin(master.area)} ${safe(master.area_unit || "وحدة غير محددة")}`}</dd></div><div><dt>القيمة الاستثمارية</dt><dd>${master.investment_value == null ? "غير محدد" : `${formatNumberLatin(master.investment_value)} ${safe(master.currency || "عملة غير محددة")}`}</dd></div><div><dt>المدة</dt><dd>${master.duration == null ? "غير محدد" : `${formatNumberLatin(master.duration)} ${safe(master.duration_unit || "وحدة غير محددة")}`}</dd></div><div><dt>الموقع</dt><dd>${valueText([master.city, master.district, master.location].filter(Boolean).join(" · "))}</dd></div><div><dt>الإحداثيات</dt><dd>${master.latitude == null || master.longitude == null ? "غير محددة" : `${formatNumberLatin(master.latitude)}, ${formatNumberLatin(master.longitude)}`}</dd></div></dl></div>`).join("");
+  const masters = (detail.masters || []).map(master => `<div class="review-master-context"><div><small>الفرصة الموحدة · ${formatIntegerLatin(master.id)}</small><b>${safe(master.title)}</b></div><span>${safe(statusLabel(master.status))}</span><dl><div><dt>الجهة المالكة</dt><dd>${valueText(master.owner)}</dd></div><div><dt>منصة النشر</dt><dd>${valueText(master.publication_platform)}</dd></div><div><dt>الناشرون</dt><dd>${valueText((detail.sources || []).filter(source => source.master_id === master.id).map(source => source.publisher).filter(Boolean).join("، "))}</dd></div><div><dt>القطاع</dt><dd>${valueText(master.sector)}</dd></div><div><dt>النشاط</dt><dd>${valueText(master.activity)}</dd></div><div><dt>المساحة</dt><dd>${master.area == null ? "غير محدد" : `${formatNumberLatin(master.area)} ${safe(master.area_unit || "وحدة غير محددة")}`}</dd></div><div><dt>القيمة الاستثمارية</dt><dd>${master.investment_value == null ? "غير محدد" : `${formatNumberLatin(master.investment_value)} ${safe(master.currency || "عملة غير محددة")}`}</dd></div><div><dt>المدة</dt><dd>${master.duration_text ? safe(master.duration_text) : "غير محدد"}</dd></div><div><dt>الموقع</dt><dd>${valueText([master.city, master.district, master.location].filter(Boolean).join(" · "))}</dd></div><div><dt>الإحداثيات</dt><dd>${master.latitude == null || master.longitude == null ? "غير محددة" : `${formatNumberLatin(master.latitude)}, ${formatNumberLatin(master.longitude)}`}</dd></div></dl></div>`).join("");
   const comparison = detail.comparison || {}, values = [
     { label: "القيمة الحالية", value: comparison.current_value, origin: "القيمة المعيارية" },
     ...(comparison.competing_values || []).map(entry => ({ label: "القيمة الواردة", value: entry.value, origin: entry.source || "المصدر", source_record_id: entry.source_record_id, observed_at: entry.observed_at }))
@@ -1002,7 +1198,7 @@ function renderWorkbenchDetail(detail) {
   if(reviewWorkbench.pilotObserver){reviewWorkbench.pilotObserver.disconnect();reviewWorkbench.pilotObserver=null;}
   if(reviewWorkbench.pilotMode&&"IntersectionObserver" in window){reviewWorkbench.pilotObserver=new IntersectionObserver(entries=>{for(const entry of entries){if(!entry.isIntersecting)continue;const card=entry.target,metrics=reviewWorkbench.pilotMetrics||pilotCaseMetrics(reviewWorkbench.selected),seen=new Set(metrics._viewed_cards||[]),id=card.dataset.sourceRecordId||card.innerText.slice(0,80);if(!seen.has(id)){seen.add(id);metrics._viewed_cards=[...seen];metrics.source_cards_viewed_count=seen.size;savePilotCaseMetrics(reviewWorkbench.selected,metrics);}}},{threshold:0.2});evidencePane.querySelectorAll(".review-source-card").forEach(card=>reviewWorkbench.pilotObserver.observe(card));}
   if (detail.version_token) api(`/api/admin/review-workbench/${encodeURIComponent(detail.domain)}/${detail.id}/recommendation-shown?version_token=${encodeURIComponent(detail.version_token)}`, { method: "POST" }).catch(() => {});
-  if (detail.reopen_allowed) { const resetReopenPreview = () => { $("reviewReopenPreview").hidden = true; $("reviewReopenSubmit").hidden = true; }; $("reviewReopenReason").onchange = resetReopenPreview; $("reviewReopenNote").oninput = resetReopenPreview; $("reviewReopenPreviewButton").onclick = async () => { try { if (!$("reviewReopenReason").value) throw new Error("اختر سبب إعادة الفتح قبل المعاينة"); const result = await api(`/api/admin/review-workbench/${encodeURIComponent(detail.domain)}/${detail.id}/reopen/preview?version_token=${encodeURIComponent(detail.version_token)}`, { method: "POST" }); detail.reopen_preview = result; $("reviewReopenPreview").innerHTML = `${result.historical_decision_incomplete ? `<strong>${safe(result.historical_notice || "قرار تاريخي — بعض بيانات التدقيق غير متوفرة")}</strong><br>` : ""}<b>الحالة الحالية:</b> ${safe(result.current_status)}<br><b>القرار الأصلي:</b> ${safe(result.original_decision || "غير متوفر في السجل التاريخي")}<br><b>المنفذ الأصلي:</b> ${safe(result.original_actor || "غير متوفر في السجل التاريخي")}<br><b>وقت القرار:</b> ${safe(formatDateTimeLatin(result.original_timestamp) || "غير متوفر في السجل التاريخي")}<br><b>سبب القرار:</b> ${safe(result.original_reason || "غير متوفر في السجل التاريخي")}<br><b>تغيرات الدليل:</b> ${result.current_evidence_changes?.length ? result.current_evidence_changes.map(change => `تغيرت بصمة سجل المصدر ${formatIntegerLatin(change.source_record_id)}`).join("، ") : result.evidence_change_comparison_available ? "لا توجد تغييرات موثقة منذ القرار السابق." : "لا تتوفر لقطة سابقة تسمح بمقارنة الدليل الحالي."}`; $("reviewReopenPreview").hidden = false; $("reviewReopenSubmit").hidden = false; } catch (error) { toast(error.message); } }; $("reviewReopenSubmit").onclick = async () => { try { const reason = $("reviewReopenReason").value; if (!reason) throw new Error("اختر سبب إعادة الفتح"); if (!window.confirm("إعادة فتح المراجعة مع الاحتفاظ بقرارها السابق في سجل التدقيق؟")) return; await api(`/api/admin/review-workbench/${encodeURIComponent(detail.domain)}/${detail.id}/reopen`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason, note: $("reviewReopenNote").value.trim(), version_token: detail.version_token }) }); $("reviewQueueStatus").value = "OPEN"; if(reviewWorkbench.pilotMode){stampPilotMetric("reopen_used",true);beginPilotFeedback("REOPENED_AFTER_DECISION");toast("أُعيد فتح المراجعة وسُجل السبب والتدقيق. أكمل الملاحظات لتوثيقها في التجربة.");}else{toast("أُعيد فتح المراجعة وسُجل السبب والتدقيق.");await loadReview(`${detail.domain}:${detail.id}`);} } catch (error) { toast(error.message); } }; }  const setDirty = () => { reviewWorkbench.dirty = true; reviewWorkbench.preview = null; $("reviewDecisionPreview").hidden = true; $("reviewSubmitButton").disabled = true; };
+  if (detail.reopen_allowed) { const resetReopenPreview = () => { $("reviewReopenPreview").hidden = true; $("reviewReopenSubmit").hidden = true; }; $("reviewReopenReason").onchange = resetReopenPreview; $("reviewReopenNote").oninput = resetReopenPreview; $("reviewReopenPreviewButton").onclick = async () => { try { if (!$("reviewReopenReason").value) throw new Error("اختر سبب إعادة الفتح قبل المعاينة"); const result = await api(`/api/admin/review-workbench/${encodeURIComponent(detail.domain)}/${detail.id}/reopen/preview?version_token=${encodeURIComponent(detail.version_token)}`, { method: "POST" }); detail.reopen_preview = result; $("reviewReopenPreview").innerHTML = `${result.historical_decision_incomplete ? `<strong>${safe(result.historical_notice || "قرار تاريخي — بعض بيانات التدقيق غير متوفرة")}</strong><br>` : ""}<b>الحالة الحالية:</b> ${safe(result.current_status)}<br><b>القرار الأصلي:</b> ${safe(result.original_decision || "غير متوفر في السجل التاريخي")}<br><b>المنفذ الأصلي:</b> ${safe(result.original_actor || "غير متوفر في السجل التاريخي")}<br><b>وقت القرار:</b> ${safe(formatDateTimeLatin(result.original_timestamp) || "غير متوفر في السجل التاريخي")}<br><b>سبب القرار:</b> ${safe(result.original_reason || "غير متوفر في السجل التاريخي")}<br><b>تغيرات الدليل:</b> ${result.current_evidence_changes?.length ? result.current_evidence_changes.map(change => `تغيرت بصمة سجل المصدر ${formatIntegerLatin(change.source_record_id)}`).join("، ") : result.evidence_change_comparison_available ? "لا توجد تغييرات موثقة منذ القرار السابق." : "لا تتوفر لقطة سابقة تسمح بمقارنة الدليل الحالي."}`; $("reviewReopenPreview").hidden = false; $("reviewReopenSubmit").hidden = false; } catch (error) { toast(error.message); } }; $("reviewReopenSubmit").onclick = async () => { try { const reason = $("reviewReopenReason").value; if (!reason) throw new Error("اختر سبب إعادة الفتح"); if (!await appConfirm("إعادة فتح المراجعة مع الاحتفاظ بقرارها السابق في سجل التدقيق؟")) return; await api(`/api/admin/review-workbench/${encodeURIComponent(detail.domain)}/${detail.id}/reopen`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason, note: $("reviewReopenNote").value.trim(), version_token: detail.version_token }) }); $("reviewQueueStatus").value = "OPEN"; if(reviewWorkbench.pilotMode){stampPilotMetric("reopen_used",true);beginPilotFeedback("REOPENED_AFTER_DECISION");toast("أُعيد فتح المراجعة وسُجل السبب والتدقيق. أكمل الملاحظات لتوثيقها في التجربة.");}else{toast("أُعيد فتح المراجعة وسُجل السبب والتدقيق.");await loadReview(`${detail.domain}:${detail.id}`);} } catch (error) { toast(error.message); } }; }  const setDirty = () => { reviewWorkbench.dirty = true; reviewWorkbench.preview = null; $("reviewDecisionPreview").hidden = true; $("reviewSubmitButton").disabled = true; };
   $("reviewDecisionReason").onchange = setDirty; $("recommendationOverrideReason").onchange = setDirty; $("reviewDecisionNote").oninput = setDirty;
   document.querySelectorAll("[data-review-action]").forEach(button => button.onclick = () => { reviewWorkbench.selectedAction = button.dataset.reviewAction; document.querySelectorAll("[data-review-action]").forEach(actionButton => actionButton.classList.toggle("is-selected", actionButton === button)); setDirty(); });
   document.querySelectorAll("[data-review-keep-open]").forEach(button => button.onclick = () => { reviewWorkbench.selectedAction = null; reviewWorkbench.preview = null; reviewWorkbench.dirty = false; document.querySelectorAll("[data-review-action]").forEach(actionButton => actionButton.classList.remove("is-selected")); $("reviewDecisionPreview").hidden = true; $("reviewSubmitButton").disabled = true; toast("ستبقى الحالة مفتوحة للمراجعة؛ لم يُرسل أي تغيير."); });
@@ -1010,10 +1206,10 @@ function renderWorkbenchDetail(detail) {
     try { if (!reviewWorkbench.selectedAction) throw new Error("اختر إجراءً أولًا"); const response = await api(`/api/admin/review-workbench/${encodeURIComponent(detail.domain)}/${detail.id}/preview?action=${encodeURIComponent(reviewWorkbench.selectedAction)}&version_token=${encodeURIComponent(detail.version_token)}`, { method: "POST" }); reviewWorkbench.preview = response; const el = $("reviewDecisionPreview"); el.innerHTML = `<b>أثر القرار</b><ul>${(response.impacts || []).map(impact => `<li>${safe(impact.entity === "canonical_value" ? `القيمة المعيارية: ${valueText(impact.before)} ← ${valueText(impact.after)}` : impact.note || "ستتغير حالة المراجعة إلى محسومة.")}</li>`).join("")}</ul><small>سيُنشأ سجل تدقيق مرتبط بالحالة والقرار والدليل.</small>`; el.hidden = false; $("reviewSubmitButton").disabled = false; } catch (error) { toast(error.message); }
   };
   $("reviewSubmitButton").onclick = async () => {
-    try { const reason = $("reviewDecisionReason").value, note = $("reviewDecisionNote").value.trim(), overrideReason = $("recommendationOverrideReason").value; if (!reason) throw new Error("اختر سبب القرار"); if (reviewWorkbench.detail?.recommendation?.action && reviewWorkbench.selectedAction !== reviewWorkbench.detail.recommendation.action && !overrideReason) throw new Error("سبب تجاوز التوصية مطلوب"); if (!reviewWorkbench.preview) throw new Error("عاين أثر القرار قبل التأكيد"); const chosen = (reviewWorkbench.detail?.allowed_actions || []).find(entry => entry.key === reviewWorkbench.selectedAction), effect = (REVIEW_ACTION_EFFECT[detail.domain] || {})[reviewWorkbench.selectedAction] || ""; if (!window.confirm(`ستحفظ القرار: «${chosen?.label || reviewWorkbench.selectedAction}». ${effect} يُسجَّل في سجل التدقيق باسمك مع السبب الذي كتبته.`)) return; const fullNote = note ? `${reason} — ${note}` : reason; const url = detail.domain === "location" ? `/api/admin/location-reviews/${detail.id}/${reviewWorkbench.selectedAction}` : detail.domain === "qualification" ? `/api/admin/qualification-reviews/${detail.id}/${reviewWorkbench.selectedAction}` : detail.domain === "duplicate" ? `/api/admin/duplicates/${detail.id}/${reviewWorkbench.selectedAction}` : `/api/admin/conflicts/${detail.id}/${reviewWorkbench.selectedAction}`; await api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ note: fullNote, version_token: detail.version_token, recommendation_version: detail.recommendation_version, recommendation_override_reason: overrideReason || null, analyst_note: note || null }) }); reviewWorkbench.dirty = false; if (reviewWorkbench.pilotMode) { const metrics=reviewWorkbench.pilotMetrics||pilotCaseMetrics(reviewWorkbench.selected), recommendation=detail.recommendation||{}; metrics.decision_submitted_at=new Date().toISOString(); metrics.recommendation_followed=recommendation.action ? reviewWorkbench.selectedAction===recommendation.action : null; metrics.recommendation_overridden=recommendation.action ? reviewWorkbench.selectedAction!==recommendation.action : false; metrics.override_reason=metrics.recommendation_overridden ? (overrideReason||null) : null; savePilotCaseMetrics(reviewWorkbench.selected,metrics); beginPilotFeedback("RESOLVED"); toast("سُجل القرار البشري. أكمل ملاحظات هذه الحالة لمتابعة التجربة."); } else { toast("تم حفظ القرار وتوثيقه. جارٍ فتح الحالة التالية."); const currentIndex = reviewWorkbench.queue.findIndex(item => reviewItemKey(item) === reviewWorkbench.selected); const preferred = reviewWorkbench.queue[currentIndex + 1] || reviewWorkbench.queue[currentIndex - 1]; await loadReview(preferred ? reviewItemKey(preferred) : null); } } catch (error) { toast(error.message); if (error.message.includes("تحديث هذه الحالة") || error.message.includes("تغيرت التوصية")) loadReviewDetail(reviewWorkbench.selected); }
+    try { const reason = $("reviewDecisionReason").value, note = $("reviewDecisionNote").value.trim(), overrideReason = $("recommendationOverrideReason").value; if (!reason) throw new Error("اختر سبب القرار"); if (reviewWorkbench.detail?.recommendation?.action && reviewWorkbench.selectedAction !== reviewWorkbench.detail.recommendation.action && !overrideReason) throw new Error("سبب تجاوز التوصية مطلوب"); if (!reviewWorkbench.preview) throw new Error("عاين أثر القرار قبل التأكيد"); const chosen = (reviewWorkbench.detail?.allowed_actions || []).find(entry => entry.key === reviewWorkbench.selectedAction), effect = (REVIEW_ACTION_EFFECT[detail.domain] || {})[reviewWorkbench.selectedAction] || ""; if (!await appConfirm(`ستحفظ القرار: «${chosen?.label || reviewWorkbench.selectedAction}». ${effect} يُسجَّل في سجل التدقيق باسمك مع السبب الذي كتبته.`)) return; const fullNote = note ? `${reason} — ${note}` : reason; const url = detail.domain === "location" ? `/api/admin/location-reviews/${detail.id}/${reviewWorkbench.selectedAction}` : detail.domain === "qualification" ? `/api/admin/qualification-reviews/${detail.id}/${reviewWorkbench.selectedAction}` : detail.domain === "duplicate" ? `/api/admin/duplicates/${detail.id}/${reviewWorkbench.selectedAction}` : `/api/admin/conflicts/${detail.id}/${reviewWorkbench.selectedAction}`; await api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ note: fullNote, version_token: detail.version_token, recommendation_version: detail.recommendation_version, recommendation_override_reason: overrideReason || null, analyst_note: note || null }) }); reviewWorkbench.dirty = false; if (reviewWorkbench.pilotMode) { const metrics=reviewWorkbench.pilotMetrics||pilotCaseMetrics(reviewWorkbench.selected), recommendation=detail.recommendation||{}; metrics.decision_submitted_at=new Date().toISOString(); metrics.recommendation_followed=recommendation.action ? reviewWorkbench.selectedAction===recommendation.action : null; metrics.recommendation_overridden=recommendation.action ? reviewWorkbench.selectedAction!==recommendation.action : false; metrics.override_reason=metrics.recommendation_overridden ? (overrideReason||null) : null; savePilotCaseMetrics(reviewWorkbench.selected,metrics); beginPilotFeedback("RESOLVED"); toast("سُجل القرار البشري. أكمل ملاحظات هذه الحالة لمتابعة التجربة."); } else { toast("تم حفظ القرار وتوثيقه. جارٍ فتح الحالة التالية."); const currentIndex = reviewWorkbench.queue.findIndex(item => reviewItemKey(item) === reviewWorkbench.selected); const preferred = reviewWorkbench.queue[currentIndex + 1] || reviewWorkbench.queue[currentIndex - 1]; await loadReview(preferred ? reviewItemKey(preferred) : null); } } catch (error) { toast(error.message); if (error.message.includes("تحديث هذه الحالة") || error.message.includes("تغيرت التوصية")) loadReviewDetail(reviewWorkbench.selected); }
   };
   const index = reviewWorkbench.queue.findIndex(item => reviewItemKey(item) === reviewWorkbench.selected);
-  $("reviewPrevious").onclick = () => moveReview(index - 1); $("reviewNext").onclick = () => moveReview(index + 1); $("reviewBackToQueue").onclick = () => { if (!reviewWorkbench.dirty || window.confirm("لديك قرار غير محفوظ. هل تريد تركه؟")) { reviewWorkbench.dirty = false; $("reviewQueueList").scrollIntoView({ behavior: "smooth", block: "start" }); } };
+  $("reviewPrevious").onclick = () => moveReview(index - 1); $("reviewNext").onclick = () => moveReview(index + 1); $("reviewBackToQueue").onclick = async () => { if (!reviewWorkbench.dirty || await appConfirm("لديك قرار غير محفوظ. هل تريد تركه؟")) { reviewWorkbench.dirty = false; $("reviewQueueList").scrollIntoView({ behavior: "smooth", block: "start" }); } };
 }
 async function loadReviewDetail(key) {
   const item = reviewWorkbench.queue.find(row => reviewItemKey(row) === key); if (!item) return;
@@ -1023,12 +1219,12 @@ async function loadReviewDetail(key) {
   if(item.pilot_unavailable){$("reviewDecisionPanel").innerHTML='<div class="review-empty-state">هذه الحالة من العينة الثابتة لكنها غير متاحة حاليًا. لم يتم استبدالها.</div>';return;}
   try { reviewWorkbench.detail = await api(`/api/admin/review-workbench/${encodeURIComponent(item.domain)}/${item.id}`); renderWorkbenchDetail(reviewWorkbench.detail); const pending=JSON.parse(localStorage.getItem(pilotPendingStorageKey)||"null"); if(reviewWorkbench.pilotMode&&pending?.review_id_key===key)beginPilotFeedback(pending.outcome,pending.reason); } catch (error) { $("reviewDecisionPanel").innerHTML = `<div class="review-empty-state">تعذر تحميل تفاصيل المراجعة: ${safe(error.message)}</div>`; }
 }
-function moveReview(index) { if (reviewWorkbench.dirty && !window.confirm("لديك قرار غير محفوظ. هل تريد الانتقال؟")) return; const item = reviewWorkbench.queue[index]; if (item) loadReviewDetail(reviewItemKey(item)); }
+async function moveReview(index) { if (reviewWorkbench.dirty && !await appConfirm("لديك قرار غير محفوظ. هل تريد الانتقال؟")) return; const item = reviewWorkbench.queue[index]; if (item) loadReviewDetail(reviewItemKey(item)); }
 window.addEventListener("beforeunload", event => { if (reviewWorkbench.dirty) { event.preventDefault(); event.returnValue = ""; } });
 window.addEventListener("keydown", event => { if (!$("view-review")?.classList.contains("active") || event.altKey || event.ctrlKey || event.metaKey) return; if (event.target.matches("input,textarea,select,button")) return; const index = reviewWorkbench.queue.findIndex(item => reviewItemKey(item) === reviewWorkbench.selected); if (event.key === "ArrowDown") { event.preventDefault(); moveReview(index + 1); } else if (event.key === "ArrowUp") { event.preventDefault(); moveReview(index - 1); } });
 async function loadReview(selectedKey = reviewWorkbench.selected) {
   try {
-    if (reviewWorkbench.dirty && !window.confirm("لديك قرار غير محفوظ. هل تريد تركه؟")) return;
+    if (reviewWorkbench.dirty && !await appConfirm("لديك قرار غير محفوظ. هل تريد تركه؟")) return;
     reviewWorkbench.dirty = false;
     if (reviewWorkbench.pilotMode) { reviewWorkbench.pilot=await api("/api/admin/review-workbench/pilot"); }
     const queueStatus = reviewWorkbench.pilotMode ? "ALL" : ($("reviewQueueStatus")?.value || "OPEN");
@@ -1056,7 +1252,7 @@ async function loadAlerts() {
     const status = $("alertStatus").value, alerts = await api(`/api/admin/alerts?status=${encodeURIComponent(status)}`);
     $("emptyAlerts").classList.toggle("show", !alerts.length);
     const sourceNames = Object.fromEntries(state.sources.map(source => [source.id, source.name]));
-    const alertNames = { OPPORTUNITY_CREATED: "فرصة جديدة", OPPORTUNITY_UPDATED: "تحديث فرصة", SOURCE_FAILED: "تعذّر تحديث مصدر", SOURCE_WARNING: "تحذير في مصدر", BACKUP_SUCCEEDED: "اكتمل النسخ الاحتياطي", BACKUP_FAILED: "تعذّر النسخ الاحتياطي", SOURCE_RECOVERED: "عاد المصدر للعمل" };
+    const alertNames = { INVESTOR_PENDING_APPROVAL: "مستثمر بانتظار الموافقة", OPPORTUNITY_CREATED: "فرصة جديدة", OPPORTUNITY_UPDATED: "تحديث فرصة", SOURCE_FAILED: "تعذّر تحديث مصدر", SOURCE_WARNING: "تحذير في مصدر", BACKUP_SUCCEEDED: "اكتمل النسخ الاحتياطي", BACKUP_FAILED: "تعذّر النسخ الاحتياطي", SOURCE_RECOVERED: "عاد المصدر للعمل" };
     const severityNames = { INFO: "معلومة", WARNING: "تنبيه", HIGH: "أهمية عالية", CRITICAL: "حرج" };
     $("alertsList").innerHTML = alerts.map(alert => {
       const payload = alert.payload && typeof alert.payload === "object" ? alert.payload : {}, critical = ["CRITICAL", "HIGH"].includes(String(alert.severity).toUpperCase());
@@ -1073,7 +1269,7 @@ async function loadAlerts() {
 }
 
 async function loadAdmin() {
-  api("/api/sources?scope=all").then(all => { const hidden = all.filter(source => source.al_ahsa_scope && !source.al_ahsa_scope.visible); $("hiddenSourcesList").innerHTML = hidden.length ? hidden.map(source => `<div class="admin-metric"><span>${safe(source.name)}</span><b>${safe(source.al_ahsa_scope.reason)} · مساهمات: ${Number(source.al_ahsa_scope.ever_masters).toLocaleString("en-US-u-nu-latn")}</b></div>`).join("") : "<div>لا توجد مصادر مخفية.</div>"; }).catch(() => {});
+  api("/api/staff/sources?scope=all").then(all => { const hidden = all.filter(source => source.al_ahsa_scope && !source.al_ahsa_scope.visible); $("hiddenSourcesList").innerHTML = hidden.length ? hidden.map(source => `<div class="admin-metric"><span>${safe(source.name)}</span><b>${safe(source.al_ahsa_scope.reason)} · مساهمات: ${Number(source.al_ahsa_scope.ever_masters).toLocaleString("en-US-u-nu-latn")}</b></div>`).join("") : "<div>لا توجد مصادر مخفية.</div>"; }).catch(() => {});
   try {
     const [system, schedules, users, dq] = await Promise.all([api("/api/admin/system-status"), api("/api/admin/schedules"), api("/api/admin/users"), api("/api/admin/data-quality/latest")]);
     const labels = { api: "واجهة المنصة", database: "قاعدة البيانات", redis: "قائمة المهام", workers: "العاملون", scheduler: "الجدولة", queue_depth: "مهام بالانتظار", database_size_bytes: "حجم قاعدة البيانات", raw_observations: "سجلات المصدر", sync_jobs: "عمليات المزامنة", attachments_size_bytes: "حجم المرفقات", pool: "اتصالات قاعدة البيانات", last_backup: "آخر نسخة احتياطية" };
@@ -1095,8 +1291,9 @@ async function loadAdmin() {
     const dqFailures = [...(dq.failed_gates || []), ...(dq.warning_gates || [])];
     $("dqFailureDetails").innerHTML = dqFailures.length ? `<details><summary>تفاصيل الحالات (${dqFailures.length.toLocaleString("en-US-u-nu-latn")})</summary>${dqFailures.map(gate => `<div class="dq-failure ${gate.status === "FAIL" ? "is-fail" : "is-warning"}"><b>${safe(gate.gate_key)}</b><span>${safe(gate.domain)} · ${safe(gate.status)}</span><small>${safe(gate.message || "")}</small>${gate.sample_ids?.length ? `<small>معرّفات: ${safe(gate.sample_ids.join("، "))}</small>` : ""}</div>`).join("")}</details>` : '<p class="dq-clear">لا توجد إخفاقات أو تحذيرات في آخر تشغيل.</p>';
     $("scheduleList").innerHTML = (schedules.sources || []).map(item => `<div class="schedule-row"><b>${safe(state.sources.find(source => source.key === item.source_key)?.name || item.source_key)}</b><span>${item.enabled ? "مفعّل" : "متوقف"}</span><span>كل ${Number(item.interval_minutes).toLocaleString("en-US-u-nu-latn")} دقيقة</span><span>آخر تشغيل: ${date(item.last_run)}</span><span>الحالة: ${safe(statusLabel(item.health))}</span></div>`).join("") || '<div class="loading">لا توجد جداول مصادر.</div>';
-    $("userList").innerHTML = users.map(user => `<div class="user-row"><b>${safe(user.display_name)}</b><span>${safe(user.email)}</span><span>${roleLabel(user.role)} · ${user.is_active ? "نشط" : "معطّل"}</span>${user.is_active && user.id !== state.user?.id ? `<button class="button button-quiet" data-disable-user="${user.id}">تعطيل الحساب</button>` : "<small>الحساب الحالي</small>"}</div>`).join("") || '<div class="loading">لا يوجد مستخدمون.</div>';
-    document.querySelectorAll("[data-disable-user]").forEach(button => button.onclick = async () => { if (!window.confirm("سيُعطّل هذا الحساب وتُنهى جلساته الحالية. هل تريد المتابعة؟")) return; try { await api(`/api/admin/users/${button.dataset.disableUser}/disable?confirm=true`, { method: "POST" }); toast("تم تعطيل الحساب"); loadAdmin(); } catch (error) { toast(error.message); } });
+    $("userList").innerHTML = users.map(user => `<div class="user-row"><b>${safe(user.display_name)}</b><span>${safe(user.email)}</span><span>${roleLabel(user.role)} · ${user.is_active ? "نشط" : "معطّل"}</span>${user.kind === "investor" ? `<a class="button button-quiet" href="?view=investors&tab=database">عرض في صفحة المستثمرين</a><button class="button button-quiet" data-investor-active="${user.id}" data-next-active="${!user.is_active}">${user.is_active ? "تعطيل الحساب" : "تفعيل الحساب"}</button>` : user.is_active && user.id !== state.user?.id ? `<button class="button button-quiet" data-disable-user="${user.id}">تعطيل الحساب</button>` : "<small>الحساب الحالي</small>"}</div>`).join("") || '<div class="loading">لا يوجد مستخدمون.</div>';
+    document.querySelectorAll("[data-investor-active]").forEach(button => button.onclick = async () => { const active = button.dataset.nextActive === "true"; if (!await appConfirm(active ? "سيُفعّل هذا الحساب الاستثماري. هل تريد المتابعة؟" : "سيُعطّل هذا الحساب الاستثماري وتُنهى جلساته. هل تريد المتابعة؟")) return; try { await api(`/api/admin/investors/${button.dataset.investorActive}/status`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ active }) }); toast(active ? "تم تفعيل الحساب" : "تم تعطيل الحساب"); loadAdmin(); } catch (error) { toast(error.message); } });
+    document.querySelectorAll("[data-disable-user]").forEach(button => button.onclick = async () => { if (!await appConfirm("سيُعطّل هذا الحساب وتُنهى جلساته الحالية. هل تريد المتابعة؟")) return; try { await api(`/api/admin/users/${button.dataset.disableUser}/disable?confirm=true`, { method: "POST" }); toast("تم تعطيل الحساب"); loadAdmin(); } catch (error) { toast(error.message); } });
   } catch (error) { toast(error.message); }
 }
 
@@ -1108,7 +1305,7 @@ async function syncOne(key, button) {
   finally { if (button) { button.disabled = false; button.textContent = "مزامنة الآن"; } }
 }
 async function syncAll() { try { const sources = state.sources.filter(source => source.enabled); for (const source of sources) await syncOne(source.key); await loadDashboard(); } catch (error) { toast(error.message); } }
-async function toggleSource(button) { const enabled = button.dataset.enabled !== "true"; if (!window.confirm(enabled ? "تأكيد تفعيل هذا المصدر؟" : "تأكيد إيقاف هذا المصدر؟")) return; try { await api(`/api/admin/sources/${button.dataset.toggle}?enabled=${enabled}&confirm=true`, { method: "PATCH" }); await loadSources(); toast(enabled ? "تم تفعيل المصدر" : "تم إيقاف المصدر"); } catch (error) { toast(error.message); } }
+async function toggleSource(button) { const enabled = button.dataset.enabled !== "true"; if (!await appConfirm(enabled ? "تأكيد تفعيل هذا المصدر؟" : "تأكيد إيقاف هذا المصدر؟")) return; try { await api(`/api/admin/sources/${button.dataset.toggle}?enabled=${enabled}&confirm=true`, { method: "PATCH" }); await loadSources(); toast(enabled ? "تم تفعيل المصدر" : "تم إيقاف المصدر"); } catch (error) { toast(error.message); } }
 function date(value) { return formatDateTimeLatin(value); }
 function safeExternalHref(value) {
   try {
@@ -1326,28 +1523,39 @@ $("nextPage").onclick = () => { state.opportunityPage++; loadOpportunities(); };
 $("resetFilters").onclick = async () => { $("searchInput").value = ""; $("relistedFilter").checked = false; for (const id of ["sectorFilter","activityFilter","subActivityFilter","subsectorFilter","statusFilter","lifecycleFilter","archiveFilter","kindFilter","bookletFilter","priceFilter","ownerFilter","sourceFilter","typeFilter","investmentModelFilter","assetFacilityTypeFilter"]) $(id).value = ""; if (state.tableGeo?.enabled) await state.tableGeo.reset(); state.sortBy="";state.sortOrder="desc";document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button=>button.textContent=button.dataset.sortLabel);document.querySelectorAll("#view-opportunities [data-sort-key]").forEach(button=>button.removeAttribute("aria-sort"));state.opportunityPage = 0; state.opportunityFiltersInitialized = true; history.replaceState(null,"",`${location.pathname}?view=opportunities`); loadOpportunities(); };
 $("alertStatus").onchange = loadAlerts; $("adminRefresh").onclick = loadAdmin;
 $("dqRunNow").onclick = async () => { const button=$("dqRunNow");button.disabled=true;button.textContent="جارٍ الفحص…";try{await api("/api/admin/data-quality/run?scope=full",{method:"POST"});toast("اكتمل فحص جودة البيانات");await loadAdmin();}catch(error){toast(error.message);}finally{button.disabled=false;button.textContent="تشغيل فحص كامل";} };
-document.querySelectorAll("[data-operation]").forEach(button => button.onclick = async () => { const action = button.dataset.operation; if (!window.confirm(action === "pause-schedules" ? "إيقاف جداول المزامنة لجميع المصادر؟" : "استئناف جداول المزامنة لجميع المصادر؟")) return; try { await api(`/api/admin/operations/${action}`, { method: "POST" }); toast("تم تحديث حالة الجداول"); loadAdmin(); } catch (error) { toast(error.message); } });
+document.querySelectorAll("[data-operation]").forEach(button => button.onclick = async () => { const action = button.dataset.operation; if (!await appConfirm(action === "pause-schedules" ? "إيقاف جداول المزامنة لجميع المصادر؟" : "استئناف جداول المزامنة لجميع المصادر؟")) return; try { await api(`/api/admin/operations/${action}`, { method: "POST" }); toast("تم تحديث حالة الجداول"); loadAdmin(); } catch (error) { toast(error.message); } });
 $("userCreateForm").onsubmit = async event => { event.preventDefault(); const payload = Object.fromEntries(new FormData(event.currentTarget).entries()); try { await api("/api/admin/users", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }); event.currentTarget.reset(); toast("تم إنشاء المستخدم"); loadAdmin(); } catch (error) { toast(error.message); } };
 $("refreshBtn").onclick = () => { loadDashboard(); if (state.view === "opportunities" && state.tab === "analysis") loadDataDashboard(); toast("تم تحديث لوحة المؤشرات"); };
 ["syncAll", "syncAll2", "syncAll3", "firstSync"].forEach(id => { if ($(id)) $(id).onclick = syncAll; });
 $("alertStatus").value = "OPEN";
 $("loginDialog").addEventListener("click", event => { if (event.target === $("loginDialog")) $("loginDialog").close(); });
-async function changeSourceInterval(button) { const value = Number(window.prompt("الفاصل بالدقائق", button.dataset.currentInterval)); if (!Number.isInteger(value) || value < 15 || value > 10080) return; if (!window.confirm("تأكيد تحديث جدول هذا المصدر؟")) return; try { await api(`/api/admin/sources/${encodeURIComponent(button.dataset.interval)}?interval_minutes=${value}&confirm=true`, { method: "PATCH" }); toast("تم تحديث الجدول"); await loadSources(); } catch (error) { toast(error.message); } }
+async function changeSourceInterval(button) { const value = Number(await appPrompt("الفاصل بالدقائق", button.dataset.currentInterval)); if (!Number.isInteger(value) || value < 15 || value > 10080) return; if (!await appConfirm("تأكيد تحديث جدول هذا المصدر؟")) return; try { await api(`/api/admin/sources/${encodeURIComponent(button.dataset.interval)}?interval_minutes=${value}&confirm=true`, { method: "PATCH" }); toast("تم تحديث الجدول"); await loadSources(); } catch (error) { toast(error.message); } }
+// On narrow screens the top bar shows only the status dot; the full text is the tooltip (and the screen-reader label).
+function setTopbarUpdateTooltip(text) {
+  const holder = document.querySelector(".topbar .updated");
+  if (holder) holder.title = text;
+}
+
 // One source of truth for "آخر تحديث ناجح": the header and the sources page both show this.
 async function loadLastUpdate() {
   try {
     const response = await fetch("/api/status/last-update", { credentials: "same-origin" });
     if (!response.ok) throw new Error("last-update unavailable");
     const { last_successful_sync } = await response.json();
-    const text = last_successful_sync ? `آخر تحديث ناجح · ${date(last_successful_sync)}` : "لم تتم مزامنة ناجحة بعد";
+    // Visitors see the date of the last update only; the sync status words are for staff.
+    const text = state.user
+      ? (last_successful_sync ? `آخر تحديث ناجح · ${date(last_successful_sync)}` : "لم تتم مزامنة ناجحة بعد")
+      : (last_successful_sync ? `آخر تحديث للبيانات: ${date(last_successful_sync)}` : "لم تُحدَّث البيانات بعد");
     $("topbarUpdateLabel").textContent = text;
+    setTopbarUpdateTooltip(text);
     if ($("sourcesLastUpdate")) $("sourcesLastUpdate").textContent = text;
-  } catch { $("topbarUpdateLabel").textContent = "تعذر تحميل آخر تحديث"; }
+  } catch { $("topbarUpdateLabel").textContent = "تعذر تحميل آخر تحديث"; setTopbarUpdateTooltip("تعذر تحميل آخر تحديث"); }
 }
 async function initialize() {
   initializePilotControls();
   try { const response = await fetch("/api/auth/me", { credentials: "same-origin" }); if (response.ok) state.user = (await response.json()).user; } catch {}
   setUserLabel(); applyRoleVisibility();
+  if (window.initAlertSound) window.initAlertSound();
   loadLastUpdate();
   if (state.user?.role === "admin") api("/api/admin/alerts/summary").then(summary => { $("alertCount").textContent = Number(summary.open_high_critical || 0).toLocaleString("en-US-u-nu-latn"); }).catch(() => {});
   ["syncAll", "syncAll2", "syncAll3", "firstSync"].forEach(id => { if ($(id)) $(id).onclick = syncAll; });

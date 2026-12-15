@@ -13,6 +13,26 @@ if not _database_url:
 config.set_main_option("sqlalchemy.url",_database_url.replace("%","%%"))
 target_metadata=Base.metadata
 
+
+def _requested_target():
+    """The revision given on the command line (`alembic upgrade <target>`); head when not given."""
+    cmd_opts=getattr(config,"cmd_opts",None)
+    return (getattr(cmd_opts,"revision",None) or "head").strip()
+
+def _head_revision():
+    from alembic.script import ScriptDirectory
+    return ScriptDirectory.from_config(config).get_current_head()
+
+def _seed_reference_data(connection):
+    """Runs the reference-data seed of 0021 (the same function its upgrade() calls)."""
+    import importlib.util
+    from pathlib import Path
+    path=Path(__file__).resolve().parent/"versions"/"0021_asset_facility_type.py"
+    spec=importlib.util.spec_from_file_location("rasd_0021_asset_facility_type",path)
+    module=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.seed_reference_data(connection)
+
 def run_migrations_offline():
     context.configure(url=config.get_main_option("sqlalchemy.url"),target_metadata=target_metadata,literal_binds=True,dialect_opts={"paramstyle":"named"},compare_type=True)
     with context.begin_transaction(): context.run_migrations()
@@ -27,10 +47,24 @@ def run_migrations_online():
         from sqlalchemy import inspect, text
         inspector=inspect(connection)
         if not inspector.get_table_names():
-            Base.metadata.create_all(bind=connection)
-            connection.exec_driver_sql("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
-            connection.execute(text("INSERT INTO alembic_version (version_num) VALUES (:revision)"),{"revision":"0013_public_coverage_model"})
-            connection.commit()
+            if _requested_target()=="head":
+                # Clean install to head: build the head schema from the models, add the reference rows and
+                # stamp head. Replaying the migrations on an empty database cannot work here: the models
+                # already contain what 0014 onward creates, so each of those migrations would fail with
+                # DuplicateTable. Upgrades of existing databases never take this branch.
+                if connection.dialect.name=="postgresql":
+                    connection.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS pg_trgm")
+                Base.metadata.create_all(bind=connection)
+                _seed_reference_data(connection)
+                connection.exec_driver_sql("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
+                connection.execute(text("INSERT INTO alembic_version (version_num) VALUES (:revision)"),{"revision":_head_revision()})
+                connection.commit()
+            else:
+                # Partial targets (the legacy SQLite import runs to 0016) keep the historical replay.
+                Base.metadata.create_all(bind=connection)
+                connection.exec_driver_sql("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
+                connection.execute(text("INSERT INTO alembic_version (version_num) VALUES (:revision)"),{"revision":"0013_public_coverage_model"})
+                connection.commit()
         context.configure(connection=connection,target_metadata=target_metadata,compare_type=True)
         with context.begin_transaction(): context.run_migrations()
         connection.commit()

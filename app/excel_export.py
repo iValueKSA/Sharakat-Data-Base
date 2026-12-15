@@ -11,7 +11,7 @@ from typing import Callable, Iterable
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from .source_links import resolve_preferred_source_link
+from .source_links import export_link_text, resolve_preferred_source_link
 
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
@@ -45,7 +45,7 @@ BRAND = {
 HEADERS = [
     "اسم الفرصة", "الجهة المالكة", "القطاع", "النشاط", "النشاط الفرعي", "القطاع الفرعي", "نوع الفرصة",
     "المدينة", "الحي / الموقع", "المواقع التفصيلية", "مرحلة المشروع",
-    "نموذج الاستثمار", "المساحة (م²)", "القيمة الاستثمارية", "العملة", "مدة العقد (سنة)",
+    "نموذج الاستثمار", "المساحة (م²)", "القيمة الاستثمارية", "العملة", "مدة العقد",
     "تاريخ النشر", "آخر موعد للتقديم", "الحالة", "الرقم المرجعي الرسمي", "معرّفات المصدر التقنية",
     "المصدر الرئيسي", "عدد المصادر", "المصادر", "رابط الفرصة", "نوع الأصل أو الموقع",
     "الدولة", "المنطقة", "المحافظة", "المدينة / الموقع", "الحي", "حالة الموقع الجغرافي",
@@ -207,6 +207,7 @@ def build_opportunities_workbook(
     exported_at: datetime | None = None,
     canonicalize: Callable | None = None,
     geography_for: Callable | None = None,
+    not_found_ids=frozenset(),
 ) -> Workbook:
     """Build a styled workbook with distinct Sector and Activity columns."""
     exported_at = exported_at or export_timestamp()
@@ -249,7 +250,7 @@ def build_opportunities_workbook(
 
     for row_index, opportunity in enumerate(records, start=7):
         values = _opportunity_export_values(
-            opportunity, source_fact_summary, spreadsheet_safe, canonicalize, geography_for)
+            opportunity, source_fact_summary, spreadsheet_safe, canonicalize, geography_for, not_found_ids=not_found_ids)
         for column, raw_value in enumerate(values, start=1):
             value = spreadsheet_safe(raw_value)
             cell = sheet.cell(row_index, column, value)
@@ -299,7 +300,10 @@ def build_opportunities_workbook(
     return workbook
 
 
-def _opportunity_export_values(opportunity, source_fact_summary, spreadsheet_safe, canonicalize, geography_for, include_source_ids=True):
+from .furas_duration import display_duration  # D1: months for Furas investments, "غير واضح المدة" for rentals
+
+
+def _opportunity_export_values(opportunity, source_fact_summary, spreadsheet_safe, canonicalize, geography_for, include_source_ids=True, not_found_ids=frozenset()):
     details = source_fact_summary(opportunity)
     geography = geography_for(opportunity) or {}
     confirmed_location = bool(geography.get("confirmed"))
@@ -319,7 +323,7 @@ def _opportunity_export_values(opportunity, source_fact_summary, spreadsheet_saf
         opportunity.land_area_sqm,
         opportunity.investment_value,
         opportunity.currency if opportunity.investment_value is not None else None,
-        opportunity.contract_duration_years,
+        display_duration(opportunity)["duration_text"],
         _excel_date(opportunity.publication_date),
         _excel_date(opportunity.submission_deadline),
         canonicalize("status", opportunity.status),
@@ -334,7 +338,7 @@ def _opportunity_export_values(opportunity, source_fact_summary, spreadsheet_saf
         canonicalize("publication_platform", opportunity.primary_publication_platform),
         len(opportunity.source_records),
         " | ".join(record.source.source_name_ar for record in opportunity.source_records),
-        resolve_preferred_source_link(opportunity.source_records).get("url") or "",
+        export_link_text(resolve_preferred_source_link(opportunity.source_records, not_found_ids)) or "",
         " | ".join(sorted({item.asset_type.label_ar for item in getattr(opportunity, "asset_facility_type_assignments", []) if item.asset_type and item.asset_type.active}, key=lambda value: (value,))) or "غير محدد",
         geography.get("country"), geography.get("region"), geography.get("governorate"),
         geography.get("display_location") or geography.get("locality") or geography.get("governorate") or "غير محدد",
@@ -395,12 +399,14 @@ def build_opportunities_workbook_write_only(
     applied_filters_text: str = "",
     scratch_directory=None,
     include_source_ids: bool = True,
+    not_found_ids=frozenset(),
 ) -> None:
     """Write an incremental workbook and keep its scratch files in its private directory."""
     with _write_only_scratch_in_export_directory(path, scratch_directory):
         return _build_opportunities_workbook_write_only(
             path, opportunities, opportunity_count, source_fact_summary, spreadsheet_safe,
-            exported_at, canonicalize, geography_for, applied_filters_text, include_source_ids)
+            exported_at, canonicalize, geography_for, applied_filters_text, include_source_ids,
+            not_found_ids=not_found_ids)
 
 
 def _build_opportunities_workbook_write_only(
@@ -414,6 +420,7 @@ def _build_opportunities_workbook_write_only(
     geography_for: Callable | None = None,
     applied_filters_text: str = "",
     include_source_ids: bool = True,
+    not_found_ids=frozenset(),
 ) -> None:
     """Write the established workbook incrementally to a path with bounded cell memory."""
     exported_at = exported_at or export_timestamp()
@@ -494,7 +501,8 @@ def _build_opportunities_workbook_write_only(
 
     for row_index, opportunity in enumerate(opportunities, start=7):
         raw_values = _opportunity_export_values(
-            opportunity, source_fact_summary, spreadsheet_safe, canonicalize, geography_for, include_source_ids)
+            opportunity, source_fact_summary, spreadsheet_safe, canonicalize, geography_for, include_source_ids,
+            not_found_ids=not_found_ids)
         cells = []
         for column, raw_value in enumerate(raw_values, start=1):
             value = spreadsheet_safe(raw_value)

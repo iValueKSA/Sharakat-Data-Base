@@ -17,6 +17,15 @@ SEEN = datetime(2026, 12, 3, 11, 30, tzinfo=timezone.utc)   # inside the 2-inter
 TODAY = date(2026, 12, 3)
 
 
+@pytest.fixture(autouse=True)
+def _frozen_currency_clock(monkeypatch):
+    """The currency window reads the real clock. These fixtures are written for one fixed moment, so pin it here."""
+    from app import archive_rule, deadline_display, source_currency
+    for module in (source_currency, archive_rule, deadline_display):
+        monkeypatch.setattr(module, "currency_moment", lambda: NOW)
+
+
+
 @pytest.fixture
 def db():
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)

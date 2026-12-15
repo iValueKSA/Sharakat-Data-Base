@@ -29,7 +29,10 @@ NOW = datetime(2026, 12, 3, 9, 0, tzinfo=timezone.utc)
 # Analysts decide reviews; everything else under /api/admin is administrator-only. Viewers have no admin access.
 ANALYST_PREFIXES = ("/api/admin/review-queue", "/api/admin/review-workbench", "/api/admin/document-collection",
                     "/api/admin/validation-report", "/api/admin/location-reviews", "/api/admin/conflicts",
-                    "/api/admin/duplicates", "/api/admin/qualification-reviews")
+                    "/api/admin/duplicates", "/api/admin/qualification-reviews",
+                    # Analysts watch the alert feed that drives the admin notification sound (2026-12-09);
+                    # writing the severity setting is still admin-only and is a POST, not matched here.
+                    "/api/admin/alerts/stream", "/api/admin/alerts/sound-settings")
 
 # Internal keys that must never appear in an investor-facing payload (anonymous or viewer).
 INTERNAL_KEYS = {"source_opportunity_id", "source_external_id", "provider_opportunity_reference", "source_id",
@@ -110,7 +113,8 @@ def test_every_admin_route_has_an_explicit_role_check_in_its_handler():
     missing = []
     for route in _admin_routes():
         source = inspect.getsource(route.endpoint)
-        if not any(marker in source for marker in ("admin_auth(", "review_write_auth(", 'get("role")')):
+        if not any(marker in source for marker in ("admin_auth(", "review_write_auth(",
+                                                   "internal_read_auth(", 'get("role")')):
             missing.append(route.path)
     assert missing == [], f"admin routes without a role check: {missing}"
 
@@ -184,13 +188,13 @@ def test_analyst_and_admin_keep_the_full_payload(client_and_factory):
         assert "changes" in body and "source_facts" in body, role
 
 
-def test_public_csv_export_has_no_technical_source_ids(client_and_factory):
+def test_export_csv_is_staff_only_and_keeps_the_source_ids_for_staff(client_and_factory):
     client, factory, _master = client_and_factory
-    public = client.get("/api/export.csv", cookies=_cookies(factory, "viewer"))
-    assert public.status_code == 200
-    assert "معرّفات المصدر التقنية" not in public.text and "FURAS-9001" not in public.text
-    internal = client.get("/api/export.csv", cookies=_cookies(factory, "admin"))
-    assert "معرّفات المصدر التقنية" in internal.text and "FURAS-9001" in internal.text
+    assert client.get("/api/export.csv").status_code == 401
+    assert client.get("/api/export.csv", cookies=_cookies(factory, "viewer")).status_code == 403
+    for role in ("analyst", "admin"):
+        staff = client.get("/api/export.csv", cookies=_cookies(factory, role))
+        assert staff.status_code == 200 and "معرّفات المصدر التقنية" in staff.text and "FURAS-9001" in staff.text
 
 
 def test_xlsx_builder_blanks_technical_source_ids_when_not_internal():
@@ -248,7 +252,7 @@ def test_historical_kpi_equals_the_filter_count(client_and_factory):
                            location_evidence="f", data_quality_score=1, manual_review_required=False,
                            first_seen_at=NOW, last_seen_at=NOW, last_updated_at=NOW, created_at=NOW, updated_at=NOW))
     filters = client.get("/api/filters").json()["historical_count"]
-    dashboard = client.get("/api/data-dashboard").json()["kpis"]["historical"]
+    dashboard = client.get("/api/data-dashboard", cookies=_cookies(factory, "analyst")).json()["kpis"]["historical"]
     assert filters == dashboard == 1
 
 
@@ -270,10 +274,10 @@ def test_metrics_are_not_public(client_and_factory, monkeypatch):
 def test_export_limit_is_per_account_not_per_address(client_and_factory):
     client, factory, _master = client_and_factory
     admin = _cookies(factory, "admin")
-    viewer = _cookies(factory, "viewer")
+    analyst = _cookies(factory, "analyst")
     for _ in range(25):  # more than the old per-address limit of 20 per minute
         assert client.get("/api/export.csv", cookies=admin).status_code == 200
-    assert client.get("/api/export.csv", cookies=viewer).status_code == 200
+    assert client.get("/api/export.csv", cookies=analyst).status_code == 200
 
 
 # ---- 6. Schedules on SQLite (naive datetimes) ---------------------------------------------------------------------
@@ -283,6 +287,28 @@ def test_schedules_do_not_fail_on_naive_sqlite_datetimes(client_and_factory):
     response = client.get("/api/admin/schedules", cookies=_cookies(factory, "admin"))
     assert response.status_code == 200, response.text
     assert response.json()["sources"][0]["last_success"].startswith("2026-12-03T06:00:00")
+
+
+def test_schedules_show_no_next_run_for_a_disabled_or_unscheduled_source(client_and_factory):
+    """A disabled source is never enqueued by Beat, so a computed next_run would be a false promise."""
+    client, factory, _master = client_and_factory
+    with factory.begin() as db:
+        for key, enabled in (("rcjy-investment-opportunities", False), ("waha-development", True)):
+            db.add(Source(source_key=key, source_name_ar=key, organization_name=key, base_url="https://x.test",
+                          opportunities_url="https://x.test/list", source_type="official", enabled=enabled,
+                          technical_health="HEALTHY", coverage_status="UNKNOWN_COVERAGE",
+                          last_attempted_sync=datetime(2026, 12, 2, 6, 0),
+                          last_successful_sync=datetime(2026, 12, 2, 6, 0)))
+    rows = {row["source_key"]: row for row in
+            client.get("/api/admin/schedules", cookies=_cookies(factory, "admin")).json()["sources"]}
+
+    assert rows["furas"]["scheduled"] is True and rows["furas"]["next_run"]          # enabled and scheduled
+    disabled = rows["rcjy-investment-opportunities"]
+    assert disabled["enabled"] is False and disabled["scheduled"] is False
+    assert disabled["next_run"] is None and disabled["health"] != "STALE"
+    unscheduled = rows["waha-development"]                                           # enabled, but has no adapter
+    assert unscheduled["scheduled"] is False and unscheduled["next_run"] is None
+    assert disabled["last_run"].startswith("2026-12-02T06:00:00")                    # history is still reported
 
 
 def test_utc_normalisation_accepts_naive_and_aware_values():
@@ -311,7 +337,7 @@ def test_background_reads_never_open_the_sign_in_dialog():
     assert "promptLogin()" in api_block and api_block.index('method === "GET"') < api_block.index("promptLogin()")
     dashboard = app_js[app_js.index("async function loadDashboard()"):app_js.index("const dashNum")]
     assert 'state.user ? await api("/api/executive")' in dashboard
-    assert "renderOverviewSignedOut(dashboard)" in dashboard
+    assert "await renderOverviewSignedOut()" in dashboard
 
 
 def test_detail_reference_uses_the_same_rule_as_the_list():
@@ -345,10 +371,11 @@ def test_ten_sequential_xlsx_exports_from_one_account_all_succeed(client_and_fac
     assert statuses == [200] * 10
 
 
-def test_export_slot_is_free_once_the_response_is_returned_not_only_after_it_is_sent(client_and_factory):
+def test_export_slot_is_free_once_the_response_is_returned_not_only_after_it_is_sent(client_and_factory, monkeypatch):
     from app import export_storage
 
     client, _factory, _master = client_and_factory
+    monkeypatch.setattr(main, "require_staff_session", lambda: {"role": "admin"})  # the slot is under test, not the gate
     response = main.export_xlsx()  # built, not yet streamed
     try:
         export_storage.acquire_export_slot()  # must not raise ExportCapacityBusy

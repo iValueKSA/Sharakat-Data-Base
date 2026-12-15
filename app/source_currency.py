@@ -33,6 +33,17 @@ def _utc(value: datetime | None) -> datetime | None:
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
+def currency_moment() -> datetime:
+    """THE clock of the source-currency window: the real current moment, in UTC.
+
+    2026-12-09 fix: the window used to be anchored at noon UTC of the day a caller asked about. Before noon UTC a
+    record seen ten minutes ago therefore looked stale, and a past-deadline Master dropped out of every list until
+    noon (03:00–15:00 Riyadh). Deadlines still compare against the Riyadh calendar day; only the window's clock is
+    the real moment. Every surface reads the window through archive_rule._rule_now, which calls this.
+    """
+    return datetime.now(timezone.utc)
+
+
 def window_start(polling_minutes: int | None, now: datetime) -> datetime:
     """The earliest moment a sync or a sighting may have and still count as current."""
     return now - timedelta(minutes=SYNC_WINDOW_FACTOR * (polling_minutes or DEFAULT_POLLING_MINUTES))

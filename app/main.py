@@ -39,6 +39,7 @@ from .opportunity_kind import KIND_LABELS, KINDS, OPEN, OPEN_NO_DEADLINE_TEXT, T
 from .archive_rule import ARCHIVE_VIEW_LABELS, archive_condition, resolve_archive_view
 from .rcu_review_safety import rcu_conflict_source_value_is_promotable
 from .availability import available_condition, is_available, review_condition
+from .furas_duration import display_duration
 from .status_filter import ADMIN_ONLY_GROUPS, AVAILABLE as STATUS_AVAILABLE, group_condition, is_group
 from . import status_filter
 from .models import OpportunityRelisting
@@ -61,12 +62,13 @@ def _deadline_range_conditions(after, before):
     if before: conditions.append(canonical & (Opportunity.submission_deadline <= before))
     return conditions
 from .deadline_distribution import ACTIVE_OPPORTUNITY_STATUSES, DEADLINE_BUCKETS, classify_deadline_population
-from .source_links import resolve_preferred_source_link, resolve_source_link
+from .source_links import export_link_text, public_source_links, resolve_preferred_source_link, resolve_source_link
 from .documents import BOOKLET_FILTERS, document_json, investor_level_sql, not_superseded_sql, official_source_pages
 from .booklet_price import FREE, PAID, NO_BOOKLET, UNKNOWN, PRICE_CLASS_LABELS_AR, price_by_master, public_price_for, public_rent_for
 from .models import OpportunityDocumentVerification
 from .models import DocumentCandidate, DocumentCollectionRun, DocumentVerificationEvent
 from .document_collection.config import feature_flags as document_collection_feature_flags
+from .document_collection.booklet_scope import active_not_found_ids
 from .document_collection.engine import approve_candidate as approve_staged_document_candidate, reject_candidate as reject_staged_document_candidate
 from .document_collection.registry import capability_matrix as document_capability_matrix
 from .review_lifecycle import reevaluate_open_conflicts
@@ -729,6 +731,8 @@ def _archive_basis():
     return {"archive_view":view,"count_basis":ARCHIVE_VIEW_LABELS[view]}
 
 
+OPPORTUNITY_TYPE_NONE_PARAM = "__none__"   # reserved URL/API value for the opportunity type "غير محدد"
+
 def _opportunity_filter_conditions(db, *, q="", sector="", activity="", sub_activity="", status="", owner="", source="", location="", opportunity_type="", investment_model="", asset_facility_type="", subsector="", lifecycle="", country_id="", region_id="", governorate_id="", city_id="", geographic_scope="", kind="", booklet="", price_class="", relisted="", status_scope_all=False):
     # status_scope_all: an admin/analyst status group (منتهية, أزيلت، ...) is listed across archive views.
     conditions=[Opportunity.merged_into_id.is_(None),(sql_true() if status_scope_all else _archive_visibility_condition())]
@@ -772,6 +776,8 @@ def _opportunity_filter_conditions(db, *, q="", sector="", activity="", sub_acti
     if subsector: conditions.append(_canonical_filter_condition(db,Opportunity.subsector,"subsector",subsector))
     if location:
         conditions.append(_location_filter_condition(db,location))
+    # The reserved value __none__ selects the "غير محدد" (no type) group: the same identity the option list and the counts use.
+    if opportunity_type == OPPORTUNITY_TYPE_NONE_PARAM: opportunity_type = "opportunity_type:missing"
     if opportunity_type: conditions.append(_canonical_filter_condition(db,Opportunity.opportunity_type,"opportunity_type",opportunity_type))
     if investment_model: conditions.append(_canonical_filter_condition(db,Opportunity.investment_model,"investment_model",investment_model))
     if asset_facility_type: conditions.append(_asset_facility_type_filter_condition(db,asset_facility_type))
@@ -882,9 +888,7 @@ async def lifespan(app:FastAPI):
     bootstrap_email=os.getenv("BOOTSTRAP_ADMIN_EMAIL")
     if bootstrap_password and bootstrap_email:
         with SessionLocal() as db:
-            if not db.scalar(select(User).where(User.email==bootstrap_email.lower())):
-                db.add(User(email=bootstrap_email.lower(),display_name="Administrator",role="admin",password_hash=hash_password(bootstrap_password),is_active=True,created_at=utcnow()))
-                db.commit()
+            ensure_bootstrap_admin(db,bootstrap_email,bootstrap_password)
     # Self-healing at startup: a sync left RUNNING by a process that died or was suspended is abandoned now (database only).
     from .sync_guard import mark_stale_jobs
     try:
@@ -972,6 +976,17 @@ async def security_and_correlation(request:Request,call_next):
         if status>=400:_request_errors+=1
         logger.info(json.dumps({"timestamp":datetime.now(timezone.utc).isoformat(),"level":"INFO","service":"api","request_id":correlation_id,"user_id":(identity or {}).get("id"),"event":"http_request","method":request.method,"path":request.url.path,"status":status,"duration_seconds":round(elapsed,4)},ensure_ascii=False))
         request_context.reset(context_token)
+
+def ensure_bootstrap_admin(db,email:str,password:str)->bool:
+    """Create the initial administrator once. The role is explicit: accounts never default to a role.
+
+    Returns True when an account was created, False when the email already exists (nothing is changed).
+    """
+    if db.scalar(select(User).where(User.email==email.lower())): return False
+    db.add(User(email=email.lower(),display_name="Administrator",role="admin",password_hash=hash_password(password),
+                is_active=True,created_at=utcnow()))
+    db.commit()
+    return True
 
 def admin_auth(token:str|None):
     identity=request_context.get().get("user")
@@ -1161,6 +1176,8 @@ def list_source_review_items(status:str="PENDING",limit:int=100,x_admin_token:st
             "title":row.title,"reason_code":row.reason_code,"status":row.status,"url":(row.payload_json or {}).get("url"),
             "owner":(row.payload_json or {}).get("owner"),"location":(row.payload_json or {}).get("location"),
             "deadline":(row.payload_json or {}).get("deadline"),
+            # Why this item may already exist: collected when it was staged (app/new_sources.py duplicate_evidence).
+            "duplicate_evidence":(row.payload_json or {}).get("duplicate_evidence") or [],
             "first_seen_at":row.first_seen_at.isoformat() if row.first_seen_at else None,"master_id":row.master_id} for row in rows]}
 
 class SourceReviewApprovePayload(BaseModel):
@@ -1345,14 +1362,20 @@ class UserCreatePayload(BaseModel):
     model_config=ConfigDict(extra="forbid")
     email:str=Field(min_length=5,max_length=255)
     display_name:str=Field(min_length=1,max_length=200)
-    role:str=Field(pattern="^(admin|analyst|viewer)$")
+    role:str=Field(pattern="^(admin|analyst|viewer|investor)$")
     password:str=Field(min_length=12,max_length=256)
+    mobile:str|None=Field(default=None,max_length=30)
+    organization:str|None=Field(default=None,max_length=300)
+    consent_confirmed:bool=False
 
 @app.get("/api/admin/users")
 def list_users(x_admin_token:str|None=Header(default=None)):
     admin_auth(x_admin_token)
+    from .models import InvestorAccount
     with SessionLocal() as db:
-        return [{"id":u.id,"email":u.email,"display_name":u.display_name,"role":u.role,"is_active":u.is_active,"last_login_at":dt(u.last_login_at)} for u in db.scalars(select(User).order_by(User.email)).all()]
+        staff=[{"id":u.id,"email":u.email,"display_name":u.display_name,"role":u.role,"is_active":u.is_active,"last_login_at":dt(u.last_login_at),"kind":"staff"} for u in db.scalars(select(User).order_by(User.email)).all()]
+        investors=[{"id":a.id,"email":a.email,"display_name":a.display_name,"role":"investor","is_active":a.is_active and a.status=="ACTIVE","status":a.status,"last_login_at":dt(a.last_login_at),"kind":"investor"} for a in db.scalars(select(InvestorAccount).order_by(InvestorAccount.email)).all()]
+        return staff+investors
 
 @app.post("/api/admin/users")
 def create_user(payload:UserCreatePayload,x_admin_token:str|None=Header(default=None)):
@@ -1360,6 +1383,14 @@ def create_user(payload:UserCreatePayload,x_admin_token:str|None=Header(default=
     with SessionLocal() as db:
         email=payload.email.strip().lower()
         if db.scalar(select(User.id).where(User.email==email)):raise HTTPException(409,"User already exists")
+        if payload.role=="investor":
+            from .investors import accounts as investor_accounts
+            if not payload.mobile: raise HTTPException(422,"رقم الجوال مطلوب لحساب المستثمر")
+            account=investor_accounts.admin_create(db,(identity or {}).get("id"),name=payload.display_name,email=email,mobile=payload.mobile,organization=payload.organization,password=payload.password,consent_confirmed=payload.consent_confirmed)
+            return {"id":account.id,"email":account.email,"role":"investor","kind":"investor"}
+        from .investors.auth import email_taken as investor_email_taken
+        if investor_email_taken(db,email):
+            raise HTTPException(409,"هذا البريد مستخدم بالفعل.")
         user=User(email=email,display_name=payload.display_name.strip(),role=payload.role,password_hash=hash_password(payload.password),is_active=True,created_at=utcnow())
         db.add(user);db.flush()
         # Never a blank actor: a request without a session is attributed to the fallback actor it used.
@@ -1368,6 +1399,21 @@ def create_user(payload:UserCreatePayload,x_admin_token:str|None=Header(default=
               metadata={"actor":(identity or {}).get("actor") or ("user:"+str(actor_id) if actor_id else DEV_FALLBACK_ACTOR)})
         db.commit()
         return {"id":user.id,"email":user.email,"role":user.role}
+
+@app.post("/api/admin/users/{user_id}/role")
+def change_user_role(user_id:int,payload:dict,x_admin_token:str|None=Header(default=None)):
+    identity=admin_auth(x_admin_token)
+    role=str((payload or {}).get("role",""))
+    from .investors.accounts import refuse_role_conversion
+    if role=="investor": refuse_role_conversion()
+    if role not in ("admin","analyst","viewer"): raise HTTPException(422,"الدور غير صالح")
+    with SessionLocal() as db:
+        user=db.get(User,user_id)
+        if not user: raise HTTPException(404,"User not found")
+        before={"role":user.role}
+        user.role=role
+        audit(db,"USER_ROLE_CHANGED",(identity or {}).get("id"),"user",str(user.id),before=before,after={"role":role});db.commit()
+        return {"ok":True,"role":role}
 
 @app.post("/api/admin/users/{user_id}/disable")
 def disable_user(user_id:int,confirm:bool=Query(False),x_admin_token:str|None=Header(default=None)):
@@ -1388,6 +1434,23 @@ def login(payload:LoginPayload,request:Request,response:Response):
     if not allow_login_attempt(f"{address}:{payload.email.lower()}"): raise HTTPException(429,"محاولات كثيرة، حاول بعد دقائق.")
     with SessionLocal() as db:
         user=db.scalar(select(User).where(User.email==payload.email.lower()))
+        if user is None:
+            # Investors share this form. Same failure text and the same hash work whether the email is unknown,
+            # is an investor with a wrong password, or is disabled (investor_auth.login_investor).
+            from .investors import auth as investor_auth
+            from .investors.settings import registration_enabled
+            from .models import InvestorAccount
+            account=db.scalar(select(InvestorAccount).where(InvestorAccount.email==payload.email.lower())) if registration_enabled() else None
+            try:
+                account=investor_auth.login_investor(db,account,payload.password)
+            except HTTPException:
+                db.commit()
+                raise
+            token=investor_auth.create_session(db,account)
+            audit(db,"INVESTOR_LOGIN",None,"investor_account",str(account.id),metadata={"ip":address})
+            db.commit()
+            investor_auth.set_cookie(response,token)
+            return {"user":{"id":account.id,"email":account.email,"display_name":account.display_name,"role":"investor","kind":"investor"}}
         now=utcnow()
         locked_until=user.locked_until if user else None
         if locked_until and locked_until.tzinfo is None:locked_until=locked_until.replace(tzinfo=timezone.utc)
@@ -1628,9 +1691,14 @@ def schedules(x_admin_token:str|None=Header(default=None)):
             # SQLite returns naive datetimes, PostgreSQL aware ones: compare only aware UTC values.
             success=_utc_aware(source.last_successful_sync)
             attempted=_utc_aware(source.last_attempted_sync)
-            next_run=(attempted or now)+timedelta(minutes=interval)
-            stale=bool(success and (now-success).total_seconds()>2*interval*60)
-            result.append({"source_key":source.source_key,"enabled":source.enabled,"interval_minutes":interval,"last_run":dt(attempted),"last_success":dt(success),"next_run":dt(next_run),"current_job":latest.id if latest and latest.job_state in ("QUEUED","RUNNING","RETRYING") else None,"last_job_state":latest.job_state if latest else None,"health":"STALE" if stale else source.technical_health})
+            # Beat enqueues a source only when it is enabled AND on the schedule (app/tasks.py enqueue_due_sources).
+            # Anything else has no next run and cannot go stale: showing a computed time for a disabled source is a
+            # false promise that it will sync.
+            from .source_scope import scheduled_in_scope
+            scheduled=bool(source.enabled) and scheduled_in_scope(source.source_key or "")
+            next_run=(attempted or now)+timedelta(minutes=interval) if scheduled else None
+            stale=bool(scheduled and success and (now-success).total_seconds()>2*interval*60)
+            result.append({"source_key":source.source_key,"enabled":source.enabled,"scheduled":scheduled,"interval_minutes":interval,"last_run":dt(attempted),"last_success":dt(success),"next_run":dt(next_run) if next_run else None,"current_job":latest.id if latest and latest.job_state in ("QUEUED","RUNNING","RETRYING") else None,"last_job_state":latest.job_state if latest else None,"health":"STALE" if stale else source.technical_health})
         paused=db.scalar(select(SystemSetting).where(SystemSetting.key=="pause_all_scheduled_syncs"))
         maintenance=db.scalar(select(SystemSetting).where(SystemSetting.key=="maintenance_mode"))
         return {"paused":bool(paused and paused.value=="true"),"maintenance_mode":bool(maintenance and maintenance.value=="true"),"sources":result}
@@ -1742,6 +1810,83 @@ def alerts(x_admin_token:str|None=Header(default=None),status_filter:str=Query("
     with SessionLocal() as db:
         return [{"id":a.id,"type":a.event_type,"severity":a.severity,"source_id":a.source_id,"payload":a.payload,"status":a.status,"created_at":dt(a.created_at),"acknowledged_by":a.acknowledged_by,"resolved_at":dt(a.resolved_at)} for a in db.scalars(select(AlertEvent).where(AlertEvent.status==status_filter).order_by(AlertEvent.created_at.desc()).limit(200)).all()]
 
+ALERT_SOUND_SEVERITIES_KEY="alert_sound_severities"
+ALERT_SOUND_DEFAULT=("CRITICAL","HIGH")
+ALERT_SEVERITIES=("CRITICAL","HIGH","WARNING","INFO")
+
+def alert_sound_severities(db)->list[str]:
+    """Which severities ring. Admin-configurable through the existing SystemSetting mechanism."""
+    setting=db.scalar(select(SystemSetting).where(SystemSetting.key==ALERT_SOUND_SEVERITIES_KEY))
+    if setting is None or not (setting.value or "").strip():
+        return list(ALERT_SOUND_DEFAULT)
+    chosen=[part.strip().upper() for part in setting.value.split(",") if part.strip()]
+    return [severity for severity in ALERT_SEVERITIES if severity in chosen]
+
+def internal_read_auth(token:str|None):
+    """Admin or analyst. Viewers and visitors never reach the alert stream."""
+    identity=request_context.get().get("user")
+    if identity:
+        if identity.get("role") not in INTERNAL_ROLES:
+            raise HTTPException(403,"Insufficient permissions")
+        return identity
+    return admin_auth(token)
+
+@app.get("/api/admin/alerts/stream")
+def alerts_stream(since:str|None=None,x_admin_token:str|None=Header(default=None)):
+    """Important alerts that BECAME open after `since`: for the admin notification sound.
+
+    An occurrence of an alert that is already open is not new and never appears here: app/alerts.py leaves
+    created_at alone while an alert stays open, and refreshes it only when a resolved alert reopens.
+    """
+    internal_read_auth(x_admin_token)
+    cursor=None
+    if since:
+        try:
+            # A "+00:00" offset that reached us as a space (an unencoded query value) still means UTC.
+            cursor=datetime.fromisoformat(since.strip().replace("Z","+00:00").replace(" 00:00","+00:00"))
+        except ValueError:
+            raise HTTPException(422,"قيمة since غير صالحة")
+        if cursor.tzinfo is None: cursor=cursor.replace(tzinfo=timezone.utc)
+    now=datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        severities=alert_sound_severities(db)
+        rows=db.scalars(select(AlertEvent).where(AlertEvent.status=="OPEN",AlertEvent.severity.in_(severities))
+                        .order_by(AlertEvent.created_at.desc(),AlertEvent.id.desc()).limit(50)).all()
+        names=dict(db.execute(select(Source.id,Source.source_name_ar)).all())
+        items=[]
+        for row in rows:
+            became_open=_utc_aware(row.created_at)
+            if cursor is not None and (became_open is None or became_open<=cursor):
+                continue
+            payload=row.payload or {}
+            items.append({"id":row.id,"type":row.event_type,"severity":row.severity,
+                          "source_key":payload.get("source_key"),"source_name":names.get(row.source_id),
+                          "status_detail":payload.get("status"),"occurrences":int(payload.get("occurrences") or 1),
+                          "became_open_at":dt(became_open)})
+        return {"now":dt(now),"severities":severities,"new_count":len(items),"items":items}
+
+class AlertSoundPayload(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    severities:list[str]=Field(default_factory=list)
+
+@app.get("/api/admin/alerts/sound-settings")
+def get_alert_sound_settings(x_admin_token:str|None=Header(default=None)):
+    internal_read_auth(x_admin_token)
+    with SessionLocal() as db:
+        return {"severities":alert_sound_severities(db),"available":list(ALERT_SEVERITIES),
+                "default":list(ALERT_SOUND_DEFAULT)}
+
+@app.post("/api/admin/alerts/sound-settings")
+def set_alert_sound_settings(payload:AlertSoundPayload,x_admin_token:str|None=Header(default=None)):
+    admin_auth(x_admin_token)
+    chosen=[value.strip().upper() for value in payload.severities if value and value.strip()]
+    unknown=[value for value in chosen if value not in ALERT_SEVERITIES]
+    if unknown: raise HTTPException(422,f"مستوى تنبيه غير معروف: {', '.join(unknown)}")
+    with SessionLocal() as db:
+        set_system_setting(db,ALERT_SOUND_SEVERITIES_KEY,",".join(severity for severity in ALERT_SEVERITIES if severity in chosen))
+        db.commit()
+        return {"severities":alert_sound_severities(db)}
+
 @app.post("/api/admin/alerts/{alert_id}/{action}")
 def update_alert(alert_id:int,action:str,x_admin_token:str|None=Header(default=None)):
     identity=admin_auth(x_admin_token)
@@ -1757,10 +1902,12 @@ def update_alert(alert_id:int,action:str,x_admin_token:str|None=Header(default=N
 @app.get("/api/dashboard")
 def dashboard():
     payload=_dashboard_payload()
-    # The pending review backlog is internal operations data: admin and analyst only.
     if not requester_sees_internal_detail():
-        payload.pop("pending_review_total",None)
+        # Visitors get only the public aggregates: no sync jobs, review backlog, source counts or data-quality counts.
+        return {key:payload[key] for key in VISITOR_DASHBOARD_KEYS if key in payload}
     return payload
+
+VISITOR_DASHBOARD_KEYS=("total","active","sectors","archive_view","count_basis")
 
 def _dashboard_payload():
     with SessionLocal() as db:
@@ -1811,7 +1958,8 @@ def last_update_status():
 
 @app.get("/api/data-dashboard")
 def data_dashboard(q:str="",period:str="all",status:str="",sector:str="",activity:str="",sub_activity:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",price_class:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str=""):
-    """Return SQL-aggregated executive analytics over non-merged Master Opportunities."""
+    """Return SQL-aggregated executive analytics over non-merged Master Opportunities. Admin or analyst only."""
+    require_staff_session()
     now=datetime.now(timezone.utc)
     period_start=_period_start(period)
     location_value=func.coalesce(func.nullif(Opportunity.district,""),func.nullif(Opportunity.city,""),"غير محدد")
@@ -2004,9 +2152,10 @@ def opportunities(q:str="",sector:str="",sector_values:str="",activity:str="",su
         booklets=_booklet_summary_by_master(db,row_ids)
         prices=_price_by_master(db,row_ids)
         relisted_ids=set(db.scalars(select(OpportunityRelisting.new_master_id).where(OpportunityRelisting.new_master_id.in_(row_ids))).all()) if row_ids else set()
+        dead_ids=active_not_found_ids(db)
         items=[]
         for row in rows:
-            item=opp_json(row,_opportunity_geography(db,row,pending,source_locations))
+            item=opp_json(row,_opportunity_geography(db,row,pending,source_locations),not_found_ids=dead_ids)
             item["booklet"]=booklets.get(row.id)
             item["booklet_price"]=_public_price_for(prices.get(row.id))
             item["rent_per_m2"]=public_rent_for(prices.get(row.id))
@@ -2460,7 +2609,7 @@ def opportunity_detail(opportunity_id:int):
         item=db.scalar(select(Opportunity).where(Opportunity.id==opportunity_id).options(selectinload(Opportunity.source_records).selectinload(SourceOpportunity.source)))
         if not item: raise HTTPException(404,"الفرصة غير موجودة")
         changes=db.scalars(select(ChangeHistory).where(ChangeHistory.opportunity_id==item.id).order_by(ChangeHistory.detected_at.desc())).all()
-        data=opp_json(item,_opportunity_geography(db,item))
+        data=opp_json(item,_opportunity_geography(db,item),not_found_ids=active_not_found_ids(db))
         data["documents"] = _verified_opportunity_documents(db, item)
         data["booklet_price"] = _public_price_for(_price_by_master(db, [item.id]).get(item.id))
         data["rent_per_m2"] = public_rent_for(_price_by_master(db, [item.id]).get(item.id))
@@ -2477,9 +2626,10 @@ def opportunity_detail(opportunity_id:int):
         } for c in changes if c.changed_field != "investment_model_source_projection"]
         return data if requester_sees_internal_detail() else investor_opportunity(data)
 
-@app.get("/api/sources")
-def sources(request:Request, scope:str="al_ahsa"):
-    """Sources for Al-Ahsa (default). scope=all lists every source with its visibility; admins only."""
+@app.get("/api/staff/sources")
+def staff_sources(request:Request, scope:str="al_ahsa"):
+    """Staff only (admin, analyst): health, sync and visibility per source. scope=all lists every source; admins only."""
+    require_staff_session()
     if scope not in ("al_ahsa","all"): raise HTTPException(422,"نطاق المصادر غير صالح")
     if scope=="all":
         identity=user_for_session(request.cookies.get(SESSION_COOKIE))
@@ -2518,11 +2668,269 @@ def sources(request:Request, scope:str="al_ahsa"):
                 SourceOpportunity,SourceOpportunity.master_opportunity_id==Opportunity.id).where(
                 SourceOpportunity.source_id==source.id,visible)) or 0
             item.update(_archive_basis())
+            if caller_is_admin and source.source_key=="furas":
+                from .furas_promotion import pending_promotion_count
+                item["pending_promotion_count"]=pending_promotion_count(db,source)
             result.append(item)
         return result
 
+# ---- Visitor pages (public, aggregates and public records only). Staff views are separate endpoints.
+VISITOR_WHY_KEY = "visitor.why_alahsa"
+VISITOR_WHY_MAX = 1200
+NON_SECTOR_LABELS = ("غير مصنف", "متعدد القطاعات")
+VISITOR_PRIORITY_SECTORS = ("sector:tourism", "sector:agriculture", "sector:logistics", "sector:culture")
+
+def _visitor_visible_conditions():
+    return [Opportunity.merged_into_id.is_(None), _archive_visibility_condition(), _available()]
+
+def _visitor_sector_rows(db):
+    """Available Masters per sector, canonical ids and labels exactly as the staff dashboard counts them."""
+    return group_counts("sector", _count_pairs(db.execute(select(AUTHORITY_SECTOR).where(*_visitor_visible_conditions())).scalars().all()))
+
+def _visitor_type_split(db):
+    """Investment / temporary rental / unspecified split of available Masters, canonical ids as the filters use them."""
+    split = {"investment": 0, "temporary_rental": 0, "missing": 0}
+    rows = group_counts("opportunity_type", _count_pairs(db.execute(select(Opportunity.opportunity_type)
+                                                                   .where(*_visitor_visible_conditions())).scalars().all()))
+    for row in rows:
+        identity = row["canonical_id"]
+        if identity == "opportunity_type:temporary_rental": split["temporary_rental"] += row["count"]
+        elif identity == "opportunity_type:investment": split["investment"] += row["count"]
+        else: split["missing"] += row["count"]
+    return split
+
+def _visitor_source_rows(db):
+    """Sources a visitor may see: the Al-Ahsa scope rule, the four listed-without-opportunities sources, and never a
+    probe-only source that has no Master. Returns (source, available_count) pairs in source priority order."""
+    from .source_scope import visibility
+    from .new_source_adapters import PROBE_ONLY
+    visible = _visitor_visible_conditions()
+    # One counting rule: each available opportunity counts once, under its primary publishing platform
+    # (the source whose name is that platform). A master that other sources also list is not counted twice.
+    primary_counts = {}
+    for (platform,) in db.execute(select(Opportunity.primary_publication_platform).where(*visible)).all():
+        key = (platform or "").strip()
+        primary_counts[key] = primary_counts.get(key, 0) + 1
+    rows = []
+    for source in db.scalars(select(Source).order_by(Source.priority)).all():
+        ever = db.scalar(select(func.count(func.distinct(SourceOpportunity.master_opportunity_id))).where(
+            SourceOpportunity.source_id == source.id, SourceOpportunity.master_opportunity_id.is_not(None))) or 0
+        if source.source_key in PROBE_ONLY and ever == 0: continue
+        if not visibility(source.source_key, ever)["visible"]: continue
+        rows.append((source, int(primary_counts.get((source.source_name_ar or "").strip(), 0))))
+    return rows
+
+def _visitor_publish_day(item):
+    """The date a record counts as new: its publication date when stored, otherwise the first-seen day (Saudi calendar)."""
+    day = _visitor_day(item.publication_date)
+    if day is not None: return day
+    first = item.first_seen_at
+    if first is None: return None
+    if first.tzinfo is None: first = first.replace(tzinfo=timezone.utc)
+    return (first + timedelta(hours=3)).date()
+
+def _visitor_day(value):
+    try: return datetime.strptime(str(value)[:10], "%Y-%m-%d").date()
+    except (TypeError, ValueError): return None
+
+def visitor_slices(items, *, max_big=5, min_pct=3.0, other_label="أخرى"):
+    """Chart slices for visitors. At most max_big named slices plus one combined slice, so never more than max_big + 1
+    (at most 6 with max_big=5). A named slice under min_pct percent, or beyond the top max_big, is merged into the
+    combined slice. The slices add up to the total the chart belongs to."""
+    rows = [dict(item) for item in items if int(item.get("count") or 0) > 0]
+    total = sum(int(row["count"]) for row in rows)
+    rows.sort(key=lambda row: (-int(row["count"]), str(row["label"])))
+    named, merged = [], []
+    for index, row in enumerate(rows):
+        share = row["count"] / total * 100 if total else 0
+        (named if index < max_big and share >= min_pct else merged).append(row)
+    slices = [{"key": row["key"], "label": row["label"], "count": int(row["count"]),
+               "pct": round(row["count"] / total * 100, 1), "href_key": row.get("href_key", row["key"])} for row in named]
+    if merged:
+        count = sum(int(row["count"]) for row in merged)
+        slices.append({"key": "other", "label": other_label, "count": count, "pct": round(count / total * 100, 1),
+                       "href_key": "", "members": [{"label": row["label"], "count": int(row["count"])} for row in merged]})
+    return {"total": total, "slices": slices}
+
+def _visitor_area_rule(db, visible_rows):
+    """The public land-area counter (app/area_rules.py): once per opportunity, no areas under 10 m², none while sources disagree."""
+    from .area_rules import area_rule
+    raw_by_master, sources_by_master = {}, {}
+    for master_id, raw, source_key in db.execute(
+            select(SourceOpportunity.master_opportunity_id, SourceOpportunity.raw_area, Source.source_key)
+            .join(Source, Source.id == SourceOpportunity.source_id)
+            .where(SourceOpportunity.master_opportunity_id.is_not(None))).all():
+        raw_by_master.setdefault(master_id, []).append(raw or "")
+        sources_by_master.setdefault(master_id, set()).add(source_key)
+    from .models import DuplicateCandidate
+    rejected = {frozenset((left, right)) for left, right in db.execute(
+        select(DuplicateCandidate.left_opportunity_id, DuplicateCandidate.right_opportunity_id)
+        .where(DuplicateCandidate.status == "REJECTED")).all()}
+    return area_rule([{"id": row.id, "title": row.title_ar, "land_area_sqm": row.land_area_sqm,
+                       "raw_areas": raw_by_master.get(row.id, []),
+                       "sources": sources_by_master.get(row.id, set())} for row in visible_rows],
+                     rejected_pairs=rejected)
+
+@app.get("/api/staff/area-review")
+def staff_area_review(request: Request):
+    """Staff only (admin, analyst): available opportunities whose sources disagree on the area by more than 10%.
+    They are not counted on the public overview until a staff member reviews them."""
+    require_staff_session()
+    with SessionLocal() as db:
+        visible_rows = db.scalars(select(Opportunity).where(*_visitor_visible_conditions())).all()
+        result = _visitor_area_rule(db, visible_rows)
+    return {"flagged": result["flagged_for_review"], "excluded_under_min": len(result["excluded_under_min"]),
+            "counted_once_groups": result["counted_once_groups"], "total_sqm": result["total_sqm"]}
+
+@app.get("/api/visitor/overview")
+def visitor_overview():
+    """Everything the visitor overview shows, from platform data only. No health, sync, review or export fields."""
+    from .investors.settings import registration_enabled
+    from .booklet_price import FREE, price_by_master
+    today = (datetime.now(timezone.utc) + timedelta(hours=3)).date()  # Saudi calendar day, as the overview shows it
+    thirty = today + timedelta(days=30)
+    week_start = datetime.now(timezone.utc) - timedelta(days=7)
+    with SessionLocal() as db:
+        visible = _visitor_visible_conditions()
+        visible_rows = db.scalars(select(Opportunity).where(*visible)).all()
+        available = len(visible_rows)
+        area_result = _visitor_area_rule(db, visible_rows)
+        # Deadline buckets: every available opportunity falls into exactly one of closing / later / undated.
+        closing_rows, later_rows, undated_rows = [], [], []
+        for row in visible_rows:
+            day = _visitor_day(row.submission_deadline)
+            if day is None: undated_rows.append(row)
+            elif day > thirty: later_rows.append(row)
+            elif day >= today: closing_rows.append(row)
+        closing_rows.sort(key=lambda row: (row.submission_deadline or "", row.id))
+        # "New this week": the source publication date when one is stored, otherwise the first time the platform saw it.
+        # On a fresh server every record is "first seen today", so the strip is hidden when more than half would count.
+        fresh = []
+        for item in visible_rows:
+            day = _visitor_publish_day(item)
+            if day is not None and day >= today - timedelta(days=7): fresh.append((day, item))
+        fresh.sort(key=lambda pair: (pair[0], pair[1].id), reverse=True)
+        new_week_count = len(fresh)
+        new_week_visible = available > 0 and new_week_count / available <= 0.5
+        booklet_master_ids = set(db.scalars(_published_booklet_opportunities(None)).all())
+        available_ids = {row.id for row in visible_rows}
+        booklet_available = available_ids & booklet_master_ids
+        prices = price_by_master(db, list(booklet_available)) if booklet_available else {}
+        booklets_free = sum(1 for master_id in booklet_available if prices.get(master_id, {}).get("class") == FREE)
+        source_rows = _visitor_source_rows(db)
+        official_total = len(source_rows)
+        with_opportunities = sum(1 for _, count in source_rows if count > 0)
+        sector_rows = _visitor_sector_rows(db)
+        type_split = _visitor_type_split(db)
+        platform_counts = {}
+        for row in visible_rows:
+            name = (row.primary_publication_platform or "").strip() or "غير محدد"
+            platform_counts[name] = platform_counts.get(name, 0) + 1
+        # Teaser: three samples from the priority sectors. Titles are always distinct; sectors are distinct when possible.
+        priority_rows = []
+        for opportunity, raw_sector in db.execute(select(Opportunity, AUTHORITY_SECTOR).where(*visible)
+                                                  .order_by(Opportunity.first_seen_at.desc(), Opportunity.id.desc())).all():
+            sector_id = canonical_id("sector", raw_sector)
+            if sector_id in VISITOR_PRIORITY_SECTORS:
+                priority_rows.append((opportunity, raw_sector, sector_id))
+        teaser = []
+        for need_new_sector in (True, False):
+            for opportunity, raw_sector, sector_id in priority_rows:
+                if len(teaser) == 3: break
+                if any(item["title"] == opportunity.title_ar for item in teaser): continue
+                if need_new_sector and any(item["sector_id"] == sector_id for item in teaser): continue
+                teaser.append({"title": opportunity.title_ar, "sector": canonical_value("sector", raw_sector), "sector_id": sector_id,
+                               "opportunity_type": opportunity.opportunity_type or ""})
+        def closing_item(opportunity):
+            day = _visitor_day(opportunity.submission_deadline)
+            return {"id": opportunity.canonical_id, "title": opportunity.title_ar, "sector": opportunity.sector or "",
+                    "deadline": opportunity.submission_deadline, "days_left": (day - today).days if day else None}
+        why = db.scalar(select(SystemSetting.value).where(SystemSetting.key == VISITOR_WHY_KEY)) or ""
+    priority = [{"canonical_id": cid, "name": next((row["name"] for row in sector_rows if row["canonical_id"] == cid), ""),
+                 "count": next((row["count"] for row in sector_rows if row["canonical_id"] == cid), 0)} for cid in VISITOR_PRIORITY_SECTORS]
+    other = [{"canonical_id": row["canonical_id"], "name": row["name"], "count": row["count"]} for row in sector_rows
+             if row["canonical_id"] not in VISITOR_PRIORITY_SECTORS and not row["canonical_id"].endswith(":missing")]
+    # Every available opportunity has a sector slice; the unclassified ones are shown as such (not clickable).
+    sector_items = [{"key": row["canonical_id"], "label": row["name"] or "غير مصنف", "count": row["count"]} for row in sector_rows]
+    type_items = [{"key": "investment", "label": "استثمار", "count": type_split["investment"]},
+                  {"key": "temporary_rental", "label": "تأجير مؤقت", "count": type_split["temporary_rental"]},
+                  {"key": "missing", "label": "غير محدد", "count": type_split["missing"]}]
+    deadline_items = [{"key": "closing_30", "label": "تُغلق خلال 30 يومًا", "count": len(closing_rows)},
+                      {"key": "later", "label": "أكثر من 30 يومًا", "count": len(later_rows)},
+                      {"key": "undated", "label": "بدون موعد", "count": len(undated_rows)}]
+    platform_items = [{"key": name, "label": name, "count": count} for name, count in platform_counts.items()]
+    return {
+        "available": available,
+        "closing_30": len(closing_rows),
+        "new_week": new_week_count,
+        "new_week_visible": new_week_visible,
+        "new_week_basis": "تاريخ النشر من المصدر إن وُجد، وإلا أول تاريخ رصدته المنصة",
+        "area": {"known_count": area_result["counted_opportunities"], "total_sqm": area_result["total_sqm"],
+                 "share_pct": round(area_result["counted_opportunities"] / available * 100, 1) if available else 0},
+        "sources": {"with_opportunities": with_opportunities, "official_total": official_total},
+        # The sector KPI counts real sectors only: "غير مصنف" and "متعدد القطاعات" are not sectors.
+        "sectors_covered": sum(1 for row in sector_items if row["count"] > 0 and row["label"] not in NON_SECTOR_LABELS),
+        "booklets": {"available": len(booklet_available), "free": booklets_free},
+        "priority_sectors": priority,
+        "other_sectors": other,
+        "types": type_split,
+        "sector_slices": visitor_slices(sector_items, max_big=5),
+        "type_slices": visitor_slices(type_items, max_big=3),
+        "deadline_slices": visitor_slices(deadline_items, max_big=3),
+        "platform_slices": visitor_slices(platform_items, max_big=2, other_label="مصادر أخرى"),
+        "closing_soon": [closing_item(item) for item in closing_rows[:5]],
+        "new_this_week": [{"id": item.canonical_id, "title": item.title_ar, "sector": item.sector or ""} for _, item in fresh[:5]] if new_week_visible else [],
+        "teaser": teaser,
+        "registration_enabled": bool(registration_enabled()),
+        "why_text": why,
+    }
+
+@app.get("/api/sources")
+@app.get("/api/visitor/sources")
+def visitor_sources():
+    """Official sources for visitors: name, official link and available opportunities. No health or sync fields."""
+    with SessionLocal() as db:
+        items = [{"name": source.source_name_ar, "url": source.opportunities_url or source.base_url, "available_count": count}
+                 for source, count in _visitor_source_rows(db)]
+        available_total = db.scalar(select(func.count(Opportunity.id)).where(*_visitor_visible_conditions())) or 0
+    items.sort(key=lambda item: (-item["available_count"], item["name"]))
+    return {"sources": items, "with_opportunities": sum(1 for item in items if item["available_count"] > 0),
+            "official_total": len(items), "available_total": available_total}
+
+@app.put("/api/admin/visitor-why")
+async def set_visitor_why(request: Request):
+    """Admin-only write of the "لماذا الأحساء؟" text. Plain text only (no markup), at most 1200 characters.
+    Every change writes an audit event that stores the lengths and hashes, never the text itself."""
+    import hashlib, re
+    identity = user_for_session(request.cookies.get(SESSION_COOKIE))
+    if not identity: raise HTTPException(401, "Authentication required")
+    if identity.get("role") != "admin": raise HTTPException(403, "Insufficient permissions")
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(422, "الطلب غير صالح")
+    raw = (body or {}).get("text", "") if isinstance(body, dict) else ""
+    if not isinstance(raw, str): raise HTTPException(422, "النص يجب أن يكون نصًا عاديًا")
+    text = raw.strip()
+    if len(text) > VISITOR_WHY_MAX: raise HTTPException(422, f"النص أطول من {VISITOR_WHY_MAX} حرف")
+    if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", text): raise HTTPException(422, "النص يحتوي على رموز غير مسموحة")
+    if re.search(r"[<>]", text): raise HTTPException(422, "لا يُقبل النص إلا كنص عادي بدون وسوم أو رموز < و >")
+    digest = lambda value: hashlib.sha256(value.encode("utf-8")).hexdigest()
+    with SessionLocal() as db:
+        setting = db.scalar(select(SystemSetting).where(SystemSetting.key == VISITOR_WHY_KEY))
+        before = setting.value if setting is not None else ""
+        if setting is None: db.add(SystemSetting(key=VISITOR_WHY_KEY, value=text))
+        else: setting.value = text
+        db.add(AuditEvent(user_id=identity.get("id"), event_type="visitor_why.updated", entity_type="system_setting",
+                          entity_id=VISITOR_WHY_KEY, before_json={"length": len(before), "sha256": digest(before)},
+                          after_json={"length": len(text), "sha256": digest(text)}, request_metadata={},
+                          created_at=datetime.now(timezone.utc)))
+        db.commit()
+    return {"saved": True, "length": len(text)}
+
 @app.get("/api/source-coverage")
 def source_coverage():
+    require_staff_session()
     """Read-only source coverage counters, separated from technical health and last-job counters."""
     removed_statuses=("أزيلت من المصدر","ازيلت من المصدر","REMOVED_FROM_SOURCE","DELETED_FROM_SOURCE")
     with SessionLocal() as db:
@@ -2735,10 +3143,15 @@ def review_queue(x_admin_token:str|None=Header(default=None),domain:str=Query("a
     if domain!="all" and domain not in domains:raise HTTPException(422,"Unsupported review domain")
     if status_filter not in ("OPEN","RESOLVED","ALL"):raise HTTPException(422,"Unsupported review status")
     def wanted(raw):return status_filter=="ALL" or (status_filter=="OPEN" and raw in ("PENDING","OPEN")) or (status_filter=="RESOLVED" and raw not in ("PENDING","OPEN"))
+    def status_sql(column):
+        """The status filter in SQL, applied before LIMIT so older open items are never cut off by newer resolved ones."""
+        if status_filter=="OPEN":return column.in_(("PENDING","OPEN"))
+        if status_filter=="RESOLVED":return column.not_in(("PENDING","OPEN"))
+        return sql_true()
     now=utcnow();items=[]
     with SessionLocal() as db:
         if domain in ("all","duplicate"):
-            for row in db.scalars(select(DuplicateCandidate).order_by(DuplicateCandidate.created_at.desc()).limit(limit)).all():
+            for row in db.scalars(select(DuplicateCandidate).where(status_sql(DuplicateCandidate.status)).order_by(DuplicateCandidate.created_at.desc()).limit(limit)).all():
                 if not wanted(row.status):continue
                 a=db.get(Opportunity,row.left_opportunity_id);b=db.get(Opportunity,row.right_opportunity_id);created=row.created_at
                 items.append({"id":row.id,"domain":"duplicate","status":"OPEN" if row.status=="PENDING" else "RESOLVED","source_status":row.status,
@@ -2746,7 +3159,7 @@ def review_queue(x_admin_token:str|None=Header(default=None),domain:str=Query("a
                     "reason_key":"DUPLICATE_IDENTITY_AMBIGUITY","reason":"candidate_match","reason_label":"هل هاتان الفرصتان في الأصل فرصة واحدة؟",
                     "evidence":{"confidence_score":row.confidence_score,"explanation":row.explanation_json or {}},"url":None})
         if domain in ("all","location"):
-            for row in db.scalars(select(LocationReview).order_by(LocationReview.created_at.desc()).limit(limit)).all():
+            for row in db.scalars(select(LocationReview).where(status_sql(LocationReview.status)).order_by(LocationReview.created_at.desc()).limit(limit)).all():
                 if not wanted(row.status):continue
                 source=db.get(Source,row.source_id);record=db.get(SourceOpportunity,row.source_record_id) if row.source_record_id else None;created=row.created_at
                 items.append({"id":row.id,"domain":"location","status":"OPEN" if row.status=="PENDING" else "RESOLVED","source_status":row.status,
@@ -2755,7 +3168,7 @@ def review_queue(x_admin_token:str|None=Header(default=None),domain:str=Query("a
                     "source":source.source_name_ar if source else None,"source_record_id":row.source_record_id,
                     "evidence":{"location":row.source_location,"evidence":row.evidence,"description":row.description,"score":row.confidence_score},"url":record.source_url if record else None})
         if domain in ("all","qualification"):
-            for row in db.scalars(select(QualificationReview).order_by(QualificationReview.created_at.desc()).limit(limit)).all():
+            for row in db.scalars(select(QualificationReview).where(status_sql(QualificationReview.status)).order_by(QualificationReview.created_at.desc()).limit(limit)).all():
                 if not wanted(row.status):continue
                 source=db.get(Source,row.source_id);record=db.get(SourceOpportunity,row.source_record_id) if row.source_record_id else None;created=row.created_at
                 items.append({"id":row.id,"domain":"qualification","status":"OPEN" if row.status=="PENDING" else "RESOLVED","source_status":row.status,
@@ -2764,7 +3177,10 @@ def review_queue(x_admin_token:str|None=Header(default=None),domain:str=Query("a
                     "source":source.source_name_ar if source else None,"source_record_id":row.source_record_id,
                     "evidence":{"proposed_type":row.proposed_type},"url":row.source_url})
         if domain in ("all","field_conflict","taxonomy_conflict"):
-            query=select(OpportunityConflict).order_by(OpportunityConflict.detected_at.desc()).limit(limit)
+            query=select(OpportunityConflict).where(status_sql(OpportunityConflict.status))
+            if domain=="taxonomy_conflict":query=query.where(OpportunityConflict.conflict_type=="TAXONOMY_CONFLICT")
+            elif domain=="field_conflict":query=query.where(OpportunityConflict.conflict_type!="TAXONOMY_CONFLICT")
+            query=query.order_by(OpportunityConflict.detected_at.desc()).limit(limit)
             for row in db.scalars(query).all():
                 case_domain="taxonomy_conflict" if row.conflict_type=="TAXONOMY_CONFLICT" else "field_conflict"
                 if domain not in ("all",case_domain) or not wanted(row.status):continue
@@ -3093,8 +3509,8 @@ def _workbench_detail(db, item:dict, *, include_raw:bool=False):
                 "activity":master.activity,"sub_activity":master.sub_activity,"location":master.location_description,
                 "city":master.city,"district":master.district,"latitude":master.latitude,"longitude":master.longitude,
                 "area":master.land_area_sqm,"area_unit":"m²" if master.land_area_sqm is not None else None,
-                "investment_value":master.investment_value,"currency":master.currency,"duration":master.contract_duration_years,
-                "duration_unit":"year" if master.contract_duration_years is not None else None,"deadline":master.submission_deadline,
+                "investment_value":master.investment_value,"currency":master.currency,**display_duration(master),
+               "deadline":master.submission_deadline,
                 "updated_at":dt(master.updated_at)})
     item["masters"]=masters
     if domain=="duplicate":
@@ -3857,7 +4273,8 @@ def resolve_qualification_review(review_id:int,action:str,payload:ReviewDecision
 
 @app.get("/api/export.csv")
 def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",price_class:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str=""):
-    headers=["اسم الفرصة","الجهة المالكة","القطاع","النشاط","النشاط الفرعي","القطاع الفرعي","نوع الفرصة","المدينة","الحي / الموقع","المواقع التفصيلية","مرحلة المشروع","نموذج الاستثمار","نوع الأصل أو الموقع","المساحة (م²)","القيمة الاستثمارية","العملة","مدة العقد (سنة)","تاريخ النشر","آخر موعد للتقديم","الحالة","الرقم المرجعي الرسمي","معرّفات المصدر التقنية","المصدر الرئيسي","عدد المصادر","المصادر","رابط الفرصة","الدولة","المنطقة","المحافظة","المدينة / الموقع","الحي","حالة الموقع الجغرافي"]
+    require_staff_session()
+    headers=["اسم الفرصة","الجهة المالكة","القطاع","النشاط","النشاط الفرعي","القطاع الفرعي","نوع الفرصة","المدينة","الحي / الموقع","المواقع التفصيلية","مرحلة المشروع","نموذج الاستثمار","نوع الأصل أو الموقع","المساحة (م²)","القيمة الاستثمارية","العملة","مدة العقد","تاريخ النشر","آخر موعد للتقديم","الحالة","الرقم المرجعي الرسمي","معرّفات المصدر التقنية","المصدر الرئيسي","عدد المصادر","المصادر","رابط الفرصة","الدولة","المنطقة","المحافظة","المدينة / الموقع","الحي","حالة الموقع الجغرافي"]
     # Technical source ids are internal: investors and viewers get the export without that column (decided here, not in the lazy generator).
     internal=requester_sees_internal_detail()
     technical_column=headers.index("معرّفات المصدر التقنية")
@@ -3866,6 +4283,7 @@ def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_a
         return values if internal else values[:technical_column]+values[technical_column+1:]
     def generate():
         with SessionLocal() as db:
+            dead_ids=active_not_found_ids(db)
             conditions=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,source=source,owner=owner,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,price_class=price_class,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
             if deadline_status: conditions.extend(_deadline_status_conditions(db,deadline_status))
             if sector_values: conditions.append(_sector_values_filter_condition(db,sector_values))
@@ -3901,9 +4319,9 @@ def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_a
                     db,o,pending,source_locations,reference_units,reference_datasets)
                 safe_city=geo.get("display_location") or (canonical_value("location",o.city) if geo.get("confirmed") else "غير محدد")
                 safe_location=o.location_description if geo.get("confirmed") else None
-                source_link=resolve_preferred_source_link(o.source_records)
+                source_link=resolve_preferred_source_link(o.source_records,dead_ids)
                 source_external_ids=" | ".join(r.source_opportunity_id if ":" in r.source_opportunity_id else f"{r.source.source_key}:{r.source_opportunity_id}" for r in o.source_records)
-                values=[o.title_ar,canonical_value("owner",o.opportunity_owner),canonical_value("sector",o.sector),canonical_value("activity",o.activity),canonical_value("sub_activity",o.sub_activity),o.subsector,canonical_value("opportunity_type",o.opportunity_type),safe_city,safe_location,details["locations"],details["stages"],canonical_value("investment_model",o.investment_model),asset_facility_type_display(o),o.land_area_sqm,o.investment_value,o.currency if o.investment_value is not None else None,o.contract_duration_years,o.publication_date,o.submission_deadline,canonical_value("status",o.status),o.reference_number,source_external_ids,canonical_value("publication_platform",o.primary_publication_platform),len(o.source_records)," | ".join(r.source.source_name_ar for r in o.source_records),source_link.get("url") or "",geo.get("country"),geo.get("region"),geo.get("governorate"),geo.get("display_location"),geo.get("district"),geo.get("status_ar")]
+                values=[o.title_ar,canonical_value("owner",o.opportunity_owner),canonical_value("sector",o.sector),canonical_value("activity",o.activity),canonical_value("sub_activity",o.sub_activity),o.subsector,canonical_value("opportunity_type",o.opportunity_type),safe_city,safe_location,details["locations"],details["stages"],canonical_value("investment_model",o.investment_model),asset_facility_type_display(o),o.land_area_sqm,o.investment_value,o.currency if o.investment_value is not None else None,display_duration(o)["duration_text"],o.publication_date,o.submission_deadline,canonical_value("status",o.status),o.reference_number,source_external_ids,canonical_value("publication_platform",o.primary_publication_platform),len(o.source_records)," | ".join(r.source.source_name_ar for r in o.source_records),export_link_text(source_link) or "",geo.get("country"),geo.get("region"),geo.get("governorate"),geo.get("display_location"),geo.get("district"),geo.get("status_ar")]
                 chunk=io.StringIO();csv.writer(chunk).writerow([spreadsheet_safe(v) for v in public_row(values)]);yield chunk.getvalue()
     return StreamingResponse(generate(),media_type="text/csv; charset=utf-8",headers={"Content-Disposition":"attachment; filename=al-ahsa-opportunities.csv"})
 
@@ -3921,11 +4339,12 @@ def executive_summary_api(request:Request,sector:str="",owner:str="",kind:str=""
     with SessionLocal() as db:
         rows=gather(db,today=today)
         last_sync=latest_successful_sync(db)
+        type_split=_visitor_type_split(db)
     summary=summarize(rows,sector=sector or ALL,owner=owner or ALL,kind=kind or ALL)
     options={"sector":[ALL]+sorted({r["authority"] for r in rows if r["authority"]}),
              "owner":[ALL]+sorted({r["owner"] for r in rows if r["owner"]}),
              "kind":[ALL]+sorted({r["kind"] for r in rows if r["kind"]})}
-    return {**summary,"options":options,"as_of":today.isoformat(),
+    return {**summary,"types":type_split,"options":options,"as_of":today.isoformat(),
             "last_update":last_sync.isoformat() if last_sync else None,
             "last_update_display":last_sync.astimezone(riyadh).strftime("%Y/%m/%d %H:%M") if last_sync else "غير متوفر"}
 
@@ -3942,10 +4361,9 @@ def unknown_status_masters(request:Request):
 
 @app.get("/api/export/executive.pdf")
 def export_executive_pdf(request:Request):
-    """Interactive investment-dashboard PDF (one click from the overview). Any signed-in role. Anonymous gets 401.
+    """Interactive investment-dashboard PDF (one click from the staff overview). Admin or analyst only: anonymous 401, other roles 403.
     One render at a time; the last PDF is served from the cache while the data is unchanged."""
-    identity=user_for_session(request.cookies.get(SESSION_COOKIE))
-    if not identity: raise HTTPException(401,"Authentication required")
+    require_staff_session()
     from .executive_pdf import (REQUEST_BUDGET_SECONDS, GATHER_TIMEOUT_SECONDS, ChromeUnavailable, DataTimeout, RenderBusy,
         RenderTimeout, document_for_database, produce, run_bounded)
     started=time.monotonic()
@@ -3968,9 +4386,8 @@ def export_executive_pdf(request:Request):
 
 @app.get("/api/export/executive-print.html")
 def export_executive_print(request:Request):
-    """Print view for servers without Chrome: open it and use the browser's Save as PDF. Any signed-in role."""
-    identity=user_for_session(request.cookies.get(SESSION_COOKIE))
-    if not identity: raise HTTPException(401,"Authentication required")
+    """Print view for servers without Chrome: open it and use the browser's Save as PDF. Admin or analyst only."""
+    require_staff_session()
     from .executive_pdf import document_for_database
     with SessionLocal() as db:
         document,_as_of,_last,_key=document_for_database(db)
@@ -3980,11 +4397,7 @@ def export_executive_print(request:Request):
 @app.get("/api/export/dashboard.xlsx")
 def export_data_appendix(request:Request):
     """Excel data appendix (ملحق البيانات). The old dashboard path stays as an alias. Admin or analyst only; anonymous gets 401."""
-    identity=user_for_session(request.cookies.get(SESSION_COOKIE))
-    if not identity:
-        raise HTTPException(401,"Authentication required")
-    if identity.get("role") not in ("admin","analyst"):
-        raise HTTPException(403,"Insufficient permissions")
+    require_staff_session()
     from zoneinfo import ZoneInfo
     from .data_appendix import build as build_appendix
     riyadh=ZoneInfo("Asia/Riyadh")
@@ -3996,6 +4409,7 @@ def export_data_appendix(request:Request):
 
 @app.get("/api/export.xlsx")
 def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",price_class:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str=""):
+    require_staff_session()
     try:
         acquire_export_slot()
     except ExportCapacityBusy:
@@ -4011,6 +4425,7 @@ def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_
             if db.get_bind().dialect.name == "postgresql":
                 db.connection(execution_options={"isolation_level":"REPEATABLE READ"})
                 db.execute(text("SET TRANSACTION READ ONLY"))
+            dead_ids=active_not_found_ids(db)
             conditions=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,source=source,owner=owner,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,price_class=price_class,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
             if deadline_status: conditions.extend(_deadline_status_conditions(db,deadline_status))
             if sector_values: conditions.append(_sector_values_filter_condition(db,sector_values))
@@ -4064,7 +4479,7 @@ def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_
                     source_fact_summary,spreadsheet_safe,generated_at,canonicalize=canonical_value,
                     geography_for=lambda opportunity:getattr(opportunity,"_xlsx_export_geography",{}),
                     applied_filters_text=applied_text,scratch_directory=export_directory,
-                    include_source_ids=internal_export)
+                    include_source_ids=internal_export,not_found_ids=dead_ids)
 
         filename=f"فرص_الأحساء_{generated_at.date().isoformat()}.xlsx"
         disposition=f"attachment; filename=al-ahsa-opportunities-{generated_at.date().isoformat()}.xlsx; filename*=UTF-8''{quote(filename)}"
@@ -4210,6 +4625,13 @@ INVESTOR_DOCUMENT_HIDDEN = {"source_id","source_key","source_opportunity_id","pr
 INVESTOR_PAGE_HIDDEN = {"source_id","source_key","source_opportunity_id","provider_opportunity_reference"}
 INTERNAL_ROLES = ("admin","analyst")
 
+def require_staff_session() -> dict:
+    """Download and internal-analytics gate: admin or analyst only. Anonymous gets 401; any other signed-in role 403."""
+    user = request_context.get().get("user") or {}
+    if not user: raise HTTPException(401,"Authentication required")
+    if user.get("role") not in INTERNAL_ROLES: raise HTTPException(403,"Insufficient permissions")
+    return user
+
 def requester_is_admin() -> bool:
     """True only for an authenticated admin (outlier review is admin-only)."""
     return ((request_context.get().get("user") or {}).get("role")) == "admin"
@@ -4231,7 +4653,7 @@ def investor_opportunity(data: dict) -> dict:
         public["document_source_pages"] = [{key: value for key, value in page.items() if key not in INVESTOR_PAGE_HIDDEN} for page in data["document_source_pages"]]
     return public
 
-def opp_json(o, geography=None):
+def opp_json(o, geography=None, not_found_ids=frozenset()):
     from .entity_resolution import lifecycle_status
     canonical_status=canonical_value("status",o.status)
     geography=geography or resolve_master_geography(o.city,o.district)
@@ -4242,7 +4664,15 @@ def opp_json(o, geography=None):
     location_status_ar={"CONFIRMED":"موقع مؤكد","LOCATION_UNSPECIFIED":"الموقع غير محدد","LOCATION_REVIEW_REQUIRED":"الموقع قيد المراجعة"}.get(geography.get("status"),"الموقع غير محدد")
     display_city=geography.get("display_location") or ((geography.get("locality") or geography.get("governorate")) if confirmed else "غير محدد")
     sources=[]
-    for r in o.source_records:
-        link=resolve_source_link(r,r.source)
+    for r,link in public_source_links(o.source_records,not_found_ids):
         sources.append({"name":r.source.source_name_ar,"publication_platform":r.source.source_name_ar,"publishing_entity":source_publishing_entity(r),"source_operator":r.source.organization_name,"url":link["url"],"historical_url":link["historical_url"],"checked_url":link["checked_url"],"link_health":link["link_health"],"link_checked_at":link["checked_at"],"url_repaired":link["url_repaired"],"key":r.source.source_key,"source_external_id":r.source_opportunity_id,"title":r.source_title,"raw_location":r.raw_location,"raw_status":r.raw_status,"canonical_status":canonical_value("status",r.canonical_status),"status_review_flags":((((r.standardized_data_json or {}).get("fields") or {}).get("status") or {}).get("review_flags") or []),"project_stage":(r.raw_data_json or {}).get("project_stage"),"investment_model":((((r.standardized_data_json or {}).get("fields") or {}).get("investment_model") or {}).get("canonical_label") if (((r.standardized_data_json or {}).get("fields") or {}).get("investment_model") or {}).get("mapping_status") == "MAPPED" else None),"qualification_reason":(r.raw_data_json or {}).get("qualification_reason"),"location_scope":(r.raw_data_json or {}).get("location_scope"),"opportunity_locations":[x.location_name for x in r.opportunity_locations] or (r.raw_data_json or {}).get("opportunity_locations",[])})
-    return {**_kind_fields(o),"id":o.id,"canonical_id":o.canonical_id,"title":o.title_ar,"owner":canonical_value("owner",canonical_owner_name(o.opportunity_owner)),"owner_source":o.opportunity_owner,"sector":authority_label_for(o),"source_sector":canonical_value("sector",o.sector),"activity":canonical_value("activity",o.activity),"sub_activity":canonical_value("sub_activity",o.sub_activity) if o.sub_activity else None,"subsector":canonical_value("subsector",o.subsector) if o.subsector else None,"type":canonical_value("opportunity_type",o.opportunity_type),"investment_model":canonical_value("investment_model",o.investment_model),"asset_facility_types":asset_types,"asset_facility_type":(" | ".join(item["label"] for item in asset_types) if asset_types else ASSET_FACILITY_TYPE_MISSING_LABEL),"city":display_city,"location":o.location_description if confirmed else None,"geography":{**geography,"status_ar":location_status_ar},"area":o.land_area_sqm,"area_unit":"m²" if o.land_area_sqm is not None else None,"investment_value":o.investment_value,"currency":o.currency if o.investment_value is not None else None,"duration":o.contract_duration_years,"duration_unit":"year" if o.contract_duration_years is not None else None,"deadline":o.submission_deadline,"status":canonical_status,"lifecycle_status":lifecycle_status(o.status),"reference":o.reference_number,"source_facts":source_fact_summary(o),"sources":sources,"source_count":len(o.source_records),"confidence":o.location_confidence_score,"first_seen":dt(o.first_seen_at),"updated_at":dt(o.last_updated_at)}
+    from .deadline_display import display_deadline
+    shown_deadline=display_deadline(o.submission_deadline,[r for r in o.source_records if r.source is not None])
+    kind_fields=_kind_fields(o)
+    if shown_deadline!=o.submission_deadline:
+        # Stale-only deadline: the card says "الموعد غير محدد"; kind and availability are unchanged.
+        kind_fields["deadline_label"]=deadline_label_for(kind_fields["kind"],shown_deadline,o.status)
+    return {**kind_fields,"id":o.id,"canonical_id":o.canonical_id,"title":o.title_ar,"owner":canonical_value("owner",canonical_owner_name(o.opportunity_owner)),"owner_source":o.opportunity_owner,"sector":authority_label_for(o),"source_sector":canonical_value("sector",o.sector),"activity":canonical_value("activity",o.activity),"sub_activity":canonical_value("sub_activity",o.sub_activity) if o.sub_activity else None,"subsector":canonical_value("subsector",o.subsector) if o.subsector else None,"type":canonical_value("opportunity_type",o.opportunity_type),"investment_model":canonical_value("investment_model",o.investment_model),"asset_facility_types":asset_types,"asset_facility_type":(" | ".join(item["label"] for item in asset_types) if asset_types else ASSET_FACILITY_TYPE_MISSING_LABEL),"city":display_city,"location":o.location_description if confirmed else None,"geography":{**geography,"status_ar":location_status_ar},"area":o.land_area_sqm,"area_unit":"m²" if o.land_area_sqm is not None else None,"investment_value":o.investment_value,"currency":o.currency if o.investment_value is not None else None,**display_duration(o),"deadline":shown_deadline,"status":canonical_status,"lifecycle_status":lifecycle_status(o.status),"reference":o.reference_number,"source_facts":source_fact_summary(o),"sources":sources,"source_count":len(o.source_records),"confidence":o.location_confidence_score,"first_seen":dt(o.first_seen_at),"updated_at":dt(o.last_updated_at)}
+
+from .investor_routes import router as investor_router  # noqa: E402  (routes need the app's helpers; imported last)
+app.include_router(investor_router)

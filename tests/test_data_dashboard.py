@@ -15,8 +15,9 @@ from app.models import Base, DuplicateCandidate, LocationReview, Opportunity, Op
 
 
 def test_data_dashboard_aggregates_distinct_masters_and_exposes_scoped_filters(monkeypatch):
+    monkeypatch.setattr(main, "require_staff_session", lambda: {"role": "analyst"})  # aggregation under test, not the gate
     # This test covers aggregation over every Master; the archive rule has its own tests (test_archive_rule.py).
-    monkeypatch.setattr(main, "archive_condition", lambda view: true())
+    monkeypatch.setattr(main, "archive_condition", lambda view, *args, **kwargs: true())
     test_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(test_engine)
     factory = sessionmaker(bind=test_engine, expire_on_commit=False)
@@ -160,6 +161,7 @@ def test_data_dashboard_aggregates_distinct_masters_and_exposes_scoped_filters(m
 
 
 def test_data_dashboard_rejects_unknown_period(monkeypatch):
+    monkeypatch.setattr(main, "require_staff_session", lambda: {"role": "analyst"})  # aggregation under test, not the gate
     client = TestClient(main.app)
     try:
         response = client.get("/api/data-dashboard", params={"period": "all-time-ish"})
@@ -169,6 +171,7 @@ def test_data_dashboard_rejects_unknown_period(monkeypatch):
 
 
 def test_geography_maps_only_source_verified_points_inside_local_boundary(monkeypatch):
+    monkeypatch.setattr(main, "require_staff_session", lambda: {"role": "analyst"})  # aggregation under test, not the gate
     test_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(test_engine)
     factory = sessionmaker(bind=test_engine, expire_on_commit=False)
@@ -211,6 +214,7 @@ def test_geography_maps_only_source_verified_points_inside_local_boundary(monkey
 
 
 def test_tourism_and_agriculture_remain_distinct_filterable_sector_buckets(monkeypatch):
+    monkeypatch.setattr(main, "require_staff_session", lambda: {"role": "analyst"})  # aggregation under test, not the gate
     test_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(test_engine)
     factory = sessionmaker(bind=test_engine, expire_on_commit=False)

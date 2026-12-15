@@ -13,7 +13,7 @@ from sqlalchemy.inspection import inspect as sa_inspect
 
 from app.autonomous_review_resolution import RULE_VERSION, apply_ledger, classify_review
 from app.database import SessionLocal
-from app.main import _review_version_token, _workbench_recommendation, review_queue
+from app.main import _review_version_token, _workbench_recommendation, request_context, review_queue
 from app.models import (DuplicateCandidate, LocationReview, Opportunity, OpportunityConflict,
                         QualificationReview, SourceObservation, SourceOpportunity, SyncJob)
 
@@ -54,9 +54,23 @@ def _business_state_fingerprint(db) -> dict:
     return {"sha256": combined, "tables": table_results}
 
 
+# The CLI reads the review queue as an explicit SYSTEM identity (no ADMIN_TOKEN, no HTTP session).
+# Without it, review_queue() refused with 401 outside the development fallback (health check 2026-12-08).
+SYSTEM_IDENTITY = {"id": None, "role": "admin", "actor": "SYSTEM", "display_name": "SYSTEM (run_autonomous_review_resolution)"}
+APPLY_ACK_FLAG = "--i-understand-blanket-close"
+
+
+def _queue_as_system() -> list[dict]:
+    token = request_context.set({"user": SYSTEM_IDENTITY, "path": "/cli/run_autonomous_review_resolution"})
+    try:
+        return review_queue(None, "all", "OPEN", 1000, disposition="ALL")
+    finally:
+        request_context.reset(token)
+
+
 def make_dry_run() -> dict:
     with SessionLocal() as db:
-        rows = review_queue(None, "all", "OPEN", 1000, disposition="ALL")
+        rows = _queue_as_system()
         decisions = []
         versions = {}
         for item in rows:
@@ -118,12 +132,19 @@ def make_dry_run() -> dict:
         return document
 
 
-def main_cli() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--dry-run", action="store_true")
+def main_cli(argv=None) -> None:
+    parser = argparse.ArgumentParser(
+        description="Dry-run (default) or apply a BLANKET conservative close of every open review. "
+                    "Applying closes items that may need a human decision; it needs " + APPLY_ACK_FLAG + ".")
+    parser.add_argument("--dry-run", action="store_true", help="Plan only (the default when --apply is not given)")
     parser.add_argument("--output", required=True)
     parser.add_argument("--apply", help="Apply a previously validated dry-run JSON ledger")
-    args = parser.parse_args()
+    parser.add_argument(APPLY_ACK_FLAG, dest="ack_blanket_close", action="store_true",
+                        help="Required with --apply: confirms that every open review in the ledger is closed")
+    args = parser.parse_args(argv)
+    if args.apply and not args.ack_blanket_close:
+        raise SystemExit(f"Refusing --apply without {APPLY_ACK_FLAG}: this closes every open review in the ledger, "
+                         "including ones that need a human decision.")
     output = Path(args.output)
     if args.apply:
         source = json.loads(Path(args.apply).read_text(encoding="utf-8"))
@@ -137,8 +158,7 @@ def main_cli() -> None:
             "results": results, "review_fingerprint": source.get("review_fingerprint")}, ensure_ascii=False, indent=2), encoding="utf-8")
         print(json.dumps({"results": results}, ensure_ascii=False))
         return
-    if not args.dry_run:
-        raise SystemExit("Use --dry-run to plan or --apply <validated-ledger> to mutate.")
+    # Default is the dry run: no flag needed to plan.
     document = make_dry_run()
     output.write_text(json.dumps(document, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
     print(json.dumps({"validated": document["validated"], "open_reviews_before": document["open_reviews_before"],

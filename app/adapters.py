@@ -1587,6 +1587,7 @@ class NhcAdapter(BaseSourceAdapter):
 
     async def fetch(self, client):
         errors=[]; attachments=[]; listing_pages=[]; route_status={}; parser_failures=[]
+        heuristic_records=[]; heuristic_counts={}
         for url,kind in self.pages:
             try:
                 response=await client.get(url,headers={**self.headers,"Accept-Language":"en,ar;q=0.8"})
@@ -1614,6 +1615,12 @@ class NhcAdapter(BaseSourceAdapter):
                 if re.search(r"\.(?:pdf|docx?|xlsx?|zip)(?:\?|$)",href,re.I):
                     item={"filename":label or href.rsplit("/",1)[-1],"url":href,"type":href.split("?")[0].rsplit(".",1)[-1].lower(),"downloaded":False,"checksum":None}
                     page_attachments.append(item); attachments.append(item)
+            # 2026-12-08 (owner decision): NHC stays an opportunity source. Its pages carry no structured listing,
+            # so announcements are found heuristically and staged for review; the monitoring below is unchanged.
+            from .heuristic_listing import records_from_page
+            page_records,page_counts=records_from_page(self.key,response.text,str(response.url),owner="الشركة الوطنية للإسكان")
+            heuristic_records.extend(page_records)
+            for counter,value in page_counts.items(): heuristic_counts[counter]=heuristic_counts.get(counter,0)+value
             semantic,qualifies=self.classify_page(title,raw_text,str(response.url))
             if kind in ("INVESTMENT_CATEGORIES","INVESTMENT_CATEGORIES_AR","REAL_ESTATE_STIMULATION","REAL_ESTATE_STIMULATION_AR"):
                 listing_pages.append(str(response.url))
@@ -1666,8 +1673,10 @@ class NhcAdapter(BaseSourceAdapter):
             "public_opportunities_discovered":0,"business_qualified_opportunities":0,"consumer_listings_rejected":0,
             "qualification_documents":attachments,"public_listing_pages":listing_pages,"structured_api_discovered":False,
             "real_estate_stimulation_public":True,"real_estate_stimulation_login_required_for_eservices":auth_detected,
-            "errors":errors,"public_surface_errors":errors,"source_limitations":limitation,"parser_version":self.parser_version}
-        return [],len(self.pages)
+            "errors":errors,"public_surface_errors":errors,"source_limitations":limitation,"parser_version":self.parser_version,
+            "heuristic_extraction":"heuristic_listing_v1",**{f"heuristic_{k}":v for k,v in heuristic_counts.items()}}
+        self.metrics["public_opportunities_discovered"]=len(heuristic_records)
+        return heuristic_records,len(self.pages)
 
 
 class PifPrivateSectorAdapter(BaseSourceAdapter):

@@ -24,6 +24,31 @@ TYPES = [
 ]
 
 
+def seed_reference_data(bind):
+    """Reference rows for the asset/facility dimension. Idempotent: existing rows are kept.
+
+    Used by upgrade() and, for a fresh install, by migrations/env.py (create_all + seed, then stamp head)."""
+    present = set(bind.execute(sa.text("SELECT canonical_id FROM asset_facility_types")).scalars())
+    for canonical_id, label in TYPES:
+        if canonical_id not in present:
+            bind.execute(sa.text("INSERT INTO asset_facility_types (canonical_id,label_ar,active) VALUES (:id,:label,true)"), {"id": canonical_id, "label": label})
+    aliases = [
+        ("العربات المتنقلة", "asset_facility_type:mobile_vending_site"),
+        ("الحدائق", "asset_facility_type:public_park"),
+        ("الشواطئ والواجهات", "asset_facility_type:waterfront"),
+        ("أخرى", "asset_facility_type:other"),
+        ("الاراضي", "asset_facility_type:land"),
+        ("الساحات الميادين", "asset_facility_type:public_square"),
+        ("المباني", "asset_facility_type:building"),
+        ("الطرق والارصفة", "asset_facility_type:road_sidewalk"),
+    ]
+    current_aliases = {(row[0], row[1], row[2]) for row in bind.execute(sa.text("SELECT source_key,source_field,source_value FROM asset_facility_type_aliases"))}
+    for value, canonical_id in aliases:
+        key = ("furas", "LOCATIONTYPE", value)
+        if key not in current_aliases:
+            bind.execute(sa.text("INSERT INTO asset_facility_type_aliases (source_key,source_field,source_value,canonical_id) VALUES (:source,:field,:value,:canonical)"), {"source": key[0], "field": key[1], "value": key[2], "canonical": canonical_id})
+
+
 def upgrade():
     bind = op.get_bind()
     inspector = sa.inspect(bind)
@@ -60,25 +85,7 @@ def upgrade():
         op.create_index("ix_opportunity_asset_facility_types_opportunity_id", "opportunity_asset_facility_types", ["opportunity_id"])
         op.create_index("ix_opportunity_asset_facility_types_canonical_id", "opportunity_asset_facility_types", ["canonical_id"])
         op.create_index("ix_opportunity_asset_facility_types_source_record_id", "opportunity_asset_facility_types", ["source_record_id"])
-    present = set(bind.execute(sa.text("SELECT canonical_id FROM asset_facility_types")).scalars())
-    for canonical_id, label in TYPES:
-        if canonical_id not in present:
-            bind.execute(sa.text("INSERT INTO asset_facility_types (canonical_id,label_ar,active) VALUES (:id,:label,true)"), {"id": canonical_id, "label": label})
-    aliases = [
-        ("العربات المتنقلة", "asset_facility_type:mobile_vending_site"),
-        ("الحدائق", "asset_facility_type:public_park"),
-        ("الشواطئ والواجهات", "asset_facility_type:waterfront"),
-        ("أخرى", "asset_facility_type:other"),
-        ("الاراضي", "asset_facility_type:land"),
-        ("الساحات الميادين", "asset_facility_type:public_square"),
-        ("المباني", "asset_facility_type:building"),
-        ("الطرق والارصفة", "asset_facility_type:road_sidewalk"),
-    ]
-    current_aliases = {(row[0], row[1], row[2]) for row in bind.execute(sa.text("SELECT source_key,source_field,source_value FROM asset_facility_type_aliases"))}
-    for value, canonical_id in aliases:
-        key = ("furas", "LOCATIONTYPE", value)
-        if key not in current_aliases:
-            bind.execute(sa.text("INSERT INTO asset_facility_type_aliases (source_key,source_field,source_value,canonical_id) VALUES (:source,:field,:value,:canonical)"), {"source": key[0], "field": key[1], "value": key[2], "canonical": canonical_id})
+    seed_reference_data(bind)
 
 
 def downgrade():

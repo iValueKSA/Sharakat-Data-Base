@@ -206,3 +206,5 @@ def test_uncertain_card_never_shows_an_open_label():
     js = (Path(__file__).resolve().parents[1] / "app" / "static" / "app.js").read_text(encoding="utf-8")
     deadline = js[js.index('${field("deadline", item.kind === "open"'):][:260]
     assert "item.deadline_label" in deadline
+
+pytestmark = pytest.mark.usefixtures("staff_analytics")  # staff analytics view; see tests/conftest.py

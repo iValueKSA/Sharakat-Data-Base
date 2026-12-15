@@ -371,6 +371,18 @@ def test_apply_links_links_only_the_approved_row_and_refuses_bad_plans(db, monke
     assert db.scalar(select(func.count(AuditEvent.id)).where(AuditEvent.event_type == "FURAS_PROMOTION_LINK")) == 1
 
 
+# ----------------------------------------------------------------- admin indicator "<n> بانتظار الترحيل"
+
+def test_pending_promotion_count_uses_the_promotion_query_in_the_al_ahsa_scope(db):
+    master = _master(db, "done-2", "منجز ٢")
+    _furas_row(db, "p-1", 2001, "أولى")
+    _furas_row(db, "p-2", 2002, "ثانية")
+    _furas_row(db, "p-out", 2003, "خارج النطاق", city=OUT_OF_SCOPE)
+    _furas_row(db, "p-done", 2004, "منجز ٢", master=master)
+    db.commit()
+    assert furas_promotion.pending_promotion_count(db, db.furas) == 2
+    candidates = {row.source_opportunity_id for row in db.scalars(furas_promotion.unpromoted_rows_query(db.furas))}
+    assert candidates == {"p-1", "p-2", "p-out"}          # the command's own query; the scope gate drops p-out
 def _fake_create(monkeypatch, created):
     def fake_safe_record(session, source, raw, counts, **kwargs):
         assert kwargs["match_existing"] is False and kwargs["allow_master_creation"] is True
@@ -382,7 +394,15 @@ def _fake_create(monkeypatch, created):
     monkeypatch.setattr(service, "_safe_record", fake_safe_record)
 
 
+def _after_sync(db, ids, *, status="SUCCESS", complete=True):
+    """Run the post-sync promotion the way the sync calls it: a SUCCESS job with a complete listing."""
+    from types import SimpleNamespace
+    job = SimpleNamespace(id=1, status=status, pagination_complete=complete)
+    return furas_promotion.auto_promote_after_sync(db, db.furas, job, {"snapshot_object_ids": list(ids)}, now=NOW)
+
+
 def test_auto_promote_creates_new_rows_and_never_duplicates(db, monkeypatch):
+    monkeypatch.delenv("FURAS_AUTO_PROMOTION", raising=False)
     monkeypatch.delenv(furas_promotion.AUTO_PROMOTION_FLAG, raising=False)
     existing = _master(db, "same-oid")
     _furas_row(db, "f-old", 1301, "سجل مربوط", master=existing)
@@ -393,29 +413,52 @@ def test_auto_promote_creates_new_rows_and_never_duplicates(db, monkeypatch):
     db.commit()
     created = []
     _fake_create(monkeypatch, created)
-    result = furas_promotion.auto_promote(db, db.furas, [1301, 1302, 1303], now=NOW)
+    result = _after_sync(db, [1301, 1302, 1303])
     db.commit()
-    assert result == {"status": "APPLIED", "CREATE": 1, "LINK": 1, "REVIEW": 1, "BLOCKED": 0}
+    assert result["ran"] is True and result["mode"] == "gated"
+    assert (result["CREATE"], result["LINK"], result["REVIEW"], result["BLOCKED"]) == (1, 1, 1, 0)
     assert len(created) == 1 and db.get(SourceOpportunity, new_row.id).master_opportunity_id == created[0]
     assert db.get(SourceOpportunity, same_oid.id).master_opportunity_id == existing.id   # linked, not a second master
     assert db.scalar(select(func.count(QualificationReview.id))) == 1                      # ambiguous -> review queue
-    again = furas_promotion.auto_promote(db, db.furas, [1301, 1302, 1303], now=NOW)
-    assert again == {"status": "APPLIED", "CREATE": 0, "LINK": 0, "REVIEW": 0, "BLOCKED": 0}
+    again = _after_sync(db, [1301, 1302, 1303])
+    assert again["ran"] is True and (again["CREATE"], again["LINK"], again["REVIEW"]) == (0, 0, 0)
 
 
-def test_auto_promote_can_be_switched_off_and_needs_a_snapshot(db, monkeypatch):
+def test_gated_auto_promotion_never_promotes_a_duplicate(db, monkeypatch):
+    """Gated mode (the default): a Furas row that matches an existing Master is linked or queued, never created as a new Master."""
+    monkeypatch.delenv("FURAS_AUTO_PROMOTION", raising=False)
+    monkeypatch.delenv(furas_promotion.AUTO_PROMOTION_FLAG, raising=False)
+    _master(db, "existing-title", "عنوان مكرر تماماً")
+    _furas_row(db, "f-dup", 1601, "عنوان مكرر تماماً")
+    db.commit()
+    masters_before = db.scalar(select(func.count(Opportunity.id)))
+    created = []
+    _fake_create(monkeypatch, created)
+    result = _after_sync(db, [1601])
+    db.commit()
+    assert result["ran"] is True and result["CREATE"] == 0
+    assert created == [] and db.scalar(select(func.count(Opportunity.id))) == masters_before
+
+
+def test_auto_promote_can_be_switched_off_and_needs_a_listing(db, monkeypatch):
     _furas_row(db, "f-off", 1401, "فرصة جديدة")
     db.commit()
     created = []
     _fake_create(monkeypatch, created)
+    monkeypatch.delenv("FURAS_AUTO_PROMOTION", raising=False)
     monkeypatch.setenv(furas_promotion.AUTO_PROMOTION_FLAG, "false")
-    assert furas_promotion.auto_promote(db, db.furas, [1401], now=NOW) == {"status": "DISABLED"}
+    assert _after_sync(db, [1401])["ran"] is False
     monkeypatch.setenv(furas_promotion.AUTO_PROMOTION_FLAG, "true")
-    assert furas_promotion.auto_promote(db, db.furas, [], now=NOW) == {"status": "SKIPPED_NO_SNAPSHOT"}
+    monkeypatch.setenv("FURAS_AUTO_PROMOTION", "off")
+    assert _after_sync(db, [1401])["ran"] is False
+    monkeypatch.setenv("FURAS_AUTO_PROMOTION", "gated")
+    assert _after_sync(db, [])["ran"] is False          # no listing membership: nothing runs
+    assert _after_sync(db, [1401], status="FAILED")["ran"] is False   # not a successful sync
     assert created == []
 
 
 def test_auto_promote_failure_rolls_back_only_the_promotion(db, monkeypatch):
+    monkeypatch.delenv("FURAS_AUTO_PROMOTION", raising=False)
     monkeypatch.delenv(furas_promotion.AUTO_PROMOTION_FLAG, raising=False)
     row = _furas_row(db, "f-boom", 1501, "فرصة جديدة")
     db.commit()
@@ -423,6 +466,12 @@ def test_auto_promote_failure_rolls_back_only_the_promotion(db, monkeypatch):
     def boom(*args, **kwargs):
         raise RuntimeError("simulated")
     monkeypatch.setattr(furas_promotion, "apply", boom)
-    result = furas_promotion.auto_promote(db, db.furas, [1501], now=NOW)
-    assert result["status"] == "FAILED" and "simulated" in result["error"]
+    # The sync wraps the promotion in a savepoint (service.py): a failure rolls back only the promotion.
+    savepoint = db.begin_nested()
+    try:
+        _after_sync(db, [1501])
+        savepoint.commit()
+    except RuntimeError:
+        savepoint.rollback()
+    db.commit()
     assert db.get(SourceOpportunity, row.id).master_opportunity_id is None

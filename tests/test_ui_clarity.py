@@ -138,7 +138,7 @@ def test_csv_buttons_removed_but_xlsx_kept():
     assert HTML.count('href="/api/export.xlsx"') == 2
 
 
-def test_csv_endpoint_stays_available_as_api(monkeypatch):
+def test_csv_endpoint_is_staff_only_for_anonymous_callers(monkeypatch):
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
     from sqlalchemy.pool import StaticPool
@@ -149,7 +149,7 @@ def test_csv_endpoint_stays_available_as_api(monkeypatch):
     client = TestClient(main.app)
     try:
         response = client.get("/api/export.csv")
-        assert response.status_code == 200 and "اسم الفرصة" in response.text
+        assert response.status_code == 401
     finally:
         client.close()
 
@@ -213,15 +213,18 @@ def _nav_views():
 
 
 def test_only_four_pages_in_the_menu_plus_admin_pages():
-    assert _nav_views() == ["overview", "opportunities", "sources", "review", "alerts", "admin"]
+    assert _nav_views() == ["overview", "opportunities", "investors", "sources", "review", "alerts", "admin"]
     assert "مراجعة البيانات" not in HTML and "سجل المزامنة" not in HTML and "لوحة عرض البيانات" not in HTML
 
 
 def test_role_gates_match_the_menu():
     review_nav = re.search(r'<button class="nav-item" data-view="review"[^>]*>', HTML).group(0)
     assert 'data-role="admin,analyst"' in review_nav
-    assert 'PAGE_ROLES = { review: ["admin", "analyst"], alerts: ["admin"], admin: ["admin"] }' in APP_JS
-    assert 'TAB_ROLES = { "sources/log": ["admin"] }' in APP_JS
+    # Analysts open إعدادات المنصة for the alert-sound section only (2026-12-10); the other admin panels are hidden.
+    assert 'PAGE_ROLES = { review: ["admin", "analyst"], alerts: ["admin"], admin: ["admin", "analyst"], investors: ["admin", "analyst"] }' in APP_JS
+    admin_nav = re.search(r'<button class="nav-item" data-view="admin"[^>]*>', HTML).group(0)
+    assert 'data-role="admin,analyst"' in admin_nav
+    assert 'TAB_ROLES = { "opportunities/analysis": ["admin", "analyst"], "sources/log": ["admin"], "investors/database": ["admin"], "investors/pending": ["admin"], "investors/questions": ["admin"], "investors/settings": ["admin"] }' in APP_JS
     log_tab = re.search(r'<button[^>]*data-tab-name="log"[^>]*>', HTML).group(0)
     assert 'data-role="admin"' in log_tab
 
@@ -256,8 +259,8 @@ def test_no_font_size_below_14px_outside_the_token_scale():
         for value in re.findall(r"font-size:\s*([0-9.]+)px", css):
             assert float(value) >= 14, (name, value)   # A3: nothing below 14px
     theme = (STATIC / "ui-theme.css").read_text(encoding="utf-8")
-    assert "--fs-caption: 14px;" in theme and "--fs-label: 16px;" in theme and "--fs-body: 18px;" in theme
-    assert "--lh-body: 1.7;" in theme
+    assert "--fs-caption: 14px;" in theme and "--fs-label: 16px;" in theme and "--fs-body: 16px;" in theme and "--fs-card: 18px;" in theme
+    assert "--lh-body: 1.6;" in theme
 
 
 def test_area_is_rendered_as_number_then_arabic_unit():

@@ -6,6 +6,7 @@ import re
 
 from .asset_facility_types import source_asset_type_candidates
 from .normalization import comparison_title, normalize_arabic, normalize_reference, parse_number
+from .lot_numbers import lot_numbers_conflict
 
 
 IDENTITY_MATCHING_POLICY_VERSION = 2
@@ -57,6 +58,26 @@ def lifecycle_status(status: str | None, master_status: str | None = None) -> st
     return "UNKNOWN"
 
 
+# Furas OPPORTUNITYDESCRIPTION ends with " - <activity> - <sub-activity> - <facility>", where the
+# activity is "الأنشطة ..." or "أنشطة ..." (e.g. "- أنشطة الصيانة والتصليح والتركيب - تشاليح سيارات - معمل").
+# Comparison only: stored text is never changed. The earlier pattern matched "الأنشطة" only.
+FURAS_TAXONOMY_SUFFIX = re.compile(r"\s+-\s*(?:ال)?أنشطة(?=\s|$)")
+
+
+def strip_furas_taxonomy_suffix(text) -> str:
+    """The description without a trailing Furas taxonomy suffix (for comparison only)."""
+    return FURAS_TAXONOMY_SUFFIX.split(str(text), maxsplit=1)[0]
+
+
+def description_comparison_key(text) -> str:
+    """Strict comparison form: suffix stripped, Arabic normalized, spaces and punctuation removed.
+
+    Two descriptions with the same key differ only in formatting (hamza, spacing, "67/1" vs "67 1").
+    A dropped or changed word gives a different key, unlike the fuzzy similarity in values_equivalent.
+    """
+    return re.sub(r"[\W_]+", "", normalize_arabic(strip_furas_taxonomy_suffix(text)))
+
+
 def values_equivalent(field: str, left, right) -> bool:
     """Compare canonical values without treating source formatting as a factual conflict."""
     if left == right:
@@ -71,8 +92,8 @@ def values_equivalent(field: str, left, right) -> bool:
         # lifecycle assertion. Unknown evidence remains distinct for review.
         return left_status == right_status or "UNSPECIFIED" in (left_status,right_status)
     if field in {"title_ar", "normalized_title", "short_description", "full_description"}:
-        a = re.split(r"\s+-\s*الأنشطة\b", str(left), maxsplit=1)[0]
-        b = re.split(r"\s+-\s*الأنشطة\b", str(right), maxsplit=1)[0]
+        a = strip_furas_taxonomy_suffix(left)
+        b = strip_furas_taxonomy_suffix(right)
         return _title_similarity(a, b) >= .92
     if field == "reference_number":
         return normalize_reference(str(left)) == normalize_reference(str(right))
@@ -91,7 +112,8 @@ def _source_facts(row) -> dict:
     geometry = raw.get("geometry", {}) if isinstance(raw, dict) else {}
     reference = row.source_reference_number
     title = row.source_title or ""
-    core_title = re.split(r"\s+-\s*الأنشطة\b", title, maxsplit=1)[0].strip()
+    # The Furas taxonomy suffix ("- أنشطة ..." / "- الأنشطة ...") is not part of the opportunity's title.
+    core_title = strip_furas_taxonomy_suffix(title).strip()
     location = " ".join(x for x in (
         row.raw_location,
         str(attrs.get("CITYNAME") or "").strip(),
@@ -100,7 +122,11 @@ def _source_facts(row) -> dict:
         str(attrs.get("SUBMUNICIPALITYARNAME") or "").strip(),
     ) if x)
     area = parse_number(row.raw_area)
-    furas_months = parse_number(str(attrs.get("DURATION") or ""))
+    # User decision D1 (app/furas_duration.py): only an Investment's DURATION is months; a temporary
+    # rental's is not stated by the source and is never converted or compared.
+    from .furas_duration import MONTHS, decide as furas_duration_decision
+    furas_decision = furas_duration_decision(attrs)
+    furas_months = furas_decision["months"] if furas_decision and furas_decision["status"] == MONTHS else None
     duration_years = (furas_months / 12) if furas_months is not None else parse_number(details.get("مدة العقد"))
     deadline = (row.raw_dates or {}).get("deadline")
     published = raw.get("publication_date")
@@ -194,6 +220,8 @@ def compare_source_records(left, right) -> dict:
     semantic_compatible=not semantic_a or not semantic_b or semantic_a==semantic_b
     title = _title_similarity(a["core_title"], b["core_title"])
     location, location_reasons = _location_similarity(a, b)
+    # A missing location on one side is unknown, not a contradiction: it leaves the location term out of the score.
+    location_unknown = (not a["location_norm"] or not b["location_norm"]) and not location_reasons
     if a["area_sqm"] is not None and b["area_sqm"] is not None and max(a["area_sqm"], b["area_sqm"]) > 0:
         area_diff = abs(a["area_sqm"] - b["area_sqm"])
         area_diff_pct = area_diff / max(a["area_sqm"], b["area_sqm"]) * 100
@@ -217,7 +245,7 @@ def compare_source_records(left, right) -> dict:
     title_proxy = title  # Neither current source exposes a distinct, full narrative description.
     weights = {"title_similarity": .35, "location_similarity": .25, "area_similarity": .2,
                "owner_match": .08, "duration_match": .05, "deadline_match": .04, "plot_match": .03}
-    values = {"title_similarity": title, "location_similarity": location,
+    values = {"title_similarity": title, "location_similarity": None if location_unknown else location,
               "area_similarity": area_similarity, "owner_match": float(owner_match),
               "duration_match": float(duration_match), "deadline_match": float(deadline_match),
               "plot_match": float(plot_match or plan_match)}
@@ -225,6 +253,14 @@ def compare_source_records(left, right) -> dict:
     score = sum(w*v for w, v in used) / sum(w for w, _ in used)
     if trusted_ref_match:
         score = max(score, .99)
+    # Neutral location: a candidate only when the areas are equal within 1% and the titles match (>= .95). Never auto-merged.
+    neutral_gate = bool(location_unknown and area_diff_pct is not None and area_diff_pct <= 1 and title >= .95)
+    if location_unknown and not neutral_gate and not trusted_ref_match:
+        score = min(score, .5)
+    # Different lot, plot or unit numbers in the titles: different opportunities, whatever else matches.
+    lot_conflict = lot_numbers_conflict(a["core_title"], b["core_title"])
+    if lot_conflict:
+        score = 0.0
     positives = []
     contradictions = []
     if trusted_ref_match: positives.append("same source-verified normalized official reference")
@@ -243,6 +279,8 @@ def compare_source_records(left, right) -> dict:
         contradictions.append("source identifiers differ; each belongs to its own platform")
     if plot_conflict:
         contradictions.append("conflicting parcel/plot identifiers")
+    if lot_conflict:
+        contradictions.append("different lot, plot or unit numbers in the titles")
     owner_conflict = bool(a["owner_norm"] and b["owner_norm"] and a["owner_norm"] != b["owner_norm"])
     if owner_conflict:
         contradictions.append("owner/municipality values differ after normalization")
@@ -261,6 +299,8 @@ def compare_source_records(left, right) -> dict:
     auto_merge_safe = bool(
         source_a != source_b
         and semantic_compatible
+        and not location_unknown
+        and not lot_conflict
         and not plot_conflict
         and not owner_conflict
         and not reference_conflict
@@ -283,6 +323,9 @@ def compare_source_records(left, right) -> dict:
         "official_reference_conflict": reference_conflict,
         "title_similarity": title,
         "location_similarity": location,
+        "location_unknown": location_unknown,
+        "neutral_location_gate": neutral_gate,
+        "lot_conflict": lot_conflict,
         "location_evidence": location_reasons,
         "area_similarity": area_similarity,
         "area_difference_sqm": area_diff,

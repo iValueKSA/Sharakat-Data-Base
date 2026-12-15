@@ -6,4 +6,10 @@
   --brand-depth: #124E5C;
   --brand-gold: #D4B07A;
   --ahda-gold: var(--brand-gold);
+  /* One colour per opportunity type: the map pins, the legend and the overview split use these. */
+  --type-investment: #4A9FD8;
+  --type-temporary-rental: #E3C98A;
+  --type-missing: #8A94A6;
+  /* Sector accents (sector tiles, sector and month bars). Deliberately NOT a type token: opportunity-type colours stay type-only. */
+  --sector-accent: #378aa4;
 }

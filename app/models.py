@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint, text
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy import event, BigInteger, Boolean, CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint, text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, validates
 
 class Base(DeclarativeBase): pass
 
@@ -752,18 +752,39 @@ class MergeAudit(Base):
     source_document_ids: Mapped[list] = mapped_column(JSON, default=list)
     merge_history_ids: Mapped[list] = mapped_column(JSON, default=list)
 
+# Every account needs an explicit role from this list. There is deliberately no default: a missing role used to
+# become "admin" silently (2026-12-10 security fix).
+ALLOWED_USER_ROLES = ("admin", "analyst", "viewer")
+
+
+def require_user_role(value):
+    if value not in ALLOWED_USER_ROLES:
+        raise ValueError(f"user role must be one of {ALLOWED_USER_ROLES}, got {value!r}")
+    return value
+
+
 class User(Base):
     __tablename__ = "users"
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(String(255), unique=True)
     display_name: Mapped[str] = mapped_column(String(200))
-    role: Mapped[str] = mapped_column(String(40), default="admin")
+    role: Mapped[str] = mapped_column(String(40))  # required, validated below (no default)
     password_hash: Mapped[str] = mapped_column(String(255), default="")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     failed_login_count: Mapped[int] = mapped_column(Integer, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+    @validates("role")
+    def _validate_role(self, key, value):
+        return require_user_role(value)
+
+
+@event.listens_for(User, "before_insert")
+def _user_role_required_on_insert(mapper, connection, target):
+    require_user_role(target.role)
+
 
 class UserSession(Base):
     __tablename__ = "user_sessions"
@@ -859,3 +880,164 @@ class SourceReviewItem(Base):
     decided_by: Mapped[str | None] = mapped_column(String(120))
     decision_reason: Mapped[str | None] = mapped_column(Text)
     master_id: Mapped[int | None] = mapped_column(ForeignKey("opportunities.id", ondelete="SET NULL"))
+
+
+# ---- Investor accounts (migrations 0034 and 0035, approved 2026-12-10). Never stored in `users`. ----
+class InvestorAccount(Base):
+    __tablename__ = "investor_accounts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True)
+    display_name: Mapped[str] = mapped_column(String(200))
+    mobile: Mapped[str] = mapped_column(String(30))
+    organization_name: Mapped[str | None] = mapped_column(String(300))
+    password_hash: Mapped[str] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(30), default="PENDING_VERIFICATION", index=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failed_login_count: Mapped[int] = mapped_column(Integer, default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    last_visit_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
+class InvestorSession(Base):
+    __tablename__ = "investor_sessions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    investor_id: Mapped[int] = mapped_column(ForeignKey("investor_accounts.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class InvestorEmailToken(Base):
+    __tablename__ = "investor_email_tokens"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    investor_id: Mapped[int] = mapped_column(ForeignKey("investor_accounts.id", ondelete="CASCADE"), index=True)
+    purpose: Mapped[str] = mapped_column(String(20))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class InvestorExportAudit(Base):
+    __tablename__ = "investor_export_audit"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    exported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    scope: Mapped[str] = mapped_column(String(40))
+    export_format: Mapped[str] = mapped_column(String(10))
+    filters_json: Mapped[dict] = mapped_column(JSON)
+    row_count: Mapped[int] = mapped_column(Integer)
+
+
+class QuestionnaireVersion(Base):
+    __tablename__ = "questionnaire_versions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version_no: Mapped[int] = mapped_column(Integer, unique=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
+class QuestionnaireQuestion(Base):
+    __tablename__ = "questionnaire_questions"
+    __table_args__ = (UniqueConstraint("version_id", "question_key", name="uq_questionnaire_question_key"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version_id: Mapped[int] = mapped_column(ForeignKey("questionnaire_versions.id", ondelete="CASCADE"), index=True)
+    question_key: Mapped[str] = mapped_column(String(80))
+    label_ar: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(String(12))
+    matching_dimension: Mapped[str | None] = mapped_column(String(30))
+    multi_select: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    position: Mapped[int] = mapped_column(Integer)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_required: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class QuestionnaireOption(Base):
+    __tablename__ = "questionnaire_options"
+    __table_args__ = (UniqueConstraint("question_id", "option_key", name="uq_questionnaire_option_key"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    question_id: Mapped[int] = mapped_column(ForeignKey("questionnaire_questions.id", ondelete="CASCADE"), index=True)
+    option_key: Mapped[str] = mapped_column(String(80))
+    label_ar: Mapped[str] = mapped_column(Text)
+    maps_to: Mapped[str | None] = mapped_column(String(120))
+    position: Mapped[int] = mapped_column(Integer)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class InvestorProfileAnswer(Base):
+    __tablename__ = "investor_profile_answers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    investor_id: Mapped[int] = mapped_column(ForeignKey("investor_accounts.id", ondelete="CASCADE"))
+    version_id: Mapped[int] = mapped_column(ForeignKey("questionnaire_versions.id"))
+    question_key: Mapped[str] = mapped_column(String(80))
+    option_key: Mapped[str | None] = mapped_column(String(80))
+    free_text: Mapped[str | None] = mapped_column(Text)
+    label_snapshot: Mapped[str | None] = mapped_column(Text)
+    answered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class PrivacyNoticeVersion(Base):
+    __tablename__ = "privacy_notice_versions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version_no: Mapped[int] = mapped_column(Integer, unique=True)
+    body_ar: Mapped[str] = mapped_column(Text)
+    is_placeholder: Mapped[bool] = mapped_column(Boolean, default=True)
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    published_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
+class InvestorConsent(Base):
+    __tablename__ = "investor_consents"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    investor_id: Mapped[int] = mapped_column(ForeignKey("investor_accounts.id", ondelete="CASCADE"), index=True)
+    notice_version_id: Mapped[int | None] = mapped_column(ForeignKey("privacy_notice_versions.id"))
+    consent_type: Mapped[str] = mapped_column(String(30))
+    granted: Mapped[bool] = mapped_column(Boolean)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class InvestorDeletionRequest(Base):
+    __tablename__ = "investor_deletion_requests"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    investor_id: Mapped[int] = mapped_column(Integer, index=True)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class InvestorFavourite(Base):
+    """A saved opportunity in an investor's list ("قائمتي"). Only the owning investor can read or change it."""
+    __tablename__ = "investor_favourites"
+    __table_args__ = (UniqueConstraint("investor_id", "opportunity_id", name="uq_investor_favourite"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    investor_id: Mapped[int] = mapped_column(ForeignKey("investor_accounts.id", ondelete="CASCADE"), index=True)
+    opportunity_id: Mapped[int] = mapped_column(ForeignKey("opportunities.id", ondelete="CASCADE"), index=True)
+    note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# Indexes that migrations 0014/0027/0035 create. They are declared here so that a fresh install
+# (create_all from these models, see migrations/env.py) gets the same indexes as an upgraded database.
+# Each name matches the migration exactly; the migrations guard their own creation by name.
+Index("ix_opportunities_status_prod", Opportunity.__table__.c.status)
+Index("ix_opportunities_sector_prod", Opportunity.__table__.c.sector)
+Index("ix_opportunities_submission_deadline_prod", Opportunity.__table__.c.submission_deadline)
+Index("ix_opportunities_created_at_prod", Opportunity.__table__.c.created_at)
+Index("ix_opportunities_updated_at_prod", Opportunity.__table__.c.updated_at)
+Index("ix_opportunities_title_trgm", Opportunity.__table__.c.normalized_title,
+      postgresql_using="gin", postgresql_ops={"normalized_title": "gin_trgm_ops"})  # needs pg_trgm (see env.py)
+Index("ix_source_opportunities_source_opportunity_id_prod", SourceOpportunity.__table__.c.source_opportunity_id)
+Index("ix_opportunity_documents_source_opportunity_id", OpportunityDocument.__table__.c.source_opportunity_id)
+Index("ix_opportunity_documents_publication_status", OpportunityDocument.__table__.c.publication_status)
+Index("ix_investor_profile_answers_investor_version", InvestorProfileAnswer.__table__.c.investor_id,
+      InvestorProfileAnswer.__table__.c.version_id)

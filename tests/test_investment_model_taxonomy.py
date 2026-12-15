@@ -1,3 +1,4 @@
+import pytest
 import csv
 import io
 from datetime import datetime, timezone
@@ -127,3 +128,5 @@ def test_investment_model_filter_dashboard_csv_xlsx_are_reconciled(monkeypatch):
     finally:
         client.close()
         engine.dispose()
+
+pytestmark = pytest.mark.usefixtures("staff_analytics")  # staff analytics view; see tests/conftest.py

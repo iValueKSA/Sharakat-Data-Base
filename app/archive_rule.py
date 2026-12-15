@@ -18,7 +18,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from sqlalchemy import and_, func, not_, or_, select
 
 from .models import ChangeHistory, Opportunity, Source, SourceOpportunity
-from .source_currency import current_record_clause
+from .source_currency import current_record_clause, currency_moment
 from .status_lifecycle import SAUDI_TZ, local_today
 from .deadline_distribution import ACTIVE_OPPORTUNITY_STATUSES
 
@@ -57,11 +57,13 @@ def _cutoffs(today: date | None):
     return as_of.isoformat(), archive_day.isoformat(), archive_moment
 
 
-def _rule_now(today: date | None) -> datetime:
-    """The moment the source-currency window is measured from: now, or noon UTC of the day a caller asks about."""
-    if today is None:
-        return datetime.now(timezone.utc)
-    return datetime.combine(today, time(12, 0), timezone.utc)
+def _rule_now(today: date | None = None) -> datetime:
+    """The moment the source-currency window is measured from: the real current moment.
+
+    `today` is accepted for callers that pass their Riyadh day, but it does NOT move the window: the deadline
+    comparison uses that day, the currency window uses the clock (app/source_currency.currency_moment).
+    """
+    return currency_moment()
 
 
 def _deadline_day():

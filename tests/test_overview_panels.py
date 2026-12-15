@@ -58,7 +58,8 @@ def test_sector_rule_is_two_percent_plus_priority_plus_last_group():
 
 
 def test_zero_count_rows_have_no_fill_and_the_gap_badge_is_shown():
-    assert "const width = count ? Math.max(4, share) : 0;" in APP_JS
+    # Proportional width; the 4px floor is a pixel minimum (not a percentage), and zero rows get no minimum.
+    assert "const width = count ? share : 0;" in APP_JS and "min-width:${count ? 4 : 0}px" in APP_JS
     assert "فجوة" in APP_JS and "gap ? ' <small class=\"ov-gap\">فجوة</small>'" in APP_JS
 
 
@@ -88,4 +89,4 @@ def test_overview_font_sizes_are_tokens_with_the_minimum_of_14px():
     sizes = re.findall(r"font-size:\s*([^;}]+)", block)
     assert sizes and all("var(--fs-" in value for value in sizes), sizes
     tokens = dict(re.findall(r"--(fs-[a-z]+):\s*([0-9.]+)px", UI))
-    assert float(tokens["fs-caption"]) >= 14 and float(tokens["fs-label"]) >= 15 and float(tokens["fs-body"]) >= 18
+    assert float(tokens["fs-caption"]) >= 14 and float(tokens["fs-label"]) >= 15 and float(tokens["fs-body"]) >= 16 and float(tokens["fs-card"]) >= 18

@@ -130,7 +130,7 @@ def install_at_boot() -> int:
         wrapper.write_text(f'@echo off\r\ncd /d "{PROJECT_ROOT}"\r\nset "SHARAKAT_HOME={home.root}"\r\n'
                            f'"{PYTHON}" -m sharakat_runtime supervise\r\n', encoding="utf-8")
         domain = os.environ.get("USERDOMAIN", "")
-        user = f"{domain}\{account}" if domain else account
+        user = f"{domain}\\{account}" if domain else account
         _say(f"The task runs as {user}. Windows needs that account's password to start it before sign-in;")
         _say("it is handed to Task Scheduler only and never stored by the platform.")
         password = getpass.getpass(f"Password for {user}: ")

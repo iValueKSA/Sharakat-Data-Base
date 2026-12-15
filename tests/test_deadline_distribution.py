@@ -28,6 +28,7 @@ def test_deadline_bucket_boundaries_are_exhaustive_and_publication_dates_do_not_
 
 
 def test_no_reliable_deadline_drilldown_and_exports_match_dashboard_bucket(monkeypatch):
+    monkeypatch.setattr(main, "require_staff_session", lambda: {"role": "analyst"})  # aggregation under test, not the gate
     test_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(test_engine)
     factory = sessionmaker(bind=test_engine, expire_on_commit=False)

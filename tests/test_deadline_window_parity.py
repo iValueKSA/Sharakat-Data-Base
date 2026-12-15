@@ -76,3 +76,5 @@ def test_dashboard_deadline_bucket_counts_equal_the_list_counts_for_the_same_win
         assert buckets[key] == listed, key
     # 11 fixture rows: the one with a past deadline is outside the available population, so 10 are bucketed.
     assert sum(buckets.values()) == 10
+
+pytestmark = pytest.mark.usefixtures("staff_analytics")  # staff analytics view; see tests/conftest.py

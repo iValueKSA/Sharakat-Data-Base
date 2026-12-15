@@ -20,8 +20,11 @@ from .new_sources import (
     _robots_text,
 )
 
+from .heuristic_listing import LISTING_SOURCES
+
 ZATCA_KEY = "zatca-elan"
 UQN_KEY = "umm-al-qura-watchlist"
+MAX_ENTRY_PAGES = 4
 
 
 
@@ -149,15 +152,67 @@ class UmmAlQuraWatchlistAdapter(BaseSourceAdapter):
 
 # ---------------------------------------------------------------- probe-only sources ("بحاجة لإعداد")
 
+# Still probe-only: these three cannot be reached from the office network, so there is no sample to build a parser
+# from yet. They become heuristic listing sources (LISTING_SOURCES) once a live sample arrives (2026-12-08).
 PROBE_ONLY = {
     "health-cluster-alahsa": {"name": "تجمع الأحساء الصحي", "entry": ["https://www.moh.gov.sa/"]},
     "ksau-hs-alahsa": {"name": "جامعة الملك سعود بن عبدالعزيز للعلوم الصحية", "entry": ["https://ksau-hs.edu.sa/"]},
     "national-guard-alahsa": {"name": "وزارة الحرس الوطني", "entry": ["https://www.sang.gov.sa/pages/default.aspx", "https://www.sang.gov.sa/MediaAffairs/maininvestment/Pages/default.aspx"]},
-    "chamber-alahsa": {"name": "غرفة الأحساء", "entry": ["https://portal.hcci.org.sa/investment"]},
-    "chamber-eastern": {"name": "غرفة الشرقية", "entry": ["https://www.chamber.org.sa/sites/Arabic/Pages/HomePage.aspx"]},
-    "sar-railways": {"name": "الخطوط الحديدية السعودية (سار)", "entry": ["https://www.sar.com.sa/"]},
-    "ncvc-alahsa": {"name": "المركز الوطني لتنمية الغطاء النباتي ومكافحة التصحر", "entry": ["https://ncvc.gov.sa/"]},
 }
+
+
+class HeuristicListingAdapter(BaseSourceAdapter):
+    """One adapter for every official page that publishes announcements without a structured listing.
+
+    Per-source configuration (entry URLs and the publishing entity) is in app/heuristic_listing.py; the extraction
+    itself is shared, so there is one rule to read and to fix. robots.txt is read before each page.
+
+    A page with no opportunity-like item is not a failure: the sync succeeds with 0 records. Records that would
+    create a new Master are staged for review (REVIEW_SOURCE_KEYS), never published by the sync.
+    """
+    key = ""
+    entry_urls: tuple = ()
+    owner: str | None = None
+    parser_version = "2026.12.08-heuristic-1"
+
+    def __init__(self):
+        self.metrics = {}
+        self.diagnostics = []
+        self.raw_candidates = []
+
+    async def fetch(self, client):
+        from .heuristic_listing import records_from_page
+        records, pages, counts, seen = [], [], Counter(), set()
+        for index, url in enumerate(self.entry_urls[:MAX_ENTRY_PAGES]):
+            if index:
+                await asyncio.sleep(DETAIL_DELAY_SECONDS)
+            base = "/".join(url.split("/")[:3])
+            path = "/" + "/".join(url.split("/")[3:]) if url.count("/") > 2 else "/"
+            if not _robots_allows(await _robots_text(client, base), path):
+                raise SourceBlocked(f"robots.txt disallows {url}")
+            response = await client.get(url, headers={"User-Agent": USER_AGENT, "Accept-Language": "ar"})
+            pages.append({"url": url, "http_status": response.status_code})
+            if response.status_code != 200:
+                counts["page_http_errors"] += 1
+                continue
+            page_records, page_counts = records_from_page(self.key, response.text, str(response.url), owner=self.owner)
+            for name, value in page_counts.items():
+                counts[name] += value
+            for record in page_records:
+                if record.external_id in seen:
+                    continue
+                seen.add(record.external_id)
+                records.append(record)
+        self.metrics = {"extraction": "heuristic_listing_v1", "pages": pages, **dict(counts),
+                        "records": len(records), "parser_version": self.parser_version,
+                        "coverage_status": "COMPLETE_FOR_DEFINED_SCOPE", "review_before_publish": True}
+        return records, max(1, len(pages))
+
+
+def _listing_class(source_key: str, config: dict) -> type:
+    return type(f"Listing_{re.sub(r'[^A-Za-z0-9]', '_', source_key)}", (HeuristicListingAdapter,),
+                {"key": source_key, "url": config["entry"][0], "entry_urls": tuple(config["entry"]),
+                 "owner": config.get("owner")})
 
 
 class ProbeOnlyAdapter(BaseSourceAdapter):
@@ -204,7 +259,8 @@ def _probe_class(source_key: str, config: dict) -> type:
 
 
 NEW_ADAPTERS = {ZATCA_KEY: ZatcaElanAdapter, UQN_KEY: UmmAlQuraWatchlistAdapter,
-                **{key: _probe_class(key, config) for key, config in PROBE_ONLY.items()}}
+                **{key: _probe_class(key, config) for key, config in PROBE_ONLY.items()},
+                **{key: _listing_class(key, config) for key, config in LISTING_SOURCES.items()}}
 NEW_SOURCE_KEYS = tuple(NEW_ADAPTERS)
 
 

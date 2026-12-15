@@ -11,6 +11,10 @@ Source GeoJSON: https://github.com/wmgeolab/geoBoundaries/raw/9469f09/releaseDat
 License: https://creativecommons.org/licenses/by-sa/2.0/  
 GEOSA official map reference: https://www.geosa.gov.sa/en/About/Pages/OfficialSaudiMap.aspx
 
+### Area check (size plausibility)
+
+The stored feature is one polygon of about 240,000 km² (shoelace area of the stored ring), spanning latitude 19.3–26.6 N and longitude 47.5–52.0 E. Published reference values for the governorate are larger, not smaller: about 375,000 km² (Saudipedia) and about 530,000 km² between 17 and 26 N, which includes the Rub' al Khali (KFU). The owner's review concludes that the stored boundary is consistent with the governorate, and if anything smaller than the published figures. The file is kept unchanged. The area figures above are external references recorded by the owner; they were not re-derived from the file.
+
 ## Coordinates and precision
 
 Exact points are drawn only from master latitude/longitude values whose matching Furas source row retains the same original ArcGIS point geometry. Each point is checked for valid WGS84 ranges and containment in this local boundary. Coordinates are not geocoded or backfilled. A non-coordinate Furas locality is not moved to a centroid in this version; it remains unmapped until a separately sourced locality reference is established.

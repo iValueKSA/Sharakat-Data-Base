@@ -42,20 +42,22 @@ def test_review_filter_labels_are_plain_and_the_age_range_is_one_field():
 
 
 def test_review_filter_controls_meet_aa_contrast_on_the_dark_theme():
-    field_bg, text, muted = "#0b0d15", "#f8fafc", "#a1aab9"
-    panel_bg = "#1b1f2e"
+    def token(name):
+        match = re.search(rf"{re.escape(name)}:\s*(#[0-9a-fA-F]{{6}})\s*;", UI_THEME)
+        assert match, f"{name} missing from ui-theme.css"
+        return match.group(1)
+    field_bg, text, muted, panel_bg = token("--ui-card"), token("--ui-text"), token("--ui-muted"), token("--ui-raised")
     assert _contrast(text, field_bg) >= 4.5          # control values
     assert _contrast(muted, field_bg) >= 4.5         # placeholders and helper text
     assert _contrast(muted, panel_bg) >= 4.5         # labels on the filter panel
-    assert "#view-review .review-filters select" in UI_THEME and "background: #0b0d15" in UI_THEME
+    assert "#view-review .review-filters select" in UI_THEME and "background: var(--ui-card)" in UI_THEME
     assert "color: var(--ui-text)" in UI_THEME
 
 
-def test_split_bar_has_two_equal_clickable_legend_items_and_one_track():
-    begin = APP_JS.index("const share = available")
+def test_split_bar_has_three_clickable_or_plain_legend_items_and_one_track():
+    begin = APP_JS.index("function renderOverviewHero(exec)")
     block = APP_JS[begin:APP_JS.index("\n}\n", begin)]
-    assert 'legendItem("tender"' in block and 'legendItem("open"' in block   # both legend items, same helper
-    assert "kind=tender" in block and "kind=open" in block
-    assert "ov-legend-link" not in block                       # no bordered box on one item only
-    assert "Math.max(4, share)" in block                         # minimum width comes from the large segment
+    assert 'legend("ov-dot-tender", "استثمار"' in block and 'legend("ov-dot-open", "تأجير مؤقت"' in block
+    assert 'legend("ov-dot-missing", "غير محدد", types.missing, base + typeFilterValue("missing"))' in block   # all three link (__none__)
+    assert "opportunity_type=" in block
     assert ".ov-split { display: flex" in UI_THEME and "overflow: hidden" in UI_THEME

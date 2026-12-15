@@ -1,3 +1,4 @@
+import pytest
 from sqlalchemy import true
 from datetime import datetime, timezone
 
@@ -14,7 +15,7 @@ from app.merge import merge_candidate
 def test_admin_merge_and_undo_restores_master_and_child_ownership(monkeypatch):
     # This test covers aggregation over every Master; the archive rule has its own tests (test_archive_rule.py).
     from app import main as archive_main
-    monkeypatch.setattr(archive_main, "archive_condition", lambda view: true())
+    monkeypatch.setattr(archive_main, "archive_condition", lambda view, *args, **kwargs: true())
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
@@ -154,3 +155,5 @@ def test_exact_same_source_article_alias_can_merge_duplicate_masters():
         assert candidate.status == "MERGED"
         assert audit.merge_reason
         db.rollback()
+
+pytestmark = pytest.mark.usefixtures("staff_analytics")  # staff analytics view; see tests/conftest.py

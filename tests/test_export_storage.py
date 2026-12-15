@@ -102,9 +102,11 @@ def test_disk_and_concurrency_limits_fail_closed(tmp_path, monkeypatch):
     export_storage.release_export_slot()
 
 
-def test_xlsx_endpoint_returns_429_when_the_single_export_slot_is_busy():
+def test_xlsx_endpoint_returns_429_when_the_single_export_slot_is_busy(monkeypatch):
     from fastapi import HTTPException
     from app import main
+
+    monkeypatch.setattr(main, "require_staff_session", lambda: {"role": "admin"})  # the slot is under test
 
     export_storage.acquire_export_slot()
     try:

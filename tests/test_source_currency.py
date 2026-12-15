@@ -18,6 +18,15 @@ from app.source_currency import current_record_clause, record_is_current
 
 TODAY = date(2026, 12, 5)
 RULE_NOON = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)   # the rule measures its windows from noon of TODAY
+
+
+@pytest.fixture(autouse=True)
+def _frozen_currency_clock(monkeypatch):
+    """The currency window reads the real clock. These fixtures are written for one fixed moment, so pin it here."""
+    from app import archive_rule, deadline_display, source_currency
+    for module in (source_currency, archive_rule, deadline_display):
+        monkeypatch.setattr(module, "currency_moment", lambda: RULE_NOON)
+
 FRESH_SYNC = RULE_NOON - timedelta(minutes=30)                  # a source that synced 30 minutes before the rule moment
 OLD_SYNC = datetime(2026, 12, 3, 7, 49, tzinfo=timezone.utc)    # a source whose last successful sync is two days old
 OLD_SEEN = datetime(2026, 10, 21, 13, 5, tzinfo=timezone.utc)   # the record was last seen in October

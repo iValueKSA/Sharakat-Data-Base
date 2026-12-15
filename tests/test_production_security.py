@@ -96,7 +96,7 @@ def test_local_user_admin_routes_fail_closed_for_anonymous_and_viewer(monkeypatc
         client.close();engine.dispose()
 
 
-def test_exports_are_available_to_anonymous_admin_and_viewer(monkeypatch):
+def test_exports_are_staff_only_anonymous_401_viewer_403_admin_200(monkeypatch):
     import io
     from openpyxl import load_workbook
 
@@ -105,6 +105,7 @@ def test_exports_are_available_to_anonymous_admin_and_viewer(monkeypatch):
         # Export access is read-only and follows the loopback opportunity-view
         # policy; verify authenticated roles in the persistent local mode too.
         monkeypatch.setenv("ENVIRONMENT","local_user")
+        expected={None:401,"admin":200,"viewer":403}
         for role in (None,"admin","viewer"):
             if role:
                 assert client.post("/api/auth/login",json={
@@ -112,7 +113,12 @@ def test_exports_are_available_to_anonymous_admin_and_viewer(monkeypatch):
                 }).status_code==200
             csv_response=client.get("/api/export.csv")
             xlsx_response=client.get("/api/export.xlsx")
-            assert csv_response.status_code==200
+            assert csv_response.status_code==expected[role]
+            assert xlsx_response.status_code==expected[role]
+            if expected[role]!=200:
+                if role:
+                    client.post("/api/auth/logout")
+                continue
             assert csv_response.headers["content-type"].startswith("text/csv")
             assert csv_response.content.startswith(b"\xef\xbb\xbf")
             assert xlsx_response.status_code==200
@@ -365,8 +371,12 @@ def test_health_metrics_and_streamed_exports(monkeypatch):
         scrape_value=secrets.token_urlsafe(16)
         monkeypatch.setenv("ADMIN_TOKEN",scrape_value)
         assert "api_requests_total" in client.get("/metrics",headers={"X-Admin-Token":scrape_value}).text
+        assert client.get("/api/export.csv").status_code==401
+        assert client.get("/api/export.xlsx").status_code==401
+        assert client.post("/api/auth/login",json={"email":"admin@example.test","password":"Correct-Horse-Battery-7!"}).status_code==200
         assert client.get("/api/export.csv").status_code==200
         assert client.get("/api/export.xlsx").status_code==200
+        client.post("/api/auth/logout")
         assert main.spreadsheet_safe("=1+1")=="'=1+1"
         assert main.spreadsheet_safe(-125)==-125
     finally:

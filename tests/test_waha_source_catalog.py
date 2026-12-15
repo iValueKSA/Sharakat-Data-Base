@@ -46,6 +46,7 @@ def test_waha_appears_in_source_coverage_and_filter_without_opportunity_records(
     try:
         with factory() as db:
             service.seed_sources(db)
+        monkeypatch.setattr(main, "user_for_session", lambda token: {"id": 1, "role": "admin"})  # staff view for the coverage read
         client = TestClient(main.app)
         try:
             coverage_response = client.get("/api/source-coverage")
