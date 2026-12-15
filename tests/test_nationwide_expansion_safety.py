@@ -451,6 +451,7 @@ def test_sync_source_interrupts_after_commit_then_resumes_without_duplicates_or_
         assert db.scalar(select(func.count(Opportunity.id)))==0
         assert db.scalar(select(func.count(SourceObservation.id)))==0
         assert jobs[-1].removed_records_count==0
+        assert db.get(Source,source_id).technical_health=="HEALTHY"
     engine.dispose()
 
 
@@ -459,6 +460,8 @@ def test_national_removals_stay_disabled_after_a_prior_national_baseline(monkeyp
     engine=make_db();factory=sessionmaker(engine,expire_on_commit=False)
     with Session(engine) as db:
         source=make_source(db);source_id=source.id
+        # Left behind by an earlier transient network failure (no HTTP response -> WARNING).
+        source.technical_health="WARNING";source.sync_status="FAILED"
         prior=make_job(db,source,FURAS_NATIONAL_SCOPE,status="SUCCESS",pagination_complete=True)
         prior.job_state="COMPLETED";prior.finished_at=datetime.now(timezone.utc)
         db.add(SourceOpportunity(source_id=source.id,source_opportunity_id="OLD-NATIONAL",
@@ -483,6 +486,8 @@ def test_national_removals_stay_disabled_after_a_prior_national_baseline(monkeyp
         assert job.metrics_json["reconciliation_executed"] is False
         assert job.metrics_json["furas_checkpoint"]["removal_reconciliation_allowed"] is False
         assert db.scalar(select(func.count(Opportunity.id)))==0
+        source=db.get(Source,source_id)
+        assert (source.sync_status,source.technical_health)==("HEALTHY","HEALTHY")
     engine.dispose()
 
 

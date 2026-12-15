@@ -364,6 +364,16 @@ def apply(db, source, public_ids: set[int], *, now=None, actor: str = ACTOR, ext
     return done
 
 
+AUTO_PROMOTION_FLAG = "FURAS_AUTO_PROMOTION_ENABLED"   # OFF-only override: "false" turns promotion off; it never turns gated mode on
+
+
+def auto_promotion_enabled(environ=None) -> bool:
+    """False only when FURAS_AUTO_PROMOTION_ENABLED is explicitly switched off. The gate itself is decided by auto_promotion_mode()."""
+    import os
+    value = (os.environ if environ is None else environ).get(AUTO_PROMOTION_FLAG, "true")
+    return str(value).strip().casefold() not in {"0", "false", "no", "off"}
+
+
 class PromotionRefused(RuntimeError):
     """The apply was refused; nothing was written."""
 
@@ -400,7 +410,10 @@ def apply_gated(db, source, public_ids: set[int], planned: list[dict], *, backup
 
 
 def auto_promotion_mode() -> str:
-    """FURAS_AUTO_PROMOTION: gated (default) or off. Anything else means gated, the safe documented default."""
+    """FURAS_AUTO_PROMOTION: gated (default) or off. FURAS_AUTO_PROMOTION_ENABLED=false also means off.
+    Anything else means gated, the safe documented default. Duplicates are never created in either mode."""
+    if not auto_promotion_enabled():
+        return "off"
     value = (os.environ.get("FURAS_AUTO_PROMOTION") or "gated").strip().lower()
     return value if value in AUTO_MODES else "gated"
 

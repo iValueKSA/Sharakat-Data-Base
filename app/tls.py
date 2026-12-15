@@ -12,7 +12,10 @@ _MWAN_INTERMEDIATE = Path(__file__).parent / "certificates" / "mwan-digicert-glo
 _MWAN_INTERMEDIATE_SHA256 = "6601f41fceefbe7523a6a2e746938de57fc24e99426b7bea58d1867dbee1be5e"
 # Sources whose public roots are missing from the Windows trust store on this workstation. Their
 # chains verify under strict checking against the Mozilla root bundle (certifi), not the OS store.
-_CERTIFI_TRUST_SOURCES = frozenset({"kfu", "rcjy-investment-opportunities"})
+_CERTIFI_TRUST_SOURCES = frozenset({"kfu", "rcjy-investment-opportunities", "zatca-elan"})
+# Sources whose servers send the leaf without the DigiCert Global G2 TLS RSA SHA256 2020 CA1
+# intermediate (MWAN, and www.ahda.gov.sa since 2026-12-07). Both leaves are issued by the same CA.
+_DIGICERT_G2_INTERMEDIATE_SOURCES = frozenset({"mwan", "ahda"})
 
 
 def create_source_ssl_context(source_key: str) -> ssl.SSLContext:
@@ -28,7 +31,7 @@ def create_source_ssl_context(source_key: str) -> ssl.SSLContext:
         context = ssl.create_default_context(cafile=certifi.where())
     else:
         context = ssl.create_default_context()
-    if source_key == "mwan":
+    if source_key in _DIGICERT_G2_INTERMEDIATE_SOURCES:
         pem = _MWAN_INTERMEDIATE.read_bytes()
         if hashlib.sha256(pem).hexdigest() != _MWAN_INTERMEDIATE_SHA256:
             raise RuntimeError("Bundled MWAN issuer certificate fingerprint mismatch")
