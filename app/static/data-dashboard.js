@@ -161,8 +161,8 @@
       return `<div class="rd-hbar${row.gap ? " is-gap" : ""}${row.aggregate ? " is-aggregate" : ""}" ${attrs}><span class="rd-hbar-label">${esc(display)}</span><span class="rd-hbar-track"><b style="width:${RasdBar.percent(value, maximum).toFixed(2)}%;background:${fill}"></b></span><strong class="rd-hbar-value">${n(value)}</strong>${row.gap ? '<small class="rd-hbar-gap">فجوة</small>' : ""}</div>`;
     }).join("");
     const aggregate = rows.find((row) => row.aggregate && (dimension === "sector" || dimension === "asset_type"));
-    const isAdmin = document.body.dataset.userRole === "admin";
-    const chartNote = !isAdmin ? "" : aggregate
+    const canSeeDetail = Boolean(window.hasPerm && window.hasPerm("data_geo_detail"));
+    const chartNote = !canSeeDetail ? "" : aggregate
       ? `<p class="rd-chart-note">«قطاعات أخرى» تضم ${n(aggregate.count)} فرصة من القطاعات غير المصنفة أو غير المحددة أو «أخرى» في المصدر؛ ويشمل النقر كل القطاعات المجمعة.</p>`
       : rows.some((row) => row.aggregate) && dimension === "asset_type" ? `<p class="rd-chart-note">أُجمعت ${n(aggregate?.tail_count || 0)} فرصة من الأنواع الأقل عددًا والمصدر «أخرى» في «أنواع أخرى»؛ أعدادها ضمن المجموع.</p>`
       : rows.some((row) => row.aggregate) ? `<p class="rd-chart-note">أُجمعت ${n(input.length - 7)} فئات أقل عددًا في «فئات أقل عددًا»؛ أعدادها ضمن المجموع.</p>` : "";
@@ -229,13 +229,13 @@
     else delete host.dataset.state;
   }
   function renderMapStats(counts) {
-    const isAdmin = document.body.dataset.userRole === "admin";
+    const canSeeDetail = Boolean(window.hasPerm && window.hasPerm("data_geo_detail"));
     const items = [["إجمالي النتائج", counts.total, ""],
       ["على الخريطة", counts.exact_mapped, "فرص مؤهلة للظهور على الخريطة"],
       ["خارج الحدود", counts.unmapped, "فرص غير مؤهلة للظهور على الخريطة"],
       ["بدون إحداثيات", counts.truly_missing_coordinates, "فرص بدون إحداثيات"],
       ["إحداثيات غير معتمدة", counts.coordinates_present_but_not_map_eligible, "فرص لديها إحداثيات غير معتمدة جغرافيًا"]];
-    $("rdGeoStats").innerHTML = items.map(([title, value, help], index) => `<span class="${index === 1 ? "is-primary" : ""}"${isAdmin && help ? ` title="${esc(help)}"` : ""}><small>${title}</small><b>${n(value)}</b></span>`).join("");
+    $("rdGeoStats").innerHTML = items.map(([title, value, help], index) => `<span class="${index === 1 ? "is-primary" : ""}"${canSeeDetail && help ? ` title="${esc(help)}"` : ""}><small>${title}</small><b>${n(value)}</b></span>`).join("");
   }
   function renderMapHeading(data) {
     const national = data.map_scope === "NATIONAL";

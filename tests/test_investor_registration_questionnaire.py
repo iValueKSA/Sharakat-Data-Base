@@ -272,6 +272,6 @@ def test_the_pending_tab_is_a_real_investors_tab_for_admins_only():
     from pathlib import Path
     js = (Path(__file__).resolve().parents[1] / "app" / "static" / "app.js").read_text(encoding="utf-8")
     assert 'investors: ["database", "pending", "demand", "questions", "settings"]' in js
-    assert '"investors/pending": ["admin"]' in js
+    assert '"investors/pending": ["investors_approve"]' in js
     html = (Path(__file__).resolve().parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")
     assert 'data-tab-name="pending"' in html and re.search(r"app\.js\?v=[\w-]+", html)

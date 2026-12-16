@@ -313,8 +313,8 @@ def test_the_admin_page_has_the_pending_tab_admin_only_with_the_badge_and_the_ac
     index = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
     js = (root / "app" / "static" / "investor-admin.js").read_text(encoding="utf-8")
     assert 'data-tab-name="pending"' in index and 'id="invPendingBadge"' in index
-    assert 'data-tab-name="pending" aria-selected="false" data-role="admin"' in index
+    assert 'data-tab-name="pending" aria-selected="false" data-perm="investors_approve"' in index
     assert 'value="PENDING_APPROVAL"' in index and 'value="REJECTED"' in index
-    assert 'if (tab === "pending" && isAdmin()) loadPending();' in js
+    assert 'if (tab === "pending" && can("investors_approve")) loadPending();' in js
     assert "/api/admin/investors/reject-bulk" in js and 'approve ? "approve" : "reject"' in js
     assert "البريد غير مؤكد" in js and "لم يُجب بعد" in js

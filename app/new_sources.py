@@ -42,7 +42,8 @@ UQN_KEY = "umm-al-qura-watchlist"
 # 2026-12-08: the heuristic listing sources are review-gated too. Their extraction is by meaning, not by a
 # documented schema, so a record that would create a new Master waits for an admin decision.
 HEURISTIC_LISTING_KEYS = ("chamber-alahsa", "chamber-eastern", "sar-railways", "ncvc-alahsa", "nhc")
-REVIEW_SOURCE_KEYS = (ZATCA_KEY, UQN_KEY) + HEURISTIC_LISTING_KEYS
+TBC_ESTITHMAR_KEY = "tbc-estithmar"   # 2026-12-16 (owner): review gate like ZATCA
+REVIEW_SOURCE_KEYS = (ZATCA_KEY, UQN_KEY, TBC_ESTITHMAR_KEY) + HEURISTIC_LISTING_KEYS
 
 ZATCA_BASE = "https://zatca.gov.sa"
 ZATCA_LIST_PATH = "/ar/MediaCenter/Elan/Pages/default.aspx"

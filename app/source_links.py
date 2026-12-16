@@ -17,6 +17,9 @@ REDIRECTED_VALID = "REDIRECTED_VALID"
 MISSING = "MISSING"
 INVALID = "INVALID"
 
+SOURCE_PAGE_LABEL = "صفحة المصدر"   # fallback label: the publisher's page, never shown as the opportunity link
+TEMPORARILY_UNVERIFIABLE_SHOWN = TEMPORARILY_UNVERIFIABLE
+_RANK = {VALID: 0, REDIRECTED_VALID: 1, "UNVERIFIED": 2, TEMPORARILY_UNVERIFIABLE: 2}   # lower is preferred
 _FURAS_REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{2,199}$")
 _TEMP_RENTAL_ALIASES = {"TemporaryRental": "TempRental", "TempRental": "TempRental"}
 
@@ -66,6 +69,23 @@ def resolve_source_link(record, source=None, audited_health: str | None = None) 
         canonical_url = furas_detail_url(reference, source_type)
 
     current_url = canonical_url or stored_url
+    # Stored status from the link check (app/link_status.py), used only when it was judged for this URL.
+    from .link_status import BLOCKED_HERE, DEAD, GENERIC, OK, REDIRECTED, UNCHECKED, stored_status
+    status = stored_status(record) if current_url else UNCHECKED
+    if status != UNCHECKED:
+        checked_at = getattr(record, "link_checked_at", None)
+        base = {"historical_url": stored_url if current_url != stored_url else None, "checked_url": current_url,
+                "checked_at": checked_at, "stored_url": stored_url, "url_repaired": bool(current_url != stored_url)}
+        if status == DEAD:
+            return {**base, "url": None, "link_health": UNAVAILABLE_CONFIRMED}
+        if status == GENERIC:
+            return {**base, "url": None, "link_health": "GENERIC_SOURCE_PAGE"}
+        if status == REDIRECTED:
+            return {**base, "url": getattr(record, "link_final_url", None) or current_url, "link_health": REDIRECTED_VALID}
+        if status == OK:
+            return {**base, "url": current_url, "link_health": VALID}
+        if status == BLOCKED_HERE:
+            return {**base, "url": current_url, "link_health": TEMPORARILY_UNVERIFIABLE}
     if current_url and getattr(source, "source_key", None) == "invest-saudi":
         generic_urls = {str(getattr(source, "base_url", "") or "").rstrip("/").casefold(),
                         str(getattr(source, "opportunities_url", "") or "").rstrip("/").casefold()}
@@ -124,23 +144,50 @@ def public_source_links(records, not_found_ids=frozenset()) -> list:
     return pairs
 
 
+def publisher_page_url(source) -> str | None:
+    """The publisher's own listing page for a source (used only for the labelled fallback)."""
+    for value in (getattr(source, "opportunities_url", None), getattr(source, "base_url", None)):
+        value = (value or "").strip()
+        if value.startswith(("https://", "http://")):
+            return value
+    return None
+
+
 def preferred_official_record(records, not_found_ids=frozenset()):
-    """(record, link) for the one official link of a Master (2026-12-10). THE shared rule for exports and the
-    dashboard, the same as the public page: Furas records first, then working links before unavailable ones,
-    each in public_source_links order. Returns (None, missing link) when the Master has no record."""
+    """(record, link) for the opportunity link of a Master (owner decision, 2026-12-16). THE shared rule for the list,
+    the detail page, the dashboard and the exports.
+
+    Order: OK, then REDIRECTED (final URL), then BLOCKED_HERE / UNCHECKED (still shown). DEAD and GENERIC are never
+    chosen. Ties keep the Furas-first order of public_source_links. When no record has a usable link, the publisher's
+    own page is returned with the label "صفحة المصدر" (never as an opportunity link). Returns (None, missing) when the
+    Master has no record."""
     pairs = public_source_links(records, not_found_ids)
     if not pairs:
         return None, {"url": None, "link_health": MISSING}
-    pairs.sort(key=lambda pair: getattr(getattr(pair[0], "source", None), "source_key", "") != "furas")
-    usable = [pair for pair in pairs if pair[1].get("url")]
-    if not usable:
-        return pairs[0]
-    working = [pair for pair in usable if pair[1].get("link_health") != UNAVAILABLE_CONFIRMED]
-    return (working or usable)[0]
+    ordered = sorted(enumerate(pairs), key=lambda item: (
+        _RANK.get(item[1][1].get("link_health"), 9) if item[1][1].get("url") else 9,
+        getattr(getattr(item[1][0], "source", None), "source_key", "") != "furas", item[0]))
+    best = ordered[0][1]
+    if best[1].get("url") and _RANK.get(best[1].get("link_health")) is not None:
+        return best
+    for record, _link in pairs:
+        page = publisher_page_url(getattr(record, "source", None))
+        if page:
+            return record, {"url": page, "historical_url": None, "checked_url": page, "checked_at": None,
+                            "stored_url": None, "link_health": "SOURCE_PAGE", "url_repaired": False,
+                            "label": SOURCE_PAGE_LABEL}
+    return pairs[0][0], {"url": None, "link_health": UNAVAILABLE_CONFIRMED}
 
 
 def preferred_official_link(records, not_found_ids=frozenset()) -> dict:
     return preferred_official_record(records, not_found_ids)[1]
+
+
+def opportunity_link(records, not_found_ids=frozenset()) -> dict:
+    """The "رابط الفرصة" of a Master: url and label ("صفحة المصدر" or None). Same for list, detail, export."""
+    record, link = preferred_official_record(records, not_found_ids)
+    # Public-safe: only the link and its label. Source keys and health stay internal (see INTERNAL_KEYS tests).
+    return {"url": link.get("url"), "label": link.get("label")}
 
 
 def resolve_preferred_source_link(records, not_found_ids=frozenset()) -> dict:
@@ -149,10 +196,13 @@ def resolve_preferred_source_link(records, not_found_ids=frozenset()) -> dict:
 
 
 def export_link_text(link: dict) -> str | None:
-    """Cell text for an export: the URL; a link recorded as unavailable is printed with its marker, never dropped."""
+    """Cell text for an export: the URL; a link recorded as unavailable is printed with its marker, never dropped.
+    The publisher-page fallback is always labelled, so it is never read as the opportunity's own link."""
     url = link.get("url")
     if not url:
         return None
+    if link.get("label") == SOURCE_PAGE_LABEL:
+        return f"{SOURCE_PAGE_LABEL}: {url}"
     return f"[غير متاح] {url}" if link.get("link_health") == UNAVAILABLE_CONFIRMED else url
 
 

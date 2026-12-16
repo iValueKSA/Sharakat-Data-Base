@@ -1,7 +1,7 @@
-/* فرص جديدة من مصادر جديدة: review before publish (admin only) and the sources-page mode badges.
+/* فرص جديدة من مصادر جديدة: review before publish (publication_control only) and the sources-page mode badges.
  * Endpoints: GET /api/admin/source-review-items, POST .../{id}/approve, POST .../{id}/reject,
  * POST /api/admin/source-auto-publish/{key}?enabled=bool. Nothing here is public: the section is hidden from
- * every role except admin.
+ * every user without publication_control.
  * Globals from app.js: $, api, toast, state, applyRoleVisibility.
  */
 (function () {
@@ -19,7 +19,9 @@
   const MIN_REASON = 8;
   const ui = { active: null, items: [], autoPublish: {} };
   const num = value => Number(value || 0).toLocaleString("ar-SA-u-nu-latn");
-  const isAdmin = () => Boolean(state.user && state.user.role === "admin");
+  // The review queue and auto-publish switch are publication_control; the probe note needs sources_manage.
+  const canPublish = () => Boolean(window.hasPerm && window.hasPerm("publication_control"));
+  const canManageSources = () => Boolean(window.hasPerm && window.hasPerm("sources_manage"));
 
   function el(tag, attrs = {}, ...children) {
     const node = document.createElement(tag);
@@ -44,8 +46,8 @@
   async function loadNewSourceReview() {
     const section = $("newSourceReview");
     if (!section) return;
-    section.hidden = !isAdmin();
-    if (!isAdmin()) return;
+    section.hidden = !canPublish();
+    if (!canPublish()) return;
     setState("loading", "جارٍ تحميل الفرص المنتظرة…");
     try {
       const data = await api(`${LIST}?status=PENDING&limit=200`);
@@ -161,7 +163,7 @@
   async function decorateSourceCards() {
     const cards = [...document.querySelectorAll(".source-card")];
     let autoPublish = null;
-    if (isAdmin()) {
+    if (canPublish()) {
       try { autoPublish = (await api(`${LIST}?status=PENDING&limit=1`)).auto_publish || {}; } catch { autoPublish = null; }
     }
     for (const card of cards) {
@@ -176,7 +178,7 @@
         card.append(autoPublishBox(key, on));
       } else if (source.coverage_status === "NEEDS_SETUP") {
         head?.append(el("span", { class: "nsr-badge nsr-added nsr-setup", text: "بحاجة لإعداد" }));
-        if (isAdmin()) card.append(el("p", { class: "nsr-probe nsr-added", "data-role": "admin",
+        if (canManageSources()) card.append(el("p", { class: "nsr-probe nsr-added",
           text: source.last_probe || "لم يُجرَ اختبار بعد." }));
       }
     }
@@ -185,7 +187,7 @@
 
   function autoPublishBox(key, on) {
     const confirm = el("div", { class: "nsr-confirm nsr-added", hidden: true });
-    const toggle = el("button", { type: "button", class: "button button-quiet nsr-toggle", "data-role": "admin",
+    const toggle = el("button", { type: "button", class: "button button-quiet nsr-toggle",
       onclick: () => {
         confirm.hidden = false;
         confirm.replaceChildren(
@@ -197,7 +199,7 @@
               on ? "تأكيد الإيقاف" : "تأكيد التشغيل"),
             el("button", { type: "button", class: "button button-quiet", onclick: () => { confirm.hidden = true; } }, "إلغاء")));
       } }, on ? "إيقاف النشر التلقائي" : "تشغيل النشر التلقائي");
-    return el("div", { class: "nsr-mode-box nsr-added", "data-role": "admin" },
+    return el("div", { class: "nsr-mode-box nsr-added" },
       el("p", { class: "nsr-muted", text: on ? "الفرص الجديدة تُنشر مباشرة." : "الفرص الجديدة تنتظر الاعتماد قبل النشر." }),
       toggle, confirm);
   }

@@ -263,7 +263,7 @@ def test_a_working_source_link_is_shown_on_the_card(client_and_factory, flag_on)
     assert card["links"]["source_page"] and card["links"]["source_page"].startswith("https://furas.momah.gov.sa/")
 
 
-def test_a_recorded_404_link_is_never_shown_as_working(client_and_factory, flag_on):
+def test_one_recorded_404_does_not_hide_the_link_two_strikes_do(client_and_factory, flag_on):
     client, factory = client_and_factory
     _seed_questionnaire(factory)
     opp = _add_opportunity(factory, canonical="WS-LINK-404", deadline=_day(20))
@@ -275,7 +275,8 @@ def test_a_recorded_404_link_is_never_shown_as_working(client_and_factory, flag_
     cookies = _investor(client, factory, flag_on, "link-404-ws@example.test")
     _answer(client, cookies)
     card = next(item for item in client.get("/api/investor/workspace", cookies=cookies).json()["items"] if item["id"] == opp)
-    assert card["links"]["source_page"] is None
+    assert card["links"]["source_page"] and card["links"]["source_page"].startswith("https://furas.momah.gov.sa/"), \
+        "a single 404 is only a first strike (owner rule, 2026-12-16)"
 
 
 # ---------- apply steps: only what the source says ----------

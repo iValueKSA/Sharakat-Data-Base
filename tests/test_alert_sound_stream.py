@@ -147,7 +147,7 @@ def test_the_frontend_wires_the_toggle_the_poll_and_the_generated_tone():
     root = Path(__file__).resolve().parents[1] / "app" / "static"
     html = (root / "index.html").read_text(encoding="utf-8")
     js = (root / "alert-sound.js").read_text(encoding="utf-8")
-    assert 'id="alertSoundToggle"' in html and 'data-role="admin,analyst"' in html
+    assert 'id="alertSoundToggle"' in html and 'data-perm="view_overview"' in html
     assert "alert-sound.js" in html and "alert-sound.css" in html
     assert "تفعيل صوت التنبيهات" in html and "إيقاف صوت التنبيهات" in js
     assert "/api/admin/alerts/stream" in js and "localStorage" in js

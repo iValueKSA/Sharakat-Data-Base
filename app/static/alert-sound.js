@@ -39,7 +39,8 @@
     DEADLINE_APPROACHING: "موعد نهائي يقترب",
   };
   const ui = { on: false, cursor: null, timer: null, audio: null, started: false, volume: DEFAULT_VOLUME, tone: "bell" };
-  const allowed = () => ["admin", "analyst"].includes(state.user && state.user.role);
+  // Reading the alert stream needs view_overview; saving the sound settings needs settings_manage.
+  const allowed = () => Boolean(window.hasPerm && window.hasPerm("view_overview"));
 
   /* Pure settings logic (exposed for tests): a volume is an integer 0..100, a tone is one of TONES. */
   function clampVolume(value) {
@@ -200,7 +201,7 @@
   async function renderSettings() {
     const section = $("alertSoundSettings");
     if (!section || !allowed()) return;
-    const isAdmin = state.user && state.user.role === "admin";
+    const canSave = Boolean(window.hasPerm && window.hasPerm("settings_manage"));
     $("alertSoundEnabled").checked = ui.on;
     $("alertSoundVolume").value = String(ui.volume);
     $("alertSoundVolumeValue").textContent = `${ui.volume}%`;
@@ -209,12 +210,12 @@
     try {
       const data = await api("/api/admin/alerts/sound-settings");
       const chosen = new Set(data.severities || []);
-      boxes.forEach(box => { box.checked = chosen.has(box.value); box.disabled = !isAdmin; });
+      boxes.forEach(box => { box.checked = chosen.has(box.value); box.disabled = !canSave; });
     } catch (error) {
       boxes.forEach(box => { box.disabled = true; });
     }
     const save = $("alertSoundSaveSeverities");
-    if (save) save.hidden = !isAdmin;
+    if (save) save.hidden = !canSave;
     const status = $("alertSoundStatus");
     if (status) status.textContent = "";                // no message until the user saves
   }

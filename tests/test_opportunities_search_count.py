@@ -69,7 +69,7 @@ def test_opportunity_search_count_uses_filters_and_page_limit(monkeypatch):
         assert sheet.max_row == 9
         assert sheet.sheet_view.rightToLeft is True
         assert sheet.freeze_panes == "A7"
-        assert sheet.auto_filter.ref == "A6:AF9"
+        assert sheet.auto_filter.ref == "A6:AG9"
         fixture_row = next(row for row in range(7, sheet.max_row + 1) if sheet.cell(row, 1).value == "مستودع صناعي أول")
         assert sheet.cell(fixture_row, 14).value == 1250000.5
         assert sheet.cell(fixture_row, 15).value == "USD"
@@ -79,7 +79,7 @@ def test_opportunity_search_count_uses_filters_and_page_limit(monkeypatch):
         csv_rows = list(csv.reader(io.StringIO(csv_response.content.decode("utf-8-sig"))))
         assert len(csv_rows) == 4
         # Anonymous export: the technical source-id column is internal-only, so the public CSV has 31 columns.
-        assert len(csv_rows[0]) == 31
+        assert len(csv_rows[0]) == 32
         csv_fixture = next(row for row in csv_rows[1:] if row[0] == "مستودع صناعي أول")
         assert csv_fixture[14] == "1250000.5"
         assert csv_fixture[15] == "USD"
@@ -192,8 +192,8 @@ def test_exports_batch_geography_and_source_locations_without_changing_export_va
         workbook = load_workbook(io.BytesIO(xlsx.content), read_only=True)
         sheet = workbook["الفرص الاستثمارية"]
         assert sheet.max_row == 31
-        assert sheet.max_column == 32
-        assert [sheet.cell(6, column).value for column in range(1, 33)] == HEADERS
+        assert sheet.max_column == 33
+        assert [sheet.cell(6, column).value for column in range(1, 34)] == HEADERS
         assert workbook["معلومات التقرير"]["B8"].value == 25
         assert sheet["A7"].value == "فرصة دفعة 0"
         assert sheet["J7"].value == "الأحساء"
@@ -206,13 +206,13 @@ def test_exports_batch_geography_and_source_locations_without_changing_export_va
         csv_rows = list(csv.reader(io.StringIO(csv_response.content.decode("utf-8-sig"))))
         assert len(csv_rows) == 26
         # Anonymous export: the technical source-id column is internal-only, so the public CSV has 31 columns.
-        assert len(csv_rows[0]) == 31
+        assert len(csv_rows[0]) == 32
         assert csv_rows[0] == ["اسم الفرصة", "الجهة المالكة", "القطاع", "النشاط", "النشاط الفرعي",
             "القطاع الفرعي", "نوع الفرصة", "المدينة", "الحي / الموقع", "المواقع التفصيلية",
             "مرحلة المشروع", "نموذج الاستثمار", "نوع الأصل أو الموقع", "المساحة (م²)",
             "القيمة الاستثمارية", "العملة", "مدة العقد", "تاريخ النشر", "آخر موعد للتقديم",
             "الحالة", "الرقم المرجعي الرسمي", "المصدر الرئيسي", "عدد المصادر",
-            "المصادر", "رابط الفرصة", "الدولة", "المنطقة", "المحافظة", "المدينة / الموقع", "الحي",
+            "المصادر", "رابط الفرصة", "سعر الكراسة (ريال)", "الدولة", "المنطقة", "المحافظة", "المدينة / الموقع", "الحي",
             "حالة الموقع الجغرافي"]
         assert csv_rows[1][0] == "فرصة دفعة 0"
         assert csv_rows[1][9] == "الأحساء"

@@ -101,4 +101,12 @@ def display_duration(opportunity) -> dict:
         return {"duration": years, "duration_unit": "year", "duration_text": f"{_number_text(years)} سنة"}
     if d1 and d1.get("duration_status") == UNKNOWN:
         return {"duration": None, "duration_unit": None, "duration_text": UNKNOWN_DURATION_LABEL}
+    # Owner rule: a temporary rental shows its duration only when the source states it; otherwise "غير واضح المدة".
+    if _is_temporary_rental(opportunity):
+        return {"duration": None, "duration_unit": None, "duration_text": UNKNOWN_DURATION_LABEL}
     return {"duration": None, "duration_unit": None, "duration_text": None}
+
+
+def _is_temporary_rental(opportunity) -> bool:
+    from .standardization import canonical_value
+    return canonical_value("opportunity_type", getattr(opportunity, "opportunity_type", None)) == "تأجير مؤقت"

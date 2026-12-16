@@ -50,6 +50,35 @@ class BaseSourceAdapter:
 class SourceBlocked(RuntimeError):
     """A publisher explicitly denied public access; never treat it as an empty snapshot."""
 
+# Bot-challenge and WAF pages: an F5 "TSPD" script (HTTP 200) or a "Request Rejected" page (often HTTP 403).
+# They are an access restriction, never data: the source shows as BLOCKED, not as "0 opportunities" or a generic error.
+# Detection only. Nothing in this code tries to solve, script past, or evade a challenge.
+BOT_CHALLENGE_PATTERN = re.compile(
+    r'/TSPD/|TSPD_101|window\["bobcmn"\]|<title>\s*(?:request rejected|access denied)', re.I)
+# The reject-page sentence is only trusted on a short page (the known error-page structure), so a long article that
+# happens to quote it is never blocked.
+REJECT_SENTENCE_PATTERN = re.compile(r'requested URL was rejected', re.I)
+SHORT_ERROR_PAGE_CHARS = 5000
+
+def is_bot_challenge(body) -> bool:
+    body = body or ""
+    if BOT_CHALLENGE_PATTERN.search(body):
+        return True
+    return len(body) <= SHORT_ERROR_PAGE_CHARS and bool(REJECT_SENTENCE_PATTERN.search(body))
+
+async def _refuse_bot_challenge(response) -> None:
+    """httpx response hook: a challenge page is blocked, not read. Only text and JSON bodies are inspected."""
+    content_type = (response.headers.get("content-type") or "").lower()
+    if content_type and "html" not in content_type and "json" not in content_type and "text" not in content_type:
+        return  # PDFs, images and other files are never scanned
+    await response.aread()
+    if is_bot_challenge(response.text):
+        raise SourceBlocked(f"bot-challenge page from {response.url.host} (HTTP {response.status_code}): access is blocked, nothing was read")
+
+def challenge_guard_hooks() -> dict:
+    """Event hooks for every source HTTP client: one check covers every adapter that uses it."""
+    return {"response": [_refuse_bot_challenge]}
+
 class AhdaAdapter(BaseSourceAdapter):
     key="ahda"
     url="https://www.ahda.gov.sa/"
@@ -953,7 +982,7 @@ class ModonAdapter(BaseSourceAdapter):
     @staticmethod
     def public_page_was_rejected(body):
         """Some WAF denials are HTTP 200 pages; do not mistake them for empty data."""
-        return bool(re.search(r"<title>\s*(?:request rejected|access denied)|requested URL was rejected",body or "",re.I))
+        return is_bot_challenge(body)
 
     @staticmethod
     def dataset_is_inventory_relevant(title):
@@ -965,6 +994,7 @@ class ModonAdapter(BaseSourceAdapter):
         for path,kind in self.public_surfaces:
             url=urljoin("https://modon.gov.sa",path)
             response=await client.get(url,headers=headers)
+            if response.status_code in (401,403,429):raise SourceBlocked(f"MODON public page access blocked (HTTP {response.status_code}): {url}")
             if response.is_success and not self.public_page_was_rejected(response.text):surface_responses.append((url,kind,response))
             elif response.is_success:surface_errors.append({"url":url,"status":"CONTENT_BLOCKED"})
             else:surface_errors.append({"url":url,"status":response.status_code})
@@ -2893,6 +2923,10 @@ ADAPTERS = {"furas":FurasAdapter, "alahsa-opportunities":AlAhsaOpportunitiesAdap
 # New online sources (feature/new-sources): ZATCA Elan, Umm Al-Qura watchlist, probe-only entries.
 from .new_source_adapters import NEW_ADAPTERS as _NEW_ADAPTERS  # noqa: E402
 ADAPTERS.update(_NEW_ADAPTERS)
+
+# tbc-estithmar (شركة تطوير للمباني): Al-Ahsa cards of the Estithmar listing.
+from .tbc_estithmar import TbcEstithmarAdapter as _TbcEstithmarAdapter  # noqa: E402
+ADAPTERS[_TbcEstithmarAdapter.key] = _TbcEstithmarAdapter
 
 def _opportunity_type_from_source(raw: RawOpportunity):
     payload=raw.raw or {}

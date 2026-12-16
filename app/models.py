@@ -157,6 +157,12 @@ class SourceOpportunity(Base):
     parser_version: Mapped[str] = mapped_column(String(40))
     missing_successful_checks: Mapped[int] = mapped_column(Integer, default=0)
     last_missing_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Link status from the scheduled/manual link check (app/link_status.py). Written only by the check, never by sync.
+    link_status: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    link_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    link_checked_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    link_final_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    link_strike_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     master: Mapped[Opportunity | None] = relationship(back_populates="source_records")
     source: Mapped[Source] = relationship()
     opportunity_locations: Mapped[list["OpportunityLocation"]] = relationship(back_populates="source_opportunity")
@@ -757,9 +763,12 @@ class MergeAudit(Base):
 ALLOWED_USER_ROLES = ("admin", "analyst", "viewer")
 
 
+USER_ROLE_KEY_PATTERN = __import__("re").compile(r"^[a-z][a-z0-9_-]{1,39}$")
+
 def require_user_role(value):
-    if value not in ALLOWED_USER_ROLES:
-        raise ValueError(f"user role must be one of {ALLOWED_USER_ROLES}, got {value!r}")
+    """A role is a key of the permissions matrix (app/permissions.py). The matrix decides which keys exist."""
+    if not isinstance(value, str) or value == "investor" or not USER_ROLE_KEY_PATTERN.match(value):
+        raise ValueError(f"user role must be one of the matrix role keys (lowercase), got {value!r}")
     return value
 
 

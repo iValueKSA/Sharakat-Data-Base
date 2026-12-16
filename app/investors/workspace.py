@@ -87,8 +87,8 @@ def level_of(score: int) -> str:
 
 def _links(db, opportunity: Opportunity) -> dict:
     """Official links for one opportunity: the source page, booklet and draft-contract destinations."""
-    from ..document_collection.booklet_scope import active_not_found_ids
-    not_found = active_not_found_ids(db)
+    from ..link_status import dead_record_ids
+    not_found = dead_record_ids(db)
     _, source_link = preferred_official_record(opportunity.source_records, not_found)
     # The shared rule keeps a dead record's URL, marked UNAVAILABLE_CONFIRMED, for the staff page. An investor
     # never gets a link that is marked unavailable.

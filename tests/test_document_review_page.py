@@ -121,13 +121,13 @@ def test_page_navigation_section_and_assets_are_wired():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     nav = re.search(r'<button class="nav-item" data-view="review"[^>]*>.*?</button>', html, re.S).group(0)
-    assert 'data-role="admin,analyst"' in nav and "المراجعة" in nav and "#ui-icon-" in nav
+    assert 'data-perm="review_decide"' in nav and "المراجعة" in nav and "#ui-icon-" in nav
     assert re.search(r'data-tab-link="review" data-tab-name="documents"[^>]*>الوثائق</button>', html)
     for element_id in ("view-documents", "docReviewSource", "docReviewStatus", "docReviewLevel", "docReviewRows",
                        "docReviewState", "docReviewDetail", "docReviewActions", "docReviewTotal"):
         assert f'id="{element_id}"' in html, element_id
     assert '/static/document-review.js' in html and '/static/document-review.css' in html
-    assert 'review: ["admin", "analyst"]' in js
+    assert 'review: ["review_decide"]' in js
     assert 'if (active === "documents") window.loadDocumentReview?.();' in js
 
 
@@ -139,7 +139,7 @@ def test_page_script_links_only_and_uses_in_page_confirmation():
     for forbidden in ("<iframe", "<embed", "<object", "window.confirm", "confirm(", "alert(", "innerHTML"):
         assert forbidden not in script, forbidden
     assert "text.length < 8" in script and 'id: "docReviewConfirm"' in script
-    assert '["admin", "analyst"].includes' in script                  # viewers get a read-only page
+    assert 'hasPerm("review_decide")' in script                  # viewers get a read-only page
     for message in ("جارٍ تحميل الوثائق", "لا توجد وثائق تطابق", "تعذر تحميل الوثائق", "قيمة خام غير مُتحققة"):
         assert message in script, message
 

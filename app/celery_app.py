@@ -89,6 +89,11 @@ celery_app.conf.update(
                    "daily-postgres-backup":{"task":"app.tasks.run_database_backup","schedule":86400.0,"options":{"queue":"maintenance"}}},
 )
 from .document_collection.config import refresh_schedule_enabled as _document_refresh_schedule_enabled
+from .geography_flags import flag_enabled as _flag_enabled
+if not _transfer_test_mode and _flag_enabled("LINK_CHECK_SCHEDULE_ENABLED") and os.getenv("SHARAKAT_WORKER_DISABLED") != "dev-mode":
+    # Registered ONLY on the live server with LINK_CHECK_SCHEDULE_ENABLED=true (default false, never in DEV mode).
+    celery_app.conf.beat_schedule["weekly-link-check"]={"task":"app.tasks.run_weekly_link_check",
+        "schedule":604800.0,"options":{"queue":"maintenance"}}
 if not _transfer_test_mode and _document_refresh_schedule_enabled():
     # Registered ONLY when DOCUMENT_REFRESH_SCHEDULE_ENABLED=true (default false): the
     # default beat schedule is unchanged. The task re-checks every collection flag too.

@@ -59,17 +59,17 @@ def _master(db, canonical, *, sector="السياحة", area=None, first_seen=NOW
 
 # ---- Sources: one source of truth (the scope rules), nhc scoped, probe-only hidden from visitors -------------------
 
-def test_visitors_see_13_sources_and_admins_16(world):
+def test_visitors_see_14_sources_and_admins_17(world):   # tbc-estithmar added (+1 each, 2026-12-16)
     client, factory = world
     with factory() as db:
         _master(db, "NCP-1", source_key="ncp")   # ncp has contributed one Master, so the scope rule shows it
         db.commit()
     public = client.get("/api/sources").json()
-    assert len(public["sources"]) == 13
+    assert len(public["sources"]) == 14
     assert set(public) == {"sources", "with_opportunities", "official_total", "available_total"}
     assert all(set(item) == {"name", "url", "available_count"} for item in public["sources"])
     staff = client.get("/api/staff/sources", cookies={security.SESSION_COOKIE: "admin-token"}).json()
-    assert len(staff) == 16
+    assert len(staff) == 17
 
 
 def test_staff_sources_and_coverage_are_refused_to_visitors_and_viewers(world):

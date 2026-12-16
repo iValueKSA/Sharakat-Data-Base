@@ -207,7 +207,8 @@ async def probe_source(source_key: str, configured_url: str, *, timeout, verify_
             peeks.append((response.status_code, response.content[:4000].decode("utf-8", "replace")))
     try:
         _ACTIVE["recorder"] = recorder
-        hooks = {"response": [peek] + ([recorder.hook] if recorder else [])}
+        from .adapters import challenge_guard_hooks
+        hooks = {"response": challenge_guard_hooks()["response"] + [peek] + ([recorder.hook] if recorder else [])}
         async with httpx.AsyncClient(timeout=timeout, verify=verify_ctx_for(source_key), follow_redirects=True,
                                      limits=httpx.Limits(max_connections=4), event_hooks=hooks) as client:
             records, pages = await adapter.fetch(client)

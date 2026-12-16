@@ -1,0 +1,45 @@
+{
+  "name": "Sharakat Dark (dashboard theme kit)",
+  "dataColors": [
+    "#d8ad4a",
+    "#378aa4",
+    "#6c8ff0",
+    "#b58ae0",
+    "#5fb58b",
+    "#94a3b8"
+  ],
+  "background": "#171a30",
+  "foreground": "#f8fafc",
+  "tableAccent": "#d8ad4a",
+  "good": "#34d399",
+  "neutral": "#fbbf24",
+  "bad": "#fda4af",
+  "maximum": "#d8ad4a",
+  "center": "#6c8ff0",
+  "minimum": "#378aa4",
+  "null": "#8A94A6",
+  "secondaryBackground": "#1e2238",
+  "hyperlink": "#a5b4fc",
+  "textClasses": {
+    "label": {
+      "fontFace": "Tahoma",
+      "fontSize": 16,
+      "color": "#c5cddb"
+    },
+    "callout": {
+      "fontFace": "Tahoma",
+      "fontSize": 40,
+      "color": "#f8fafc"
+    },
+    "title": {
+      "fontFace": "Tahoma",
+      "fontSize": 18,
+      "color": "#f8fafc"
+    },
+    "header": {
+      "fontFace": "Tahoma",
+      "fontSize": 14,
+      "color": "#aeb7c8"
+    }
+  }
+}

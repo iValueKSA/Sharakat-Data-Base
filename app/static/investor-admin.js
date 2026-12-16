@@ -1,12 +1,12 @@
 // المستثمرون page: قاعدة بيانات المستثمرين، طلب المستثمرين، الأسئلة، إعدادات المطابقة وسياسة الخصوصية.
-// Admin sees every tab; analyst sees only طلب المستثمرين (aggregates). Visitors and investors never reach this page.
+// Each tab shows when the user holds its permission: database, pending, questions and settings are personal or admin screens; طلب المستثمرين is aggregate only. Visitors and investors never reach this page.
 (function () {
   "use strict";
 
   const $ = id => document.getElementById(id);
   const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
-  const role = () => document.body.dataset.userRole || "";
-  const isAdmin = () => role() === "admin";
+  // Each investor screen is gated by its own permission (the server checks the same permission per request).
+  const can = permission => Boolean(window.hasPerm && window.hasPerm(permission));
   const PAGE = 50;
   const state = { offset: 0, total: 0, sectors: [], editor: null, sectorsLoaded: false };
 
@@ -38,12 +38,12 @@
   };
 
   window.loadInvestorsPage = function (tab) {
-    if (isAdmin()) loadPendingBadge();
-    if (tab === "pending" && isAdmin()) loadPending();
-    if (tab === "database" && isAdmin()) loadList();
-    if (tab === "demand") loadDemand();
-    if (tab === "questions" && isAdmin()) loadEditor();
-    if (tab === "settings" && isAdmin()) loadSettings();
+    if (can("investors_approve")) loadPendingBadge();
+    if (tab === "pending" && can("investors_approve")) loadPending();
+    if (tab === "database" && can("investors_personal")) loadList();
+    if (tab === "demand" && can("investors_aggregate")) loadDemand();
+    if (tab === "questions" && can("investors_config")) loadEditor();
+    if (tab === "settings" && can("investors_config")) loadSettings();
   };
 
   const STATUS_LABELS = { ACTIVE: "نشط", PENDING_VERIFICATION: "بانتظار التأكيد", PENDING_APPROVAL: "بانتظار الموافقة",
@@ -457,7 +457,7 @@
     $("invNext").addEventListener("click", () => { state.offset += PAGE; loadList(); });
     $("invBulkReject").addEventListener("click", rejectSelected);
     // The count badge on the tab stays current while an admin is on the page.
-    setInterval(() => { if (isAdmin()) loadPendingBadge(); }, 60000);
+    setInterval(() => { if (can("investors_approve")) loadPendingBadge(); }, 60000);
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire);

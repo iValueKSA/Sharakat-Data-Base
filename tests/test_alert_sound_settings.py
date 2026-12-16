@@ -32,15 +32,13 @@ def test_the_settings_section_and_its_controls_exist_in_the_admin_page():
 def test_analysts_reach_the_admin_page_for_the_sound_section_only():
     html = _read("index.html")
     app = _read("app.js")
-    assert 'data-view="admin" data-role="admin,analyst"' in html
-    assert 'admin: ["admin", "analyst"]' in app                                  # PAGE_ROLES
-    assert '(state.view === "admin" && !["admin", "analyst"].includes(role))' in app
-    assert 'classList.toggle("analyst-view", !isAdmin)' in app
-    assert "if (isAdmin) loadAdmin();" in app                                    # admin endpoints never called for analysts
-    css = _read("alert-sound.css")
-    assert "#view-admin.analyst-view .admin-only { display: none !important; }" in css
-    html_admin_panels = html.count('admin-only')
-    assert html_admin_panels >= 3
+    assert 'data-view="admin" data-perm="view_overview,' in html
+    assert 'admin: ADMIN_VIEW_PERMS' in app                                  # PAGE_PERMS (permission gate)
+    assert '(state.view === "admin" && !anyPerm(ADMIN_VIEW_PERMS))' in app
+    assert "loadAdmin();" in app and "anyPerm([\"users_manage\"" in app                                    # admin endpoints never called for analysts
+    # the admin-only panels are now permission gates (data-perm), which analysts do not hold
+    gated = sum(html.count(f'data-perm="{perm}"') for perm in ("system_health", "sources_manage", "users_manage"))
+    assert gated >= 3
 
 
 def test_defaults_clamping_and_tone_fallback_are_in_the_script():
@@ -78,8 +76,8 @@ def test_the_tones_are_generated_and_limited_not_downloaded():
 
 def test_only_admins_can_change_the_severities_in_the_page():
     js = _read("alert-sound.js")
-    assert "box.disabled = !isAdmin" in js
-    assert 'if (save) save.hidden = !isAdmin;' in js
+    assert "box.disabled = !canSave" in js and "settings_manage" in js
+    assert 'if (save) save.hidden = !canSave;' in js
 
 
 def test_the_header_icon_and_the_section_share_one_on_off_setting():

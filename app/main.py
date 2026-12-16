@@ -15,10 +15,12 @@ from sqlalchemy import select, func, or_, and_, case, exists, text, cast, String
 from sqlalchemy.orm import selectinload
 from .database import SessionLocal, engine
 from .schema_guard import verify_schema_revision
+from .permissions import ADMIN_ROLE, ALL_PERMISSIONS, load_matrix, permission_for, role_keys, role_permissions, PERMISSIONS as PERMISSION_CATALOG, PERMISSION_HELP, save_matrix
 from .models import Source, Opportunity, OpportunityDocument, SourceOpportunity, SourceObservation, OpportunityLocation, QualificationReview, ChangeHistory, SyncJob, SourceError, DuplicateCandidate, OpportunityConflict, FieldProvenance, SystemEvent, MergeAudit, LocationReview, TaxonomyMapping, SourceContentItem, SourceLimitation, ModonLocation, NcpProjectEvent, User, UserSession, AlertEvent, SystemSetting, AuditEvent, AssetFacilityType, OpportunityAssetFacilityType, SourceOpportunityDatasetMembership, GeographicReferenceDataset, GeographicReferenceUnit, SourceGeographicCoverage
 from .service import seed_sources, sync_source, scheduler_loop
 from .adapters import ADAPTERS, LOCATION_ACCEPTANCE_THRESHOLD
 from .excel_export import build_opportunities_workbook, build_opportunities_workbook_write_only, export_timestamp
+from .excel_export import export_city, export_sector, export_sub_activity, export_subsector, export_sources, export_booklet_price
 from .export_storage import (ExportCapacityBusy, ExportFileTooLarge, ExportStorageUnavailable,
     LimitedFileWriter, TemporaryExportFileResponse, acquire_export_slot, create_export_directory,
     release_export_slot, remove_export_directory, MAX_XLSX_EXPORT_BYTES, MIN_FREE_DISK_BYTES)
@@ -62,13 +64,13 @@ def _deadline_range_conditions(after, before):
     if before: conditions.append(canonical & (Opportunity.submission_deadline <= before))
     return conditions
 from .deadline_distribution import ACTIVE_OPPORTUNITY_STATUSES, DEADLINE_BUCKETS, classify_deadline_population
-from .source_links import export_link_text, public_source_links, resolve_preferred_source_link, resolve_source_link
+from .source_links import export_link_text, opportunity_link, public_source_links, resolve_preferred_source_link, resolve_source_link
 from .documents import BOOKLET_FILTERS, document_json, investor_level_sql, not_superseded_sql, official_source_pages
 from .booklet_price import FREE, PAID, NO_BOOKLET, UNKNOWN, PRICE_CLASS_LABELS_AR, price_by_master, public_price_for, public_rent_for
 from .models import OpportunityDocumentVerification
 from .models import DocumentCandidate, DocumentCollectionRun, DocumentVerificationEvent
 from .document_collection.config import feature_flags as document_collection_feature_flags
-from .document_collection.booklet_scope import active_not_found_ids
+from .link_status import dead_record_ids
 from .document_collection.engine import approve_candidate as approve_staged_document_candidate, reject_candidate as reject_staged_document_candidate
 from .document_collection.registry import capability_matrix as document_capability_matrix
 from .review_lifecycle import reevaluate_open_conflicts
@@ -213,6 +215,15 @@ def _sector_values_display_labels(db, encoded_values: str):
             if label not in labels: labels.append(label)
     return labels
 
+
+def _authority_sector_by_master(db, master_ids=None) -> dict:
+    """Stored authority sector per Master (the list's sector). One query for a batch; all Masters when no ids are given."""
+    from .models import OpportunityAuthoritySector
+    statement = select(OpportunityAuthoritySector.opportunity_id, OpportunityAuthoritySector.sector)
+    if master_ids is not None:
+        if not master_ids: return {}
+        statement = statement.where(OpportunityAuthoritySector.opportunity_id.in_(list(master_ids)))
+    return {master: sector for master, sector in db.execute(statement).all()}
 
 def _pending_location_reviews_by_master(db, master_ids=None):
     statement=(select(SourceOpportunity.master_opportunity_id,LocationReview.reason)
@@ -988,6 +999,25 @@ def ensure_bootstrap_admin(db,email:str,password:str)->bool:
     db.commit()
     return True
 
+def _current_matrix():
+    """The stored role matrix, read once per request (a save takes effect on the next request)."""
+    ctx=request_context.get()
+    cached=ctx.get("_matrix") if "correlation_id" in ctx else None
+    if cached is not None: return cached
+    with SessionLocal() as db: matrix=load_matrix(db)
+    if "correlation_id" in ctx: ctx["_matrix"]=matrix
+    return matrix
+
+def role_has(role:str|None,permission:str)->bool:
+    """True when `role` holds `permission`. The locked admin holds every permission; admin_token is the configured token."""
+    if role in (ADMIN_ROLE,"admin_token"): return True
+    if not role: return False
+    return permission in role_permissions(role,_current_matrix())
+
+def requester_has(permission:str)->bool:
+    user=request_context.get().get("user") or {}
+    return bool(user) and role_has(user.get("role"),permission)
+
 def admin_auth(token:str|None):
     identity=request_context.get().get("user")
     # local_user is the persistent operational install, not a trusted implicit
@@ -996,14 +1026,10 @@ def admin_auth(token:str|None):
     protected=os.getenv("ENVIRONMENT",os.getenv("ENV","development")).lower() in ("production","staging","local_user")
     path=request_context.get().get("path","")
     if identity:
-        if identity.get("role")=="admin": return identity
-        review_path=(path.startswith("/api/admin/review-queue") or path.startswith("/api/admin/review-workbench")
-                     or path.startswith("/api/admin/document-collection")
-                     or path=="/api/admin/validation-report"
-                     or path in ("/api/admin/location-reviews","/api/admin/conflicts","/api/admin/duplicates")
-                     or any(part in path for part in ("/location-reviews/","/conflicts/","/duplicates/")))
-        # Analysts read and decide reviews; viewers have no /api/admin access at all (server-side, not just hidden in the UI).
-        if identity.get("role")=="analyst" and review_path: return identity
+        if identity.get("role")==ADMIN_ROLE: return identity
+        ctx=request_context.get()
+        needed=permission_for(ctx.get("method"),ctx.get("path"))
+        if needed and role_has(identity.get("role"),needed): return identity
         raise HTTPException(403,"Insufficient permissions")
     if protected: raise HTTPException(401,"Authentication required")
     expected=os.getenv("ADMIN_TOKEN","")
@@ -1244,7 +1270,7 @@ def unpublish_opportunity_document(document_id:int,payload:DocumentCandidateRevi
     """Reverse a publication (manual or automatic). Admin only; audited; never deletes."""
     identity=review_write_auth(x_admin_token)
     role=(identity or {}).get("role","admin_token")
-    if role not in ("admin","admin_token"):raise HTTPException(403,"Insufficient permissions")
+    if not role_has(role,"publication_control"):raise HTTPException(403,"Insufficient permissions")
     from .document_collection.publication import unpublish_document
     try:
         return unpublish_document(document_id,actor_id=(identity or {}).get("id"),actor_role=role,reason=payload.reason,
@@ -1362,7 +1388,7 @@ class UserCreatePayload(BaseModel):
     model_config=ConfigDict(extra="forbid")
     email:str=Field(min_length=5,max_length=255)
     display_name:str=Field(min_length=1,max_length=200)
-    role:str=Field(pattern="^(admin|analyst|viewer|investor)$")
+    role:str=Field(pattern="^(investor|[a-z][a-z0-9_-]{1,39})$")  # any role key; validated against the matrix below
     password:str=Field(min_length=12,max_length=256)
     mobile:str|None=Field(default=None,max_length=30)
     organization:str|None=Field(default=None,max_length=300)
@@ -1375,11 +1401,12 @@ def list_users(x_admin_token:str|None=Header(default=None)):
     with SessionLocal() as db:
         staff=[{"id":u.id,"email":u.email,"display_name":u.display_name,"role":u.role,"is_active":u.is_active,"last_login_at":dt(u.last_login_at),"kind":"staff"} for u in db.scalars(select(User).order_by(User.email)).all()]
         investors=[{"id":a.id,"email":a.email,"display_name":a.display_name,"role":"investor","is_active":a.is_active and a.status=="ACTIVE","status":a.status,"last_login_at":dt(a.last_login_at),"kind":"investor"} for a in db.scalars(select(InvestorAccount).order_by(InvestorAccount.email)).all()]
-        return staff+investors
+        return staff+(investors if requester_has("investors_personal") else [])
 
 @app.post("/api/admin/users")
 def create_user(payload:UserCreatePayload,x_admin_token:str|None=Header(default=None)):
     identity=admin_auth(x_admin_token)
+    if payload.role!="investor" and payload.role not in role_keys(_current_matrix()): raise HTTPException(422,"الدور غير موجود في مصفوفة الصلاحيات")
     with SessionLocal() as db:
         email=payload.email.strip().lower()
         if db.scalar(select(User.id).where(User.email==email)):raise HTTPException(409,"User already exists")
@@ -1406,14 +1433,56 @@ def change_user_role(user_id:int,payload:dict,x_admin_token:str|None=Header(defa
     role=str((payload or {}).get("role",""))
     from .investors.accounts import refuse_role_conversion
     if role=="investor": refuse_role_conversion()
-    if role not in ("admin","analyst","viewer"): raise HTTPException(422,"الدور غير صالح")
+    if role not in role_keys(_current_matrix()): raise HTTPException(422,"الدور غير صالح")
     with SessionLocal() as db:
         user=db.get(User,user_id)
         if not user: raise HTTPException(404,"User not found")
+        if user.role==ADMIN_ROLE and role!=ADMIN_ROLE and _active_admin_count(db)<=1: raise HTTPException(409,"لا يمكن إزالة آخر مشرف نشط")
         before={"role":user.role}
         user.role=role
         audit(db,"USER_ROLE_CHANGED",(identity or {}).get("id"),"user",str(user.id),before=before,after={"role":role});db.commit()
         return {"ok":True,"role":role}
+
+def _active_admin_count(db) -> int:
+    return db.scalar(select(func.count(User.id)).where(User.role==ADMIN_ROLE,User.is_active.is_(True))) or 0
+
+def _user_role_counts(db) -> dict:
+    return {role:count for role,count in db.execute(select(User.role,func.count(User.id)).group_by(User.role)).all()}
+
+@app.get("/api/admin/roles")
+def role_options(x_admin_token:str|None=Header(default=None)):
+    """Role choices for the Users page (all roles in the matrix, investor excluded)."""
+    admin_auth(x_admin_token)
+    return [{"key":key,"label":value["label"]} for key,value in _current_matrix()["roles"].items() if key!="investor"]
+
+@app.get("/api/admin/permissions")
+def permissions_matrix(x_admin_token:str|None=Header(default=None)):
+    admin_auth(x_admin_token)
+    matrix=_current_matrix()
+    with SessionLocal() as db: counts=_user_role_counts(db)
+    return {"version":matrix["version"],
+            "catalog":[{"key":key,"label":label,"group":group,"help":PERMISSION_HELP.get(key,"")} for key,label,group in PERMISSION_CATALOG],
+            "roles":[{"key":key,"label":value["label"],"description":value["description"],"builtin":value["builtin"],
+                      "locked":key==ADMIN_ROLE,"permissions":sorted(ALL_PERMISSIONS) if key==ADMIN_ROLE else sorted(value["permissions"]),
+                      "user_count":counts.get(key,0)} for key,value in matrix["roles"].items()]}
+
+@app.put("/api/admin/permissions")
+def save_permissions(payload:dict,x_admin_token:str|None=Header(default=None)):
+    """Saves the whole role matrix. Versioned (base_version must be current), validated, one audit event per save."""
+    identity=admin_auth(x_admin_token)
+    try:
+        base_version=int((payload or {}).get("base_version"))
+    except (TypeError,ValueError): raise HTTPException(422,"طلب غير صالح")
+    roles=list((payload or {}).get("roles") or [])
+    with SessionLocal() as db:
+        try:
+            matrix=save_matrix(db,identity,base_version,roles,_user_role_counts(db))
+        except LookupError as exc:
+            db.rollback(); raise HTTPException(409,str(exc))
+        except ValueError as exc:
+            db.rollback(); raise HTTPException(422,str(exc))
+        db.commit()
+    return {"ok":True,"version":matrix["version"]}
 
 @app.post("/api/admin/users/{user_id}/disable")
 def disable_user(user_id:int,confirm:bool=Query(False),x_admin_token:str|None=Header(default=None)):
@@ -1423,6 +1492,7 @@ def disable_user(user_id:int,confirm:bool=Query(False),x_admin_token:str|None=He
         if not user:raise HTTPException(404,"User not found")
         if not confirm:raise HTTPException(409,"Explicit confirmation is required")
         if user.id==(identity or {}).get("id"):raise HTTPException(409,"Cannot disable the active account")
+        if user.role==ADMIN_ROLE and user.is_active and _active_admin_count(db)<=1: raise HTTPException(409,"لا يمكن تعطيل آخر مشرف نشط")
         user.is_active=False
         db.query(UserSession).filter(UserSession.user_id==user.id).delete(synchronize_session=False)
         audit(db,"USER_DISABLED",(identity or {}).get("id"),"user",str(user.id),before={"is_active":True},after={"is_active":False});db.commit()
@@ -1556,7 +1626,9 @@ def logout(request:Request,response:Response):
 def auth_me():
     identity=request_context.get().get("user")
     if not identity:raise HTTPException(401,"Authentication required")
-    return {"user":identity}
+    matrix=_current_matrix(); role=identity.get("role")
+    label=(matrix.get("roles",{}).get(role) or {}).get("label") or ("مستثمر" if role=="investor" else role)
+    return {"user":identity,"role_label":label,"permissions":sorted(role_permissions(role,matrix))}
 
 @app.get("/")
 def home(): return FileResponse(INDEX_HTML)
@@ -2152,7 +2224,7 @@ def opportunities(q:str="",sector:str="",sector_values:str="",activity:str="",su
         booklets=_booklet_summary_by_master(db,row_ids)
         prices=_price_by_master(db,row_ids)
         relisted_ids=set(db.scalars(select(OpportunityRelisting.new_master_id).where(OpportunityRelisting.new_master_id.in_(row_ids))).all()) if row_ids else set()
-        dead_ids=active_not_found_ids(db)
+        dead_ids=dead_record_ids(db)
         items=[]
         for row in rows:
             item=opp_json(row,_opportunity_geography(db,row,pending,source_locations),not_found_ids=dead_ids)
@@ -2609,7 +2681,7 @@ def opportunity_detail(opportunity_id:int):
         item=db.scalar(select(Opportunity).where(Opportunity.id==opportunity_id).options(selectinload(Opportunity.source_records).selectinload(SourceOpportunity.source)))
         if not item: raise HTTPException(404,"الفرصة غير موجودة")
         changes=db.scalars(select(ChangeHistory).where(ChangeHistory.opportunity_id==item.id).order_by(ChangeHistory.detected_at.desc())).all()
-        data=opp_json(item,_opportunity_geography(db,item),not_found_ids=active_not_found_ids(db))
+        data=opp_json(item,_opportunity_geography(db,item),not_found_ids=dead_record_ids(db))
         data["documents"] = _verified_opportunity_documents(db, item)
         data["booklet_price"] = _public_price_for(_price_by_master(db, [item.id]).get(item.id))
         data["rent_per_m2"] = public_rent_for(_price_by_master(db, [item.id]).get(item.id))
@@ -2634,7 +2706,7 @@ def staff_sources(request:Request, scope:str="al_ahsa"):
     if scope=="all":
         identity=user_for_session(request.cookies.get(SESSION_COOKIE))
         if not identity: raise HTTPException(401,"Authentication required")
-        if identity.get("role")!="admin": raise HTTPException(403,"Insufficient permissions")
+        if not role_has(identity.get("role"),"sources_manage"): raise HTTPException(403,"Insufficient permissions")
     from .source_scope import visibility
     from .new_source_adapters import PROBE_ONLY
     caller_is_admin=(user_for_session(request.cookies.get(SESSION_COOKIE)) or {}).get("role")=="admin"
@@ -3047,9 +3119,16 @@ def update_source(source_key:str,enabled:bool|None=None,interval_minutes:int|Non
 @app.get("/api/admin/jobs")
 def jobs(x_admin_token:str|None=Header(default=None)):
     admin_auth(x_admin_token)
+    from .source_scope import job_source_label
     with SessionLocal() as db:
         rows=db.scalars(select(SyncJob).order_by(SyncJob.started_at.desc()).limit(100)).all()
-        return [job_json(row) for row in rows]
+        # Labels come from every source row, not the scoped staff list: a job of an out-of-scope or disabled source keeps its name.
+        sources={source.id:source for source in db.scalars(select(Source)).all()}
+        out=[]
+        for row in rows:
+            source=sources.get(row.source_id)
+            out.append({**job_json(row),**job_source_label(row.source_id,source.source_key if source else None,source.source_name_ar if source else None,bool(source.enabled) if source else False)})
+        return out
 
 @app.get("/api/admin/errors")
 def errors(x_admin_token:str|None=Header(default=None)):
@@ -3301,7 +3380,7 @@ def _require_review_version(db, domain:str, review_id:int, token:str|None):
         raise HTTPException(409,"تم تحديث هذه الحالة منذ فتحها، يرجى مراجعة البيانات المحدثة.")
 
 def _workbench_allowed_actions(item:dict, role:str):
-    if item.get("status")!="OPEN" or role not in ("admin","analyst","admin_token"): return []
+    if item.get("status")!="OPEN" or not role_has(role,"review_decide"): return []
     if item.get("disposition")=="SOURCE_RECHECK_REQUIRED": return []
     domain=item.get("domain")
     if domain in ("field_conflict","taxonomy_conflict"):
@@ -3313,7 +3392,7 @@ def _workbench_allowed_actions(item:dict, role:str):
         return actions
     if domain=="duplicate": return [{"key":"reject","label":"لا، فرصتان مختلفتان"},{"key":"merge","label":"نعم، ادمجهما في فرصة واحدة"}]
     if domain=="location": return [{"key":"accept","label":"نعم، الفرصة في الأحساء"},{"key":"reject","label":"لا، ليست في الأحساء"}]
-    if domain=="qualification": return ([{"key":"accept","label":"نعم، فرصة استثمارية مؤهلة"},{"key":"reject","label":"لا، ليست مؤهلة"}] if role in ("admin","admin_token") else [])
+    if domain=="qualification": return ([{"key":"accept","label":"نعم، فرصة استثمارية مؤهلة"},{"key":"reject","label":"لا، ليست مؤهلة"}] if role_has(role,"publication_control") else [])
     return []
 
 def _valid_canonical_sector(value):
@@ -3560,7 +3639,7 @@ def _workbench_detail(db, item:dict, *, include_raw:bool=False):
         "recommendation":item["recommendation"]},ensure_ascii=False,sort_keys=True,separators=(",",":"),default=str).encode("utf-8")).hexdigest()
     role=(request_context.get().get("user") or {}).get("role")
     item["allowed_actions"]=_workbench_allowed_actions(item,role or "admin_token")
-    item["reopen_allowed"]=(item.get("status")=="RESOLVED" and (role or "admin_token") in ("admin","analyst","admin_token")
+    item["reopen_allowed"]=(item.get("status")=="RESOLVED" and role_has(role or "admin_token","review_decide")
         and item.get("source_status") in _review_closed_statuses(domain))
     # Preserve the queue's evidence disposition, particularly SOURCE_RECHECK_REQUIRED.
     # The queue has already computed it from the latest enrichment and source scope.
@@ -3685,7 +3764,7 @@ def review_workbench_reopen_preview(domain:str,review_id:int,version_token:str=Q
             "historical_decision_incomplete":decision_metadata_incomplete,
             "historical_notice":"قرار تاريخي — بعض بيانات التدقيق غير متوفرة" if decision_metadata_incomplete else None,
             "current_evidence_changes":current_evidence_changes,"evidence_change_comparison_available":evidence_comparison_available,
-            "version_token":version_token,"allowed":identity.get("role") in ("admin","analyst","admin_token")}
+            "version_token":version_token,"allowed":role_has(identity.get("role"),"review_decide")}
 
 @app.post("/api/admin/review-workbench/{domain}/{review_id}/reopen")
 def review_workbench_reopen(domain:str,review_id:int,payload:ReviewReopenPayload,x_admin_token:str|None=Header(default=None)):
@@ -4272,10 +4351,11 @@ def resolve_qualification_review(review_id:int,action:str,payload:ReviewDecision
         db.commit();return {"ok":True,"status":review.status}
 
 @app.get("/api/export.csv")
-def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",price_class:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str=""):
+def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",price_class:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str="",relisted:str=""):
     require_staff_session()
-    headers=["اسم الفرصة","الجهة المالكة","القطاع","النشاط","النشاط الفرعي","القطاع الفرعي","نوع الفرصة","المدينة","الحي / الموقع","المواقع التفصيلية","مرحلة المشروع","نموذج الاستثمار","نوع الأصل أو الموقع","المساحة (م²)","القيمة الاستثمارية","العملة","مدة العقد","تاريخ النشر","آخر موعد للتقديم","الحالة","الرقم المرجعي الرسمي","معرّفات المصدر التقنية","المصدر الرئيسي","عدد المصادر","المصادر","رابط الفرصة","الدولة","المنطقة","المحافظة","المدينة / الموقع","الحي","حالة الموقع الجغرافي"]
-    # Technical source ids are internal: investors and viewers get the export without that column (decided here, not in the lazy generator).
+    if relisted not in ("", "1"): raise HTTPException(422,"قيمة مرشح سبق طرحها غير صالحة")
+    headers=["اسم الفرصة","الجهة المالكة","القطاع","النشاط","النشاط الفرعي","القطاع الفرعي","نوع الفرصة","المدينة","الحي / الموقع","المواقع التفصيلية","مرحلة المشروع","نموذج الاستثمار","نوع الأصل أو الموقع","المساحة (م²)","القيمة الاستثمارية","العملة","مدة العقد","تاريخ النشر","آخر موعد للتقديم","الحالة","الرقم المرجعي الرسمي","معرّفات المصدر التقنية","المصدر الرئيسي","عدد المصادر","المصادر","رابط الفرصة","سعر الكراسة (ريال)","الدولة","المنطقة","المحافظة","المدينة / الموقع","الحي","حالة الموقع الجغرافي"]
+    # Technical source ids are internal: only admin and analyst can reach this export (require_staff_session above), so the column is always included here (decided here, not in the lazy generator).
     internal=requester_sees_internal_detail()
     technical_column=headers.index("معرّفات المصدر التقنية")
     if not internal: headers=headers[:technical_column]+headers[technical_column+1:]
@@ -4283,8 +4363,8 @@ def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_a
         return values if internal else values[:technical_column]+values[technical_column+1:]
     def generate():
         with SessionLocal() as db:
-            dead_ids=active_not_found_ids(db)
-            conditions=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,source=source,owner=owner,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,price_class=price_class,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
+            dead_ids=dead_record_ids(db)
+            conditions=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,source=source,owner=owner,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,price_class=price_class,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope,relisted=relisted,status_scope_all=bool(status) and status in ADMIN_ONLY_GROUPS)
             if deadline_status: conditions.extend(_deadline_status_conditions(db,deadline_status))
             if sector_values: conditions.append(_sector_values_filter_condition(db,sector_values))
             if map_ids:
@@ -4313,15 +4393,19 @@ def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_a
                 selectinload(Opportunity.asset_facility_type_assignments).selectinload(OpportunityAssetFacilityType.asset_type),
             ).order_by(Opportunity.id).execution_options(yield_per=500)
             rows=db.scalars(query)
+            stored_sectors=_authority_sector_by_master(db)
+            prices_all=_price_by_master(db)
             first=io.StringIO();csv.writer(first).writerow(headers);yield "\ufeff"+first.getvalue()
             for o in rows:
+                o._export_authority_sector=stored_sectors.get(o.id) or canonical_value("sector",o.sector)
+                o._export_booklet_price=_public_price_for(prices_all.get(o.id))
                 details=source_fact_summary(o);geo=_opportunity_geography(
                     db,o,pending,source_locations,reference_units,reference_datasets)
-                safe_city=geo.get("display_location") or (canonical_value("location",o.city) if geo.get("confirmed") else "غير محدد")
+                safe_city=export_city(o,geo)
                 safe_location=o.location_description if geo.get("confirmed") else None
                 source_link=resolve_preferred_source_link(o.source_records,dead_ids)
                 source_external_ids=" | ".join(r.source_opportunity_id if ":" in r.source_opportunity_id else f"{r.source.source_key}:{r.source_opportunity_id}" for r in o.source_records)
-                values=[o.title_ar,canonical_value("owner",o.opportunity_owner),canonical_value("sector",o.sector),canonical_value("activity",o.activity),canonical_value("sub_activity",o.sub_activity),o.subsector,canonical_value("opportunity_type",o.opportunity_type),safe_city,safe_location,details["locations"],details["stages"],canonical_value("investment_model",o.investment_model),asset_facility_type_display(o),o.land_area_sqm,o.investment_value,o.currency if o.investment_value is not None else None,display_duration(o)["duration_text"],o.publication_date,o.submission_deadline,canonical_value("status",o.status),o.reference_number,source_external_ids,canonical_value("publication_platform",o.primary_publication_platform),len(o.source_records)," | ".join(r.source.source_name_ar for r in o.source_records),export_link_text(source_link) or "",geo.get("country"),geo.get("region"),geo.get("governorate"),geo.get("display_location"),geo.get("district"),geo.get("status_ar")]
+                values=[o.title_ar,canonical_value("owner",o.opportunity_owner),export_sector(o),canonical_value("activity",o.activity),export_sub_activity(o,canonical_value),export_subsector(o,canonical_value),canonical_value("opportunity_type",o.opportunity_type),safe_city,safe_location,details["locations"],details["stages"],canonical_value("investment_model",o.investment_model),asset_facility_type_display(o),o.land_area_sqm,o.investment_value,o.currency if o.investment_value is not None else None,display_duration(o)["duration_text"],o.publication_date,o.submission_deadline,canonical_value("status",o.status),o.reference_number,source_external_ids,canonical_value("publication_platform",o.primary_publication_platform),len(o.source_records),export_sources(o,dead_ids),export_link_text(source_link) or "",export_booklet_price(o._export_booklet_price),geo.get("country"),geo.get("region"),geo.get("governorate"),geo.get("display_location"),geo.get("district"),geo.get("status_ar")]
                 chunk=io.StringIO();csv.writer(chunk).writerow([spreadsheet_safe(v) for v in public_row(values)]);yield chunk.getvalue()
     return StreamingResponse(generate(),media_type="text/csv; charset=utf-8",headers={"Content-Disposition":"attachment; filename=al-ahsa-opportunities.csv"})
 
@@ -4353,7 +4437,7 @@ def unknown_status_masters(request:Request):
     """Admin-only review list ("تحتاج مراجعة"): current Masters whose status is UNKNOWN. They are not available."""
     identity=user_for_session(request.cookies.get(SESSION_COOKIE))
     if not identity: raise HTTPException(401,"Authentication required")
-    if identity.get("role")!="admin": raise HTTPException(403,"Insufficient permissions")
+    if not role_has(identity.get("role"),"system_health"): raise HTTPException(403,"Insufficient permissions")
     with SessionLocal() as db:
         rows=db.scalars(select(Opportunity).where(Opportunity.merged_into_id.is_(None),review_condition()).order_by(Opportunity.id)).all()
         items=[{"id":r.id,"title":r.title_ar or "","status":r.status,"deadline":r.submission_deadline} for r in rows]
@@ -4408,8 +4492,9 @@ def export_data_appendix(request:Request):
         headers={"Content-Disposition":"attachment; filename=ahda-data-appendix.xlsx","Cache-Control":"no-store"})
 
 @app.get("/api/export.xlsx")
-def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",price_class:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str=""):
+def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_activity:str="",status:str="",source:str="",owner:str="",location:str="",opportunity_type:str="",investment_model:str="",asset_facility_type:str="",subsector:str="",lifecycle:str="",kind:str="",booklet:str="",price_class:str="",country_id:str="",region_id:str="",governorate_id:str="",city_id:str="",geographic_scope:str="",period:str="all",created_after:str="",created_before:str="",deadline_after:str="",deadline_before:str="",deadline_status:str="",map_ids:str="",relisted:str=""):
     require_staff_session()
+    if relisted not in ("", "1"): raise HTTPException(422,"قيمة مرشح سبق طرحها غير صالحة")
     try:
         acquire_export_slot()
     except ExportCapacityBusy:
@@ -4425,8 +4510,8 @@ def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_
             if db.get_bind().dialect.name == "postgresql":
                 db.connection(execution_options={"isolation_level":"REPEATABLE READ"})
                 db.execute(text("SET TRANSACTION READ ONLY"))
-            dead_ids=active_not_found_ids(db)
-            conditions=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,source=source,owner=owner,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,price_class=price_class,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope)
+            dead_ids=dead_record_ids(db)
+            conditions=_opportunity_filter_conditions(db,q=q,sector=sector,activity=activity,sub_activity=sub_activity,status=status,source=source,owner=owner,location=location,opportunity_type=opportunity_type,investment_model=investment_model,asset_facility_type=asset_facility_type,subsector=subsector,lifecycle=lifecycle,kind=kind,booklet=booklet,price_class=price_class,country_id=country_id,region_id=region_id,governorate_id=governorate_id,city_id=city_id,geographic_scope=geographic_scope,relisted=relisted,status_scope_all=bool(status) and status in ADMIN_ONLY_GROUPS)
             if deadline_status: conditions.extend(_deadline_status_conditions(db,deadline_status))
             if sector_values: conditions.append(_sector_values_filter_condition(db,sector_values))
             if map_ids:
@@ -4467,7 +4552,11 @@ def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_
                     source_locations=_source_location_values_by_master(db,row_ids)
                     reference_units,reference_datasets=_export_geographic_reference_cache(
                         db,[row.geography_reference_unit_id for row in batch])
+                    stored_sectors=_authority_sector_by_master(db,row_ids)
+                    prices=_price_by_master(db,row_ids)
                     for row in batch:
+                        row._export_authority_sector=stored_sectors.get(row.id) or canonical_value("sector",row.sector)
+                        row._export_booklet_price=_public_price_for(prices.get(row.id))
                         row._xlsx_export_geography=_opportunity_geography(
                             db,row,pending,source_locations,reference_units,reference_datasets)
                         yield row
@@ -4623,22 +4712,24 @@ INVESTOR_HIDDEN_OPPORTUNITY_FIELDS = {"owner_source","source_facts","confidence"
 INVESTOR_SOURCE_FIELDS = ("name","publication_platform","publishing_entity","source_operator","url","canonical_status","opportunity_locations")
 INVESTOR_DOCUMENT_HIDDEN = {"source_id","source_key","source_opportunity_id","provider_opportunity_reference","master_opportunity_id"}
 INVESTOR_PAGE_HIDDEN = {"source_id","source_key","source_opportunity_id","provider_opportunity_reference"}
-INTERNAL_ROLES = ("admin","analyst")
+INTERNAL_ROLES = ("admin","analyst")  # legacy name; access is decided by permissions (app/permissions.py)
 
 def require_staff_session() -> dict:
-    """Download and internal-analytics gate: admin or analyst only. Anonymous gets 401; any other signed-in role 403."""
+    """Staff gate by permission (the route's permission, from app/permissions.py). Anonymous gets 401; no permission 403."""
     user = request_context.get().get("user") or {}
     if not user: raise HTTPException(401,"Authentication required")
-    if user.get("role") not in INTERNAL_ROLES: raise HTTPException(403,"Insufficient permissions")
-    return user
+    ctx = request_context.get()
+    needed = permission_for(ctx.get("method"), ctx.get("path"))
+    if needed and role_has(user.get("role"), needed): return user
+    raise HTTPException(403,"Insufficient permissions")
 
 def requester_is_admin() -> bool:
-    """True only for an authenticated admin (outlier review is admin-only)."""
-    return ((request_context.get().get("user") or {}).get("role")) == "admin"
+    """True when the requester holds data_geo_detail (detailed geography; admin only by default)."""
+    return requester_has("data_geo_detail")
 
 def requester_sees_internal_detail() -> bool:
-    """True only for an authenticated admin or analyst (the request context is set by the middleware)."""
-    return ((request_context.get().get("user") or {}).get("role")) in INTERNAL_ROLES
+    """True when the requester holds view_opportunities (internal fields are shown only to them)."""
+    return requester_has("view_opportunities")
 
 def investor_opportunity(data: dict) -> dict:
     """Investor projection of one Master payload (list item or detail)."""
@@ -4665,14 +4756,14 @@ def opp_json(o, geography=None, not_found_ids=frozenset()):
     display_city=geography.get("display_location") or ((geography.get("locality") or geography.get("governorate")) if confirmed else "غير محدد")
     sources=[]
     for r,link in public_source_links(o.source_records,not_found_ids):
-        sources.append({"name":r.source.source_name_ar,"publication_platform":r.source.source_name_ar,"publishing_entity":source_publishing_entity(r),"source_operator":r.source.organization_name,"url":link["url"],"historical_url":link["historical_url"],"checked_url":link["checked_url"],"link_health":link["link_health"],"link_checked_at":link["checked_at"],"url_repaired":link["url_repaired"],"key":r.source.source_key,"source_external_id":r.source_opportunity_id,"title":r.source_title,"raw_location":r.raw_location,"raw_status":r.raw_status,"canonical_status":canonical_value("status",r.canonical_status),"status_review_flags":((((r.standardized_data_json or {}).get("fields") or {}).get("status") or {}).get("review_flags") or []),"project_stage":(r.raw_data_json or {}).get("project_stage"),"investment_model":((((r.standardized_data_json or {}).get("fields") or {}).get("investment_model") or {}).get("canonical_label") if (((r.standardized_data_json or {}).get("fields") or {}).get("investment_model") or {}).get("mapping_status") == "MAPPED" else None),"qualification_reason":(r.raw_data_json or {}).get("qualification_reason"),"location_scope":(r.raw_data_json or {}).get("location_scope"),"opportunity_locations":[x.location_name for x in r.opportunity_locations] or (r.raw_data_json or {}).get("opportunity_locations",[])})
+        sources.append({"booklet_note":(r.raw_data_json.get("booklet_note") if isinstance(r.raw_data_json,dict) else None),"name":r.source.source_name_ar,"publication_platform":r.source.source_name_ar,"publishing_entity":source_publishing_entity(r),"source_operator":r.source.organization_name,"url":link["url"],"historical_url":link["historical_url"],"checked_url":link["checked_url"],"link_health":link["link_health"],"link_checked_at":link["checked_at"],"url_repaired":link["url_repaired"],"key":r.source.source_key,"source_external_id":r.source_opportunity_id,"title":r.source_title,"raw_location":r.raw_location,"raw_status":r.raw_status,"canonical_status":canonical_value("status",r.canonical_status),"status_review_flags":((((r.standardized_data_json or {}).get("fields") or {}).get("status") or {}).get("review_flags") or []),"project_stage":(r.raw_data_json or {}).get("project_stage"),"investment_model":((((r.standardized_data_json or {}).get("fields") or {}).get("investment_model") or {}).get("canonical_label") if (((r.standardized_data_json or {}).get("fields") or {}).get("investment_model") or {}).get("mapping_status") == "MAPPED" else None),"qualification_reason":(r.raw_data_json or {}).get("qualification_reason"),"location_scope":(r.raw_data_json or {}).get("location_scope"),"opportunity_locations":[x.location_name for x in r.opportunity_locations] or (r.raw_data_json or {}).get("opportunity_locations",[])})
     from .deadline_display import display_deadline
     shown_deadline=display_deadline(o.submission_deadline,[r for r in o.source_records if r.source is not None])
     kind_fields=_kind_fields(o)
     if shown_deadline!=o.submission_deadline:
         # Stale-only deadline: the card says "الموعد غير محدد"; kind and availability are unchanged.
         kind_fields["deadline_label"]=deadline_label_for(kind_fields["kind"],shown_deadline,o.status)
-    return {**kind_fields,"id":o.id,"canonical_id":o.canonical_id,"title":o.title_ar,"owner":canonical_value("owner",canonical_owner_name(o.opportunity_owner)),"owner_source":o.opportunity_owner,"sector":authority_label_for(o),"source_sector":canonical_value("sector",o.sector),"activity":canonical_value("activity",o.activity),"sub_activity":canonical_value("sub_activity",o.sub_activity) if o.sub_activity else None,"subsector":canonical_value("subsector",o.subsector) if o.subsector else None,"type":canonical_value("opportunity_type",o.opportunity_type),"investment_model":canonical_value("investment_model",o.investment_model),"asset_facility_types":asset_types,"asset_facility_type":(" | ".join(item["label"] for item in asset_types) if asset_types else ASSET_FACILITY_TYPE_MISSING_LABEL),"city":display_city,"location":o.location_description if confirmed else None,"geography":{**geography,"status_ar":location_status_ar},"area":o.land_area_sqm,"area_unit":"m²" if o.land_area_sqm is not None else None,"investment_value":o.investment_value,"currency":o.currency if o.investment_value is not None else None,**display_duration(o),"deadline":shown_deadline,"status":canonical_status,"lifecycle_status":lifecycle_status(o.status),"reference":o.reference_number,"source_facts":source_fact_summary(o),"sources":sources,"source_count":len(o.source_records),"confidence":o.location_confidence_score,"first_seen":dt(o.first_seen_at),"updated_at":dt(o.last_updated_at)}
+    return {**kind_fields,"opportunity_link":opportunity_link(o.source_records,not_found_ids),"id":o.id,"canonical_id":o.canonical_id,"title":o.title_ar,"owner":canonical_value("owner",canonical_owner_name(o.opportunity_owner)),"owner_source":o.opportunity_owner,"sector":authority_label_for(o),"source_sector":canonical_value("sector",o.sector),"activity":canonical_value("activity",o.activity),"sub_activity":canonical_value("sub_activity",o.sub_activity) if o.sub_activity else None,"subsector":canonical_value("subsector",o.subsector) if o.subsector else None,"type":canonical_value("opportunity_type",o.opportunity_type),"investment_model":canonical_value("investment_model",o.investment_model),"asset_facility_types":asset_types,"asset_facility_type":(" | ".join(item["label"] for item in asset_types) if asset_types else ASSET_FACILITY_TYPE_MISSING_LABEL),"city":display_city,"location":o.location_description if confirmed else None,"geography":{**geography,"status_ar":location_status_ar},"area":o.land_area_sqm,"area_unit":"m²" if o.land_area_sqm is not None else None,"investment_value":o.investment_value,"currency":o.currency if o.investment_value is not None else None,**display_duration(o),"deadline":shown_deadline,"status":canonical_status,"lifecycle_status":lifecycle_status(o.status),"reference":o.reference_number,"source_facts":source_fact_summary(o),"sources":sources,"source_count":len(o.source_records),"confidence":o.location_confidence_score,"first_seen":dt(o.first_seen_at),"updated_at":dt(o.last_updated_at)}
 
 from .investor_routes import router as investor_router  # noqa: E402  (routes need the app's helpers; imported last)
 app.include_router(investor_router)

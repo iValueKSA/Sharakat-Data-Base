@@ -19,7 +19,7 @@
   const ds = { items: [], selected: null, pendingAction: null, loaded: false };
   const num = value => Number(value).toLocaleString("ar-SA-u-nu-latn");
   const date = value => value ? new Date(value).toLocaleDateString("ar-SA-u-nu-latn", { year: "numeric", month: "short", day: "numeric" }) : "—";
-  const canDecide = () => ["admin", "analyst"].includes(state.user && state.user.role);
+  const canDecide = () => Boolean(window.hasPerm && window.hasPerm("review_decide"));
 
   function el(tag, attrs = {}, ...children) {
     const node = document.createElement(tag);

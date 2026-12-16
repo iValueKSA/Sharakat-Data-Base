@@ -104,7 +104,7 @@ def test_overview_tiles_are_at_most_six_and_each_links_to_a_filtered_page():
     assert all(href.startswith("?view=") for href in tiles), tiles
     assert 'id="tileNewWeekLink"' in overview and 'id="tileClosingLink"' in overview and 'id="tileBookletLink"' in overview
     review = re.search(r'<a class="kpi-tile"[^>]*id="tileReviewLink"[^>]*>', overview).group(0)
-    assert 'data-role="admin,analyst"' in review
+    assert 'data-perm="review_decide"' in review
 
 
 def test_tile_counts_use_the_same_query_as_their_link():
@@ -160,8 +160,8 @@ def test_source_cards_public_fields_and_admin_only_actions():
     public = card[card.index('class="source-meta source-public"'):card.index('<details class="source-admin-only"')]
     assert "آخر تحديث ناجح" in public and "الفرص المتاحة" in public
     assert "source.available_count" in public and "source.last_success" in public
-    assert 'data-role="admin"' in card[card.index("source-card-actions"):card.index("source-card-actions") + 60]
-    assert 'data-role="admin,analyst"' not in card
+    assert 'data-perm="sources_manage"' in card[card.index("source-card-actions"):card.index("source-card-actions") + 60]
+    assert 'data-role=' not in card
 
 
 def test_last_update_text_is_shared_by_header_and_sources(monkeypatch):

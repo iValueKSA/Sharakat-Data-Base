@@ -47,7 +47,8 @@ window.AHDAFormatters = Object.freeze({ number: formatNumberLatin, integer: form
 const safe = value => toLatinDigits(value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
 const geographyStatusMarkup = item => item?.geography?.confirmed ? "" : `<small class="geo-status">${safe(item?.geography?.status_ar || "الموقع غير محدد")}</small>`;
 const aggregatedOtherSectorValue = "__aggregated_other_sectors__";
-const roleLabel = role => ({ admin: "مسؤول", analyst: "محلل", viewer: "مشاهد", investor: "مستثمر" }[role] || "زائر");
+// The server sends each staff role's label (from the matrix); the built-in fallbacks cover only the locked admin and investor.
+const roleLabel = (role, label) => label || window.roleLabels?.[role] || ({ admin: "مسؤول", investor: "مستثمر" }[role] || role || "زائر");
 const coverageLabel = value => ahdaLabel("coverage", value);
 const ownerLabel = value => ahdaLabel("owner", value);
 const locationLabel = value => ahdaLabel("location", value);
@@ -111,7 +112,7 @@ const sourceOpportunityCache = new Map();
 // the technical section ("تفاصيل تقنية"): source publication, technical identifiers and the change log.
 const DETAIL_PUBLIC_LABELS = ["القطاع حسب تصنيف الهيئة", "النشاط", "النشاط الفرعي", "نوع الفرصة", "نموذج الاستثمار", "نوع الأصل أو الموقع", "الدولة", "المنطقة", "المحافظة", "المدينة / الموقع", "الحي", "المساحة", "القيمة الاستثمارية", "مدة العقد", "آخر موعد للتقديم", "الرقم المرجعي"];
 function renderOpportunityDetail(item, documentsMarkup) {
-  const admin = state.user?.role === "admin";
+  const admin = hasPerm("view_opportunities");   // the internal detail the server returns to view_opportunities holders
   const previous = (item.relisted_from || [])[0];
   const relistCallout = previous ? `<aside class="relist-callout" aria-label="إعادة طرح"><span class="tag relist-badge">سبق طرحها</span><p>الموعد السابق: ${safe(previous.deadline ? formatDateLatin(previous.deadline) : "غير محدد")}</p></aside>` : "";
   const fields = GRID_FIELDS(item);
@@ -133,6 +134,15 @@ function CHANGES_TECHNICAL(item) {
   return `<div class="detail-changes"><h3>سجل التغييرات</h3>${item.changes?.length ? item.changes.map(change => `<p>${safe(change.field)}: ${safe(change.before || "—")} ← ${safe(change.after || "—")} · ${date(change.date)}</p>`).join("") : "<p>لا توجد تغييرات مسجلة.</p>"}</div>`;
 }
 function sourceAnnouncementMarkup(source) {
+  const base = sourceAnnouncementBase(source);
+  if (!source.booklet_note) return base;
+  const note = source.url
+    ? `<a href="${safe(source.url)}" target="_blank" rel="noreferrer">${safe(source.booklet_note)} ↗</a>`
+    : `<small>${safe(source.booklet_note)}</small>`;
+  return `${base}<small class="source-booklet-note">${note}</small>`;
+}
+
+function sourceAnnouncementBase(source) {
   if (source.url) {
     const note = source.link_health === "REDIRECTED_VALID" ? " (تم التحقق بعد إعادة التوجيه)"
       : source.link_health === "VALID" ? " (رابط متحقق)"
@@ -196,8 +206,8 @@ async function promptLogin() {
         }
         const signedIn = (await response.json()).user;
         $("loginPassword").value = ""; dialog.close();
-        if (signedIn && signedIn.kind === "investor") { state.user = null; setUserLabel(); if (window.investorSignedIn) window.investorSignedIn(signedIn); finish(true); return; }
-        state.user = signedIn; setUserLabel(); applyRoleVisibility(); if (window.initAlertSound) window.initAlertSound(); finish(true);
+        if (signedIn && signedIn.kind === "investor") { state.user = null; state.permissions = new Set(); setUserLabel(); if (window.investorSignedIn) window.investorSignedIn(signedIn); finish(true); return; }
+        state.user = signedIn; await loadPermissions(); setUserLabel(); applyRoleVisibility(); if (window.initAlertSound) window.initAlertSound(); finish(true);
       } catch (error) { $("loginError").textContent = error.message; }
     };
   });
@@ -216,21 +226,32 @@ async function api(url, options = {}) {
   if (!response.ok) { let message = "تعذر إكمال الطلب"; try { const detail = (await response.json()).detail; if (typeof detail === "string" && detail) message = ahdaLabel("api_message", detail); } catch {} const failure = Error(message); failure.status = response.status; throw failure; }
   return response.status === 204 ? null : response.json();
 }
+function tabPanelOpen(panel) {
+  return panel.dataset.tabGroup === state.view && panel.dataset.tabName === state.tab;
+}
+
 function applyRoleVisibility() {
   const role = state.user?.role;
   document.body.dataset.userRole = role || "";
+  // data-staff: shown to any signed-in staff user (not an investor, not a visitor).
+  const isStaff = Boolean(role) && role !== "investor";
   if (!role) {
-    document.querySelectorAll("[data-role]").forEach(element => { element.hidden = true; });
+    document.querySelectorAll("[data-perm],[data-staff]").forEach(element => { element.hidden = true; });
     document.querySelectorAll("[data-view='review'],[data-view='documents'],[data-view='alerts'],[data-view='admin'],[data-view='activity'],[data-view='investors']").forEach(element => { element.hidden = true; });
     if (["review", "documents", "alerts", "admin", "activity", "investors"].includes(state.view)) view("overview");
     if (state.view === "opportunities" && state.tab === "analysis") view("opportunities", "list");
     syncVisitorCta();
     return;
   }
-  document.querySelectorAll("[data-role]").forEach(element => { element.hidden = !element.dataset.role.split(",").includes(role); });
-  if (role === "viewer") document.querySelectorAll("[data-view='alerts'],[data-view='admin'],[data-view='activity']").forEach(element => { element.hidden = true; });
-  if ((state.view === "admin" && !["admin", "analyst"].includes(role)) || (state.view === "alerts" && role !== "admin") || (state.view === "review" && !["admin", "analyst"].includes(role)) || (state.view === "investors" && !["admin", "analyst"].includes(role))) view("overview");
-  if (state.view === "opportunities" && state.tab === "analysis" && !["admin", "analyst"].includes(role)) view("opportunities", "list");
+  document.querySelectorAll("[data-staff]").forEach(element => { element.hidden = !isStaff; });
+  // data-perm: shown when the user holds any listed permission (the server checks each request too).
+  // Tab panels (data-tab-group) are shown only when their tab is open, so a permission may hide them, never reveal them.
+  document.querySelectorAll("[data-perm]").forEach(element => {
+    const allowed = anyPerm(element.dataset.perm.split(","));
+    element.hidden = element.dataset.tabGroup ? (!allowed || !tabPanelOpen(element)) : !allowed;
+  });
+  if ((state.view === "admin" && !anyPerm(ADMIN_VIEW_PERMS)) || (state.view === "alerts" && !anyPerm(PAGE_PERMS.alerts)) || (state.view === "review" && !anyPerm(PAGE_PERMS.review)) || (state.view === "investors" && !anyPerm(INVESTOR_PERMS))) view("overview");
+  if (state.view === "opportunities" && state.tab === "analysis" && !hasPerm("view_opportunities")) view("opportunities", "list");
   syncVisitorCta();
 }
 // The visitor call to action: only for a visitor (no signed-in user) while investor registration is open.
@@ -239,8 +260,8 @@ function syncVisitorCta() {
   if (cta) cta.hidden = !(document.body.dataset.userRole === "" && window.investorRegistrationEnabled === true);
 }
 function setUserLabel() {
-  $("userLabel").textContent = state.user ? `${state.user.display_name || state.user.email} · ${roleLabel(state.user.role)}` : "زائر";
-  const fullName = state.user ? `${state.user.display_name || state.user.email} · ${roleLabel(state.user.role)}` : "زائر";
+  $("userLabel").textContent = state.user ? `${state.user.display_name || state.user.email} · ${roleLabel(state.user.role, state.user.role_label)}` : "زائر";
+  const fullName = state.user ? `${state.user.display_name || state.user.email} · ${roleLabel(state.user.role, state.user.role_label)}` : "زائر";
   $("userLabel").title = fullName;   // the full name is a tooltip when the top bar truncates it
   $("userButton").title = state.user ? "الحساب الشخصي" : "تسجيل الدخول";
   $("userButton").setAttribute("aria-label", state.user ? `الحساب الشخصي: ${state.user.display_name || state.user.email}` : "تسجيل الدخول");
@@ -266,7 +287,7 @@ function voCountUp(element, target, format) {
   const step = now => { const t = Math.min(1, (now - start) / 900); element.textContent = format(target * (1 - Math.pow(1 - t, 3))); if (t < 1) requestAnimationFrame(step); };
   requestAnimationFrame(step);
 }
-function isStaffUser() { return ["admin", "analyst"].includes(state.user?.role); }
+function isStaffUser() { return hasPerm("sources_view"); }
 // ---- Charts: inline SVG only (no library). Every number comes from the same counts as the KPI tiles.
 const VO_SLICE_COLORS = ["#d8ad4a", "#378aa4", "#6c8ff0", "#b58ae0", "#5fb58b", "#94a3b8"];   // at most six slices
 const voPct = value => `${Number(value || 0).toLocaleString("en-US-u-nu-latn", { maximumFractionDigits: 1 })}%`;
@@ -397,20 +418,32 @@ async function renderVisitorSources() {
 const pageNames = { overview: "نظرة عامة", opportunities: "الفرص الاستثمارية", investors: "المستثمرون", sources: "المصادر", review: "المراجعة", alerts: "التنبيهات", admin: "إعدادات المنصة" };
 // Old views now live inside the four pages (or in the admin pages). Old links keep working through these redirects.
 const ROUTE_ALIASES = { "data-dashboard": ["opportunities", "analysis"], activity: ["sources", "log"], documents: ["review", "documents"], executive: ["overview"] };
-const PAGE_TABS = { opportunities: ["list", "analysis"], investors: ["database", "pending", "demand", "questions", "settings"], sources: ["sources", "log"], review: ["data", "documents"] };
-const PAGE_ROLES = { review: ["admin", "analyst"], alerts: ["admin"], admin: ["admin", "analyst"], investors: ["admin", "analyst"] };
-const TAB_ROLES = { "opportunities/analysis": ["admin", "analyst"], "sources/log": ["admin"], "investors/database": ["admin"], "investors/pending": ["admin"], "investors/questions": ["admin"], "investors/settings": ["admin"] };
+const PAGE_TABS = { opportunities: ["list", "analysis"], investors: ["database", "pending", "demand", "questions", "settings"], sources: ["sources", "log"], review: ["data", "documents"], admin: ["general", "permissions"] };
+// Permissions come from the server (/api/auth/me). The server enforces them on every request; these only decide what the page shows.
+const ADMIN_VIEW_PERMS = ["view_overview", "users_manage", "settings_manage", "permissions_manage", "system_health", "sources_manage", "sync_log_view", "alerts_business"];
+const INVESTOR_PERMS = ["investors_aggregate", "investors_personal", "investors_approve"];
+const PAGE_PERMS = { review: ["review_decide"], alerts: ["alerts_business", "alerts_technical"], admin: ADMIN_VIEW_PERMS, investors: INVESTOR_PERMS };
+async function loadPermissions() {
+  try { const response = await fetch("/api/auth/me", { credentials: "same-origin" }); const body = response.ok ? await response.json() : {}; state.permissions = new Set(body.permissions || []); if (state.user) state.user.role_label = body.role_label; }
+  catch { state.permissions = new Set(); }
+}
+async function loadCurrentUser() {
+  try { const response = await fetch("/api/auth/me", { credentials: "same-origin" }); if (response.ok) { const body = await response.json(); state.user = { ...body.user, role_label: body.role_label }; state.permissions = new Set(body.permissions || []); } } catch {}
+}
+function hasPerm(permission) { return state.user?.role === "admin" || Boolean(state.permissions && state.permissions.has(permission)); }
+function anyPerm(list) { return list.some(hasPerm); }
+const TAB_PERMS = { "opportunities/analysis": ["view_opportunities"], "sources/log": ["sync_log_view"], "investors/database": ["investors_personal"], "investors/pending": ["investors_approve"], "investors/demand": ["investors_aggregate"], "investors/questions": ["investors_config"], "investors/settings": ["investors_config"], "admin/permissions": ["permissions_manage"] };
 function resolveRoute(name) { return Boolean(ROUTE_ALIASES[name] || $("view-" + name)); }
 function view(name, tab) {
   const alias = ROUTE_ALIASES[name];
   if (alias) return view(alias[0], tab || alias[1]);
   const target = $("view-" + name); if (!target) return;
   const role = state.user?.role;
-  const restricted = PAGE_ROLES[name];
-  if (restricted && (!role || !restricted.includes(role))) { toast(role ? "لا تملك صلاحية الوصول إلى هذه الصفحة" : "سجّل الدخول للوصول إلى هذه الصفحة"); return; }
+  const restricted = PAGE_PERMS[name];
+  if (restricted && !anyPerm(restricted)) { toast(role ? "لا تملك صلاحية الوصول إلى هذه الصفحة" : "سجّل الدخول للوصول إلى هذه الصفحة"); return; }
   const tabs = PAGE_TABS[name] || [];
-  // A tab is open to a role when TAB_ROLES does not restrict it, or lists the role. Fall back to the first open tab.
-  const tabAllowed = t => { const allowed = TAB_ROLES[`${name}/${t}`]; return !allowed || (role && allowed.includes(role)); };
+  // A tab is open when TAB_PERMS does not restrict it, or the user holds one of its permissions. Fall back to the first open tab.
+  const tabAllowed = t => { const allowed = TAB_PERMS[`${name}/${t}`]; return !allowed || anyPerm(allowed); };
   const active = tabs.includes(tab) && tabAllowed(tab) ? tab : (tabs.find(tabAllowed) || tabs[0] || "");
   state.view = name; state.tab = active;
   const current = new URLSearchParams(window.location.search); current.set("view", name);
@@ -429,10 +462,9 @@ function view(name, tab) {
   if (name === "investors") window.loadInvestorsPage?.(active);
   if (name === "overview") loadDashboard();   // opening ?view=overview directly (or via an old link) must load the panels too
   if (name === "admin") {
-    // Analysts open the same page for the alert-sound section only; the other panels are admin-only (CSS hides them).
-    const isAdmin = state.user?.role === "admin";
-    $("view-admin")?.classList.toggle("analyst-view", !isAdmin);
-    if (isAdmin) loadAdmin();
+    if (anyPerm(["users_manage", "system_health", "sources_manage"])) loadAdmin();
+    window.loadRoleOptions?.();
+    if (active === "permissions") window.loadPermissionsTab?.();
     window.renderAlertSoundSettings?.();
   }
 }
@@ -491,7 +523,7 @@ $("openChangePassword").onclick = () => {
 };
 $("logoutButton").onclick = async () => {
   closeAccountMenu();
-  try { await api("/api/auth/logout", { method: "POST" }); state.user = null; setUserLabel(); applyRoleVisibility(); if (window.initAlertSound) window.initAlertSound(); toast("تم تسجيل الخروج"); }
+  try { await api("/api/auth/logout", { method: "POST" }); state.user = null; state.permissions = new Set(); setUserLabel(); applyRoleVisibility(); if (window.initAlertSound) window.initAlertSound(); toast("تم تسجيل الخروج"); }
   catch (error) { toast(error.message); }
 };
 document.addEventListener("click", event => {
@@ -789,7 +821,7 @@ function fillSelect(id, values, defaultLabel, labelFn = value => value, valueFn 
   if ([...select.options].some(option => option.value === current)) select.value = current;
 }
 function statusRowsFor(payload) {
-  const admin = ["admin", "analyst"].includes(state.user?.role);
+  const admin = hasPerm("view_opportunities");
   return (admin ? payload.status_options?.admin : payload.status_options?.public) || [];
 }
 function fillStatusFilter() {
@@ -799,7 +831,7 @@ function fillStatusFilter() {
 }
 // Static options (kind, booklet, archive) show their count and disappear when they match nothing.
 function applyStaticCounts(payload) {
-  const admin = ["admin", "analyst"].includes(state.user?.role), counts = payload.option_counts || {};
+  const admin = hasPerm("view_opportunities"), counts = payload.option_counts || {};
   const apply = (id, countFor, { keepZero = false } = {}) => {
     for (const option of $(id).options) {
       if (!option.value) continue;
@@ -1013,7 +1045,7 @@ async function loadSources(healthOnly = false) {
     if (healthOnly) return;
     const appearances = state.sources.reduce((sum, source) => sum + Number(source.available_count || 0), 0);
     listTotal("").then(total => { $("sourcesNote").textContent = `بعض الفرص منشورة في أكثر من مصدر، لذلك مجموع أعداد المصادر (${dashNum(appearances)}) أكبر من عدد الفرص الفعلي (${dashNum(total)}).`; }).catch(() => {});
-    $("sourceCards").innerHTML = state.sources.map(source => `<article class="source-card"><div class="source-card-head">${sourceLogoMarkup(source.key)}<div class="source-title"><b>${safe(source.name)}</b>${Number(source.pending_promotion_count) > 0 ? `<span class="source-pending-chip" data-role="admin" title="صفوف فرص من الأحساء لم تُرحَّل بعد إلى المنصة (أمر promote-furas)">${Number(source.pending_promotion_count).toLocaleString("en-US-u-nu-latn")} بانتظار الترحيل</span>` : ""}</div><span class="source-state ${healthClass(source.technical_health || source.status)}" title="حالة آخر اتصال بالمصدر">${safe(ahdaLabel("source_status", source.technical_health || source.status))}</span></div><details class="source-opportunities" data-source-opportunities="${safe(source.key)}"><summary><span>فرص الأحساء من هذا المصدر</span><b class="source-opportunity-count">اضغط للعرض</b></summary><div class="source-opportunity-list"></div><button type="button" class="source-opportunity-more" hidden>عرض 50 فرصة أخرى</button></details><div class="source-meta source-public"><span>آخر تحديث ناجح<b dir="ltr">${source.last_success ? date(source.last_success) : "لم تتم مزامنة ناجحة بعد"}</b></span><span>الفرص المتاحة<b>${Number(source.available_count || 0).toLocaleString("en-US-u-nu-latn")}</b></span></div><details class="source-admin-only" data-role="admin"><summary>أرقام المصدر والتشغيل</summary><div class="source-meta"><span>التفعيل<b>${source.enabled ? "مفعّل" : "متوقف"}</b></span><span>إعلانات حالية في المصدر<b>${Number(source.record_count || 0).toLocaleString("en-US-u-nu-latn")}</b></span><span>التحديث القادم<b dir="ltr">${source.next_expected_check ? date(source.next_expected_check) : "—"}</b></span></div><div class="source-coverage"><b>ما يغطيه هذا المصدر</b><p>${safe(sourceCoverageNote(source))}</p></div><details class="source-freshness" data-role="admin"><summary>حداثة البيانات ومواعيد التحديث</summary><div class="source-meta"><span title="هل نجح آخر اتصال بموقع المصدر">حالة الاتصال<b>${safe(ahdaLabel("source_status", source.technical_health || source.status))}</b></span><span>ما يتيحه المصدر<b>${safe(coverageLabel(source.coverage_status))}</b></span><span title="مدى قرب آخر تحقق ناجح من موعده">حداثة البيانات<b>${safe(ahdaLabel("freshness", source.freshness_status || "UNKNOWN"))}${source.freshness_age_minutes != null ? ` · منذ ${Number(source.freshness_age_minutes).toLocaleString("en-US-u-nu-latn")} دقيقة` : ""}</b></span><span>آخر محاولة<b dir="ltr">${source.last_attempt ? date(source.last_attempt) : "—"}</b></span><span>آخر تحديث ناجح<b dir="ltr">${source.last_success ? date(source.last_success) : "لم تتم المزامنة بعد"}</b></span><span title="آخر مرة قُرئت فيها كل صفحات المصدر">آخر قراءة كاملة<b dir="ltr">${source.last_complete_scan ? date(source.last_complete_scan) : source.last_scope_verification ? "تحقق من الصفحات العامة · " + date(source.last_scope_verification) : "—"}</b></span><span>التحقق القادم<b dir="ltr">${source.next_expected_check ? date(source.next_expected_check) : "—"}</b></span><span title="كيف ينشر المصدر فرصه">طريقة نشر المصدر<b>${safe(ahdaLabel("operational_type", source.operational_type))}</b></span><span title="بعد هذه المدة دون تحديث ناجح يظهر تنبيه ثم تُعد البيانات قديمة">مهلة التنبيه / القِدم<b>${source.warning_threshold_minutes ?? "—"} / ${source.fail_threshold_minutes ?? "—"} دقيقة</b></span><span>محاولات فاشلة متتالية<b>${Number(source.consecutive_failures || 0).toLocaleString("en-US-u-nu-latn")}</b></span></div><p>${safe(ahdaLabel("freshness_explain", source.freshness_status || "UNKNOWN"))}</p></details><details class="source-tech" data-role="admin"><summary>تفاصيل آخر قراءة</summary><div class="source-meta"><span title="عدد الفرص الذي يعلنه المصدر مقابل ما قرأته المنصة">المعلن في المصدر / ما قُرئ<b>${source.source_total_reported ?? "—"} / ${source.unique_records ?? "—"} · ${source.collection_completeness_percent ?? "—"}%</b></span><span>الصفحات المقروءة<b>${source.pages_successful ?? 0} / ${source.pages_requested ?? 0} · ${source.pagination_complete === true ? "كاملة" : source.pagination_complete === false ? "ناقصة" : "غير محدد"}</b></span><span>ملاحظات مسجلة<b>${Number(source.errors || 0).toLocaleString("en-US-u-nu-latn")}</b></span><span title="إعلانات وصلت من المصدر / أمكن قراءتها">وصلت / قُرئت<b>${source.records_received ?? 0} / ${source.records_parsed ?? 0}</b></span><span title="ضمن نطاق الأحساء / خارج النطاق">ضمن النطاق / خارجه<b>${source.ahsa_records ?? 0} / ${source.rejected_records ?? 0}</b></span><span>مواقع تحتاج مراجعة<b>${source.location_review_count ?? 0}</b></span><span>جديدة / معدّلة / دون تغيير<b>${source.new_records ?? 0} / ${source.updated_records ?? 0} / ${source.unchanged_records ?? 0}</b></span></div></details></details>${source.sync_supported ? `<div class="source-card-actions" data-role="admin"><button class="button button-quiet" data-sync="${safe(source.key)}">مزامنة الآن</button><button class="button button-quiet" data-interval="${safe(source.key)}" data-current-interval="${source.interval}">تعديل الجدول</button><button class="toggle ${source.enabled ? "on" : ""}" title="${source.enabled ? "المصدر مفعّل" : "المصدر متوقف"}" aria-label="تفعيل أو إيقاف المصدر" data-toggle="${safe(source.key)}" data-enabled="${source.enabled}"></button></div>` : `<p class="source-coverage">${safe(source.enabled ? "لا يمكن تحديث هذا المصدر آليًا حاليًا." : "مصدر مرجعي فقط؛ لا ينشر فرصًا مفصلة يمكن جمعها.")}</p>`}</article>`).join("");
+    $("sourceCards").innerHTML = state.sources.map(source => `<article class="source-card"><div class="source-card-head">${sourceLogoMarkup(source.key)}<div class="source-title"><b>${safe(source.name)}</b>${Number(source.pending_promotion_count) > 0 ? `<span class="source-pending-chip" data-perm="review_decide" title="صفوف فرص من الأحساء لم تُرحَّل بعد إلى المنصة (أمر promote-furas)">${Number(source.pending_promotion_count).toLocaleString("en-US-u-nu-latn")} بانتظار الترحيل</span>` : ""}</div><span class="source-state ${healthClass(source.technical_health || source.status)}" title="حالة آخر اتصال بالمصدر">${safe(ahdaLabel("source_status", source.technical_health || source.status))}</span></div><details class="source-opportunities" data-source-opportunities="${safe(source.key)}"><summary><span>فرص الأحساء من هذا المصدر</span><b class="source-opportunity-count">اضغط للعرض</b></summary><div class="source-opportunity-list"></div><button type="button" class="source-opportunity-more" hidden>عرض 50 فرصة أخرى</button></details><div class="source-meta source-public"><span>آخر تحديث ناجح<b dir="ltr">${source.last_success ? date(source.last_success) : "لم تتم مزامنة ناجحة بعد"}</b></span><span>الفرص المتاحة<b>${Number(source.available_count || 0).toLocaleString("en-US-u-nu-latn")}</b></span></div><details class="source-admin-only" data-perm="sources_view"><summary>أرقام المصدر والتشغيل</summary><div class="source-meta"><span>التفعيل<b>${source.enabled ? "مفعّل" : "متوقف"}</b></span><span>إعلانات حالية في المصدر<b>${Number(source.record_count || 0).toLocaleString("en-US-u-nu-latn")}</b></span><span>التحديث القادم<b dir="ltr">${source.next_expected_check ? date(source.next_expected_check) : "—"}</b></span></div><div class="source-coverage"><b>ما يغطيه هذا المصدر</b><p>${safe(sourceCoverageNote(source))}</p></div><details class="source-freshness" data-perm="sources_view"><summary>حداثة البيانات ومواعيد التحديث</summary><div class="source-meta"><span title="هل نجح آخر اتصال بموقع المصدر">حالة الاتصال<b>${safe(ahdaLabel("source_status", source.technical_health || source.status))}</b></span><span>ما يتيحه المصدر<b>${safe(coverageLabel(source.coverage_status))}</b></span><span title="مدى قرب آخر تحقق ناجح من موعده">حداثة البيانات<b>${safe(ahdaLabel("freshness", source.freshness_status || "UNKNOWN"))}${source.freshness_age_minutes != null ? ` · منذ ${Number(source.freshness_age_minutes).toLocaleString("en-US-u-nu-latn")} دقيقة` : ""}</b></span><span>آخر محاولة<b dir="ltr">${source.last_attempt ? date(source.last_attempt) : "—"}</b></span><span>آخر تحديث ناجح<b dir="ltr">${source.last_success ? date(source.last_success) : "لم تتم المزامنة بعد"}</b></span><span title="آخر مرة قُرئت فيها كل صفحات المصدر">آخر قراءة كاملة<b dir="ltr">${source.last_complete_scan ? date(source.last_complete_scan) : source.last_scope_verification ? "تحقق من الصفحات العامة · " + date(source.last_scope_verification) : "—"}</b></span><span>التحقق القادم<b dir="ltr">${source.next_expected_check ? date(source.next_expected_check) : "—"}</b></span><span title="كيف ينشر المصدر فرصه">طريقة نشر المصدر<b>${safe(ahdaLabel("operational_type", source.operational_type))}</b></span><span title="بعد هذه المدة دون تحديث ناجح يظهر تنبيه ثم تُعد البيانات قديمة">مهلة التنبيه / القِدم<b>${source.warning_threshold_minutes ?? "—"} / ${source.fail_threshold_minutes ?? "—"} دقيقة</b></span><span>محاولات فاشلة متتالية<b>${Number(source.consecutive_failures || 0).toLocaleString("en-US-u-nu-latn")}</b></span></div><p>${safe(ahdaLabel("freshness_explain", source.freshness_status || "UNKNOWN"))}</p></details><details class="source-tech" data-perm="system_health"><summary>تفاصيل آخر قراءة</summary><div class="source-meta"><span title="عدد الفرص الذي يعلنه المصدر مقابل ما قرأته المنصة">المعلن في المصدر / ما قُرئ<b>${source.source_total_reported ?? "—"} / ${source.unique_records ?? "—"} · ${source.collection_completeness_percent ?? "—"}%</b></span><span>الصفحات المقروءة<b>${source.pages_successful ?? 0} / ${source.pages_requested ?? 0} · ${source.pagination_complete === true ? "كاملة" : source.pagination_complete === false ? "ناقصة" : "غير محدد"}</b></span><span>ملاحظات مسجلة<b>${Number(source.errors || 0).toLocaleString("en-US-u-nu-latn")}</b></span><span title="إعلانات وصلت من المصدر / أمكن قراءتها">وصلت / قُرئت<b>${source.records_received ?? 0} / ${source.records_parsed ?? 0}</b></span><span title="ضمن نطاق الأحساء / خارج النطاق">ضمن النطاق / خارجه<b>${source.ahsa_records ?? 0} / ${source.rejected_records ?? 0}</b></span><span>مواقع تحتاج مراجعة<b>${source.location_review_count ?? 0}</b></span><span>جديدة / معدّلة / دون تغيير<b>${source.new_records ?? 0} / ${source.updated_records ?? 0} / ${source.unchanged_records ?? 0}</b></span></div></details></details>${source.sync_supported ? `<div class="source-card-actions" data-perm="sources_manage"><button class="button button-quiet" data-sync="${safe(source.key)}">مزامنة الآن</button><button class="button button-quiet" data-interval="${safe(source.key)}" data-current-interval="${source.interval}">تعديل الجدول</button><button class="toggle ${source.enabled ? "on" : ""}" title="${source.enabled ? "المصدر مفعّل" : "المصدر متوقف"}" aria-label="تفعيل أو إيقاف المصدر" data-toggle="${safe(source.key)}" data-enabled="${source.enabled}"></button></div>` : `<p class="source-coverage">${safe(source.enabled ? "لا يمكن تحديث هذا المصدر آليًا حاليًا." : "مصدر مرجعي فقط؛ لا ينشر فرصًا مفصلة يمكن جمعها.")}</p>`}</article>`).join("");
     document.querySelectorAll("[data-source-opportunities]").forEach(panel => { panel.addEventListener("toggle", () => { if (panel.open && !sourceOpportunityCache.has(panel.dataset.sourceOpportunities)) loadSourceOpportunities(panel.dataset.sourceOpportunities, panel); }); panel.querySelector(".source-opportunity-more").onclick = () => loadSourceOpportunities(panel.dataset.sourceOpportunities, panel, false); });
     document.querySelectorAll("[data-sync]").forEach(button => button.onclick = () => syncOne(button.dataset.sync, button));
     document.querySelectorAll("[data-toggle]").forEach(button => button.onclick = () => toggleSource(button));
@@ -1023,8 +1055,7 @@ async function loadSources(healthOnly = false) {
 }
 
 async function loadJobs() {
-  try { const jobs = await api("/api/admin/jobs"); $("emptyJobs").classList.toggle("show", !jobs.length); const names = Object.fromEntries(state.sources.map(source => [source.id, source.name]));
-    $("jobRows").innerHTML = jobs.map(job => { const elapsed = job.finished_at && job.started_at ? Math.max(0, Math.round((Date.parse(job.finished_at) - Date.parse(job.started_at)) / 1000)) : null; const elapsedText = job.job_state === "ABANDONED" ? "المدة غير متاحة" : elapsed === null ? "جارية" : elapsed < 60 ? `${elapsed} ث` : `${Math.floor(elapsed / 60)} د ${elapsed % 60} ث`; const outcome = job.job_state === "ABANDONED" ? "ABANDONED" : job.status; const stateLabel = ahdaLabel("job_status", outcome); const note = outcome === "SUCCESS" && !job.error ? "—" : ahdaLabel("job_message", outcome); return `<tr><td>${safe(names[job.source_id] || "مصدر")}</td><td>${date(job.started_at)}</td><td>${job.finished_at ? `${date(job.finished_at)}<small>${safe(elapsedText)}</small>` : "—"}</td><td><span class="tag ${job.status !== "SUCCESS" ? "pending" : ""}" title="${safe(ahdaLabel("trigger_type", job.trigger_type))}">${safe(stateLabel)}</span></td><td>${Number(job.attempt_number || 1).toLocaleString("en-US-u-nu-latn")}</td><td>${Number(job.pages_scanned || 0).toLocaleString("en-US-u-nu-latn")}</td><td>${Number(job.raw_count || 0).toLocaleString("en-US-u-nu-latn")}</td><td>${Number(job.ahsa_count || 0).toLocaleString("en-US-u-nu-latn")}</td><td>${Number(job.new_count || 0).toLocaleString("en-US-u-nu-latn")}</td><td>${Number(job.update_count || 0).toLocaleString("en-US-u-nu-latn")}</td><td>${safe(note)}</td></tr>`; }).join("");
+  try { const jobs = await api("/api/admin/jobs"); $("emptyJobs").classList.toggle("show", !jobs.length);     $("jobRows").innerHTML = jobs.map(job => { const elapsed = job.finished_at && job.started_at ? Math.max(0, Math.round((Date.parse(job.finished_at) - Date.parse(job.started_at)) / 1000)) : null; const elapsedText = job.job_state === "ABANDONED" ? "المدة غير متاحة" : elapsed === null ? "جارية" : elapsed < 60 ? `${elapsed} ث` : `${Math.floor(elapsed / 60)} د ${elapsed % 60} ث`; const outcome = job.job_state === "ABANDONED" ? "ABANDONED" : job.status; const stateLabel = ahdaLabel("job_status", outcome); const note = outcome === "SUCCESS" && !job.error ? "—" : ahdaLabel("job_message", outcome); return `<tr><td>${safe(job.source_label || "مصدر غير معروف")}</td><td>${date(job.started_at)}</td><td>${job.finished_at ? `${date(job.finished_at)}<small>${safe(elapsedText)}</small>` : "—"}</td><td><span class="tag ${job.status !== "SUCCESS" ? "pending" : ""}" title="${safe(ahdaLabel("trigger_type", job.trigger_type))}">${safe(stateLabel)}</span></td><td>${Number(job.attempt_number || 1).toLocaleString("en-US-u-nu-latn")}</td><td>${Number(job.pages_scanned || 0).toLocaleString("en-US-u-nu-latn")}</td><td>${Number(job.raw_count || 0).toLocaleString("en-US-u-nu-latn")}</td><td>${Number(job.ahsa_count || 0).toLocaleString("en-US-u-nu-latn")}</td><td>${Number(job.new_count || 0).toLocaleString("en-US-u-nu-latn")}</td><td>${Number(job.update_count || 0).toLocaleString("en-US-u-nu-latn")}</td><td>${safe(note)}</td></tr>`; }).join("");
   } catch (error) { toast(error.message); }
 }
 
@@ -1291,7 +1322,7 @@ async function loadAdmin() {
     const dqFailures = [...(dq.failed_gates || []), ...(dq.warning_gates || [])];
     $("dqFailureDetails").innerHTML = dqFailures.length ? `<details><summary>تفاصيل الحالات (${dqFailures.length.toLocaleString("en-US-u-nu-latn")})</summary>${dqFailures.map(gate => `<div class="dq-failure ${gate.status === "FAIL" ? "is-fail" : "is-warning"}"><b>${safe(gate.gate_key)}</b><span>${safe(gate.domain)} · ${safe(gate.status)}</span><small>${safe(gate.message || "")}</small>${gate.sample_ids?.length ? `<small>معرّفات: ${safe(gate.sample_ids.join("، "))}</small>` : ""}</div>`).join("")}</details>` : '<p class="dq-clear">لا توجد إخفاقات أو تحذيرات في آخر تشغيل.</p>';
     $("scheduleList").innerHTML = (schedules.sources || []).map(item => `<div class="schedule-row"><b>${safe(state.sources.find(source => source.key === item.source_key)?.name || item.source_key)}</b><span>${item.enabled ? "مفعّل" : "متوقف"}</span><span>كل ${Number(item.interval_minutes).toLocaleString("en-US-u-nu-latn")} دقيقة</span><span>آخر تشغيل: ${date(item.last_run)}</span><span>الحالة: ${safe(statusLabel(item.health))}</span></div>`).join("") || '<div class="loading">لا توجد جداول مصادر.</div>';
-    $("userList").innerHTML = users.map(user => `<div class="user-row"><b>${safe(user.display_name)}</b><span>${safe(user.email)}</span><span>${roleLabel(user.role)} · ${user.is_active ? "نشط" : "معطّل"}</span>${user.kind === "investor" ? `<a class="button button-quiet" href="?view=investors&tab=database">عرض في صفحة المستثمرين</a><button class="button button-quiet" data-investor-active="${user.id}" data-next-active="${!user.is_active}">${user.is_active ? "تعطيل الحساب" : "تفعيل الحساب"}</button>` : user.is_active && user.id !== state.user?.id ? `<button class="button button-quiet" data-disable-user="${user.id}">تعطيل الحساب</button>` : "<small>الحساب الحالي</small>"}</div>`).join("") || '<div class="loading">لا يوجد مستخدمون.</div>';
+    $("userList").innerHTML = users.map(user => `<div class="user-row"><b>${safe(user.display_name)}</b><span>${safe(user.email)}</span><span>${roleLabel(user.role, window.roleLabels?.[user.role])} · ${user.is_active ? "نشط" : "معطّل"}</span>${user.kind === "investor" ? `<a class="button button-quiet" href="?view=investors&tab=database">عرض في صفحة المستثمرين</a><button class="button button-quiet" data-investor-active="${user.id}" data-next-active="${!user.is_active}">${user.is_active ? "تعطيل الحساب" : "تفعيل الحساب"}</button>` : user.is_active && user.id !== state.user?.id ? `<button class="button button-quiet" data-disable-user="${user.id}">تعطيل الحساب</button>` : "<small>الحساب الحالي</small>"}</div>`).join("") || '<div class="loading">لا يوجد مستخدمون.</div>';
     document.querySelectorAll("[data-investor-active]").forEach(button => button.onclick = async () => { const active = button.dataset.nextActive === "true"; if (!await appConfirm(active ? "سيُفعّل هذا الحساب الاستثماري. هل تريد المتابعة؟" : "سيُعطّل هذا الحساب الاستثماري وتُنهى جلساته. هل تريد المتابعة؟")) return; try { await api(`/api/admin/investors/${button.dataset.investorActive}/status`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ active }) }); toast(active ? "تم تفعيل الحساب" : "تم تعطيل الحساب"); loadAdmin(); } catch (error) { toast(error.message); } });
     document.querySelectorAll("[data-disable-user]").forEach(button => button.onclick = async () => { if (!await appConfirm("سيُعطّل هذا الحساب وتُنهى جلساته الحالية. هل تريد المتابعة؟")) return; try { await api(`/api/admin/users/${button.dataset.disableUser}/disable?confirm=true`, { method: "POST" }); toast("تم تعطيل الحساب"); loadAdmin(); } catch (error) { toast(error.message); } });
   } catch (error) { toast(error.message); }
@@ -1553,11 +1584,11 @@ async function loadLastUpdate() {
 }
 async function initialize() {
   initializePilotControls();
-  try { const response = await fetch("/api/auth/me", { credentials: "same-origin" }); if (response.ok) state.user = (await response.json()).user; } catch {}
+  await loadCurrentUser();
   setUserLabel(); applyRoleVisibility();
   if (window.initAlertSound) window.initAlertSound();
   loadLastUpdate();
-  if (state.user?.role === "admin") api("/api/admin/alerts/summary").then(summary => { $("alertCount").textContent = Number(summary.open_high_critical || 0).toLocaleString("en-US-u-nu-latn"); }).catch(() => {});
+  if (hasPerm("alerts_business")) api("/api/admin/alerts/summary").then(summary => { $("alertCount").textContent = Number(summary.open_high_critical || 0).toLocaleString("en-US-u-nu-latn"); }).catch(() => {});
   ["syncAll", "syncAll2", "syncAll3", "firstSync"].forEach(id => { if ($(id)) $(id).onclick = syncAll; });
   const initialView = new URLSearchParams(location.search).get("view");
   if (initialView === "executive") history.replaceState(null, "", `${location.pathname}?view=overview`);

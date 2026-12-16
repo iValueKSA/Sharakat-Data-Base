@@ -162,14 +162,14 @@ def test_every_download_link_in_the_page_is_marked_staff_only():
     export_anchors = [tag for tag in _anchors(html) if re.search(r'href="/api/export|download', tag)]
     assert export_anchors, "the page should still have its export controls for staff"
     for tag in export_anchors:
-        assert re.search(r'data-role="admin(,analyst)?"', tag), tag
+        assert re.search(r'data-perm="[a-z_,]+"', tag), tag
 
 
 def test_overview_export_block_and_stale_source_banner_are_staff_only():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
-    assert re.search(r'<p class="overview-export" data-role="admin,analyst">', html)
-    assert re.search(r'id="staleSourceNote" data-role="admin,analyst"', html)
-    assert re.search(r'<a class="kpi-tile" href="\?view=sources" data-role="admin,analyst">', html)
+    assert re.search(r'<p class="overview-export" data-perm="export_executive_pdf,export_excel">', html)
+    assert re.search(r'id="staleSourceNote" data-perm="view_overview"', html)
+    assert re.search(r'<a class="kpi-tile" href="\?view=sources" data-perm="sources_view">', html)
 
 
 def test_the_visitor_call_to_action_is_registration_gated_and_visitor_only():
@@ -195,7 +195,7 @@ def test_visitors_never_request_the_source_list_or_the_staff_summary():
 
 def test_analysis_tab_is_limited_to_staff_in_the_tab_table():
     app_js = (STATIC / "app.js").read_text(encoding="utf-8")
-    assert '"opportunities/analysis": ["admin", "analyst"]' in app_js
+    assert '"opportunities/analysis": ["view_opportunities"]' in app_js
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     tab = re.search(r'<button[^>]*data-tab-name="analysis"[^>]*>', html).group(0)
-    assert 'data-role="admin,analyst"' in tab
+    assert 'data-perm="view_opportunities"' in tab

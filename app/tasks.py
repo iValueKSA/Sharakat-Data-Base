@@ -490,3 +490,25 @@ def check_deadlines():
             db.add(AlertEvent(fingerprint=fingerprint,event_type="DEADLINE_APPROACHING",severity="HIGH" if days==1 else "WARNING" if days<=3 else "INFO",source_id=source.id if source else None,payload=payload,status="OPEN",created_at=now()));created+=1
         db.commit()
     return {"created":created,"thresholds":sorted(thresholds)}
+
+
+@celery_app.task(name="app.tasks.run_weekly_link_check", acks_late=True)
+def run_weekly_link_check():
+    """Weekly link check on the live server, then the same stored update as `check_opportunity_links.py --apply`.
+    Runs only when LINK_CHECK_SCHEDULE_ENABLED=true (default false), never in DEV mode, and never during a sync."""
+    from .link_status import SyncRunning, apply_results, collect_targets, ensure_no_sync_running, run_checks
+    if not flag_enabled("LINK_CHECK_SCHEDULE_ENABLED"):
+        return {"status": "DISABLED", "reason": "LINK_CHECK_SCHEDULE_ENABLED is not true"}
+    if os.getenv("SHARAKAT_WORKER_DISABLED") == "dev-mode":
+        return {"status": "DISABLED", "reason": "DEV mode never runs the link check"}
+    with SessionLocal() as db:
+        try:
+            ensure_no_sync_running(db)
+        except SyncRunning as exc:
+            return {"status": "REFUSED", "reason": str(exc)}
+        items = collect_targets(db)
+    results = run_checks(items)
+    with SessionLocal() as db:
+        summary = apply_results(db, results, run_mode="scheduled")
+        db.commit()
+    return {"status": "DONE", "checked": len(items), **summary}

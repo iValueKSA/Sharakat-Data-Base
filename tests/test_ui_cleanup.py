@@ -14,7 +14,7 @@ INDEX = (STATIC / "index.html").read_text(encoding="utf-8")
 
 def test_public_detail_shows_location_and_original_link_only_and_technical_block_is_admin_only():
     # The technical section is rendered only for the admin; the public block carries no publication/change-log text.
-    assert "const admin = state.user?.role === \"admin\";" in APP_JS
+    assert 'const admin = hasPerm("view_opportunities");' in APP_JS
     assert "${admin ? technical : publicBlock}" in APP_JS
     public_block = APP_JS[APP_JS.index("const publicBlock"):APP_JS.index("const technical")]
     assert "فتح الإعلان الأصلي" in public_block and "الموقع:" in public_block
@@ -23,9 +23,9 @@ def test_public_detail_shows_location_and_original_link_only_and_technical_block
 
 
 def test_explanatory_analysis_sentences_are_admin_only_in_the_page():
-    # Every analysis-page <p> explanation sits behind data-role="admin"; the map attribution is behind an ⓘ popover.
+    # Every analysis-page <p> explanation sits behind a permission gate (data-perm); the map attribution is behind an ⓘ popover.
     analysis = INDEX[INDEX.index('id="view-data-dashboard"'):]
-    admin_paragraphs = re.findall(r'<p[^>]*data-role="admin"[^>]*>', analysis)
+    admin_paragraphs = re.findall(r'<p[^>]*data-perm="[a-z_,]+"[^>]*>', analysis)
     assert len(admin_paragraphs) >= 3
     info = re.search(r'<details[^>]*id="rdMapInfo"[^>]*>', analysis)
     assert info and "hidden" not in info.group(0)
@@ -33,10 +33,9 @@ def test_explanatory_analysis_sentences_are_admin_only_in_the_page():
 
 
 def test_admin_only_detail_block_uses_body_user_role_not_data_role():
-    # Regression: body[data-role] made the generic [data-role] gate hide the whole page.
-    assert 'document.body.dataset.userRole' in APP_JS
+    # The detail block is gated by data_geo_detail, not by a role name in the page body.
     assert 'document.body.dataset.role' not in APP_JS
-    assert 'document.body.dataset.userRole === "admin"' in DASH_JS
+    assert 'hasPerm("data_geo_detail")' in DASH_JS and "dataset.userRole" not in DASH_JS
 
 
 # --- filter auto-select bug ------------------------------------------------

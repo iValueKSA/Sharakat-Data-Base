@@ -64,12 +64,12 @@ def test_branded_workbook_preserves_dataset_and_excel_analysis_features():
     assert main.sheet_view.rightToLeft is True
     assert metadata.sheet_view.rightToLeft is True
     assert main.freeze_panes == "A7"
-    assert main.auto_filter.ref == "A6:AF7"
-    assert main.max_column == 32
+    assert main.auto_filter.ref == "A6:AG7"
+    assert main.max_column == 33
     assert main["E1"].value == "تقرير الفرص الاستثمارية في الأحساء"
     assert main["A6"].value == HEADERS[0]
     assert main["X6"].value == HEADERS[23]
-    assert main["AF6"].value == HEADERS[-1]
+    assert main["AG6"].value == HEADERS[-1]
     assert main["A7"].value == long_title
     assert main["A7"].alignment.wrap_text is True
     assert main["E1"].font.name == "Ahda Text"
@@ -125,8 +125,8 @@ def test_zero_result_export_is_valid_and_has_explanatory_message():
     main = reopened["الفرص الاستثمارية"]
     metadata = reopened["معلومات التقرير"]
 
-    assert main.max_column == 32
-    assert main.auto_filter.ref == "A6:AF6"
+    assert main.max_column == 33
+    assert main.auto_filter.ref == "A6:AG6"
     assert main.freeze_panes == "A7"
     assert main["A7"].value == "لا توجد فرص مطابقة لعوامل التصفية المحددة."
     assert metadata["B8"].value == 0
@@ -211,7 +211,7 @@ def test_write_only_workbook_matches_reference_workbook_contract(tmp_path):
     assert _workbook_contract(optimized) == _workbook_contract(reference)
     main = optimized["الفرص الاستثمارية"]
     metadata = optimized["معلومات التقرير"]
-    assert [main.cell(6, column).value for column in range(1, 33)] == HEADERS
+    assert [main.cell(6, column).value for column in range(1, 34)] == HEADERS
     assert main["Y7"].hyperlink.target == "https://official.example/opportunities/1"
     assert metadata["B8"].value == 2
     assert metadata["B11"].value == "الفرص المطابقة للمرشحات المحددة"
@@ -227,8 +227,8 @@ def test_write_only_workbook_preserves_empty_and_formula_safety(tmp_path):
         datetime(2026, 10, 13, 15, 45, tzinfo=timezone.utc))
     empty = load_workbook(path, data_only=False)
     sheet = empty["الفرص الاستثمارية"]
-    assert sheet.max_column == 32
-    assert sheet.auto_filter.ref == "A6:AF6"
+    assert sheet.max_column == 33
+    assert sheet.auto_filter.ref == "A6:AG6"
     assert sheet.freeze_panes == "A7"
     assert sheet["A7"].value == "لا توجد فرص مطابقة لعوامل التصفية المحددة."
     assert empty["معلومات التقرير"]["B8"].value == 0

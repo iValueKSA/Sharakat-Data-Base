@@ -11,7 +11,8 @@ from typing import Callable, Iterable
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from .source_links import export_link_text, resolve_preferred_source_link
+from .source_links import export_link_text, public_source_links, resolve_preferred_source_link
+from .authority_sector import authority_label_for
 
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
@@ -47,18 +48,19 @@ HEADERS = [
     "المدينة", "الحي / الموقع", "المواقع التفصيلية", "مرحلة المشروع",
     "نموذج الاستثمار", "المساحة (م²)", "القيمة الاستثمارية", "العملة", "مدة العقد",
     "تاريخ النشر", "آخر موعد للتقديم", "الحالة", "الرقم المرجعي الرسمي", "معرّفات المصدر التقنية",
-    "المصدر الرئيسي", "عدد المصادر", "المصادر", "رابط الفرصة", "نوع الأصل أو الموقع",
+    "المصدر الرئيسي", "عدد المصادر", "المصادر", "رابط الفرصة", "سعر الكراسة (ريال)", "نوع الأصل أو الموقع",
     "الدولة", "المنطقة", "المحافظة", "المدينة / الموقع", "الحي", "حالة الموقع الجغرافي",
 ]
 
-MAIN_WIDTHS = [42, 27, 20, 24, 22, 22, 22, 16, 24, 36, 20, 22, 17, 20, 12, 16, 16, 19, 17, 23, 34, 26, 14, 30, 34, 24, 24, 22, 20, 24, 24, 25]
-TEXT_COLUMNS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 18, 19, 20, 21, 23, 24, 25, 26, 27, 28, 29, 30, 31}
+MAIN_WIDTHS = [42, 27, 20, 24, 22, 22, 22, 16, 24, 36, 20, 22, 17, 20, 12, 16, 16, 19, 17, 23, 34, 26, 14, 30, 34, 24, 24, 18, 22, 20, 24, 24, 25]
+TEXT_COLUMNS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 18, 19, 20, 21, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32}
 DATE_COLUMNS = {16, 17}
 NUMBER_FORMATS = {
     12: '#,##0.## "م²"',
     13: '#,##0.##',
     15: '#,##0.## "سنة"',
     22: "0",
+    25: "#,##0.##",
 }
 LOGO_PATH = Path(__file__).parent / "static" / "brand" / "ahda-logo-primary-excel.png"
 
@@ -272,7 +274,7 @@ def build_opportunities_workbook(
         sheet.row_dimensions[row_index].height = 34
 
     last_row = max(6, 6 + len(records))
-    sheet.auto_filter.ref = f"A6:AF{last_row}"
+    sheet.auto_filter.ref = f"A6:AG{last_row}"
     sheet.print_area = f"A1:X{last_row}"
     if not records:
         sheet["A7"] = "لا توجد فرص مطابقة لعوامل التصفية المحددة."
@@ -303,6 +305,58 @@ def build_opportunities_workbook(
 from .furas_duration import display_duration  # D1: months for Furas investments, "غير واضح المدة" for rentals
 
 
+# Shared export rules. Each one is the same expression the opportunities list (app/main.py opp_json) uses, so an export
+# cell equals the list value. The XLSX and the CSV both call these; tests/test_export_matches_list.py pins them.
+def export_city(opportunity, geography) -> str:
+    """List rule: the geography display location, else the locality/governorate when confirmed, else "غير محدد"."""
+    geography = geography or {}
+    if geography.get("display_location"):
+        return geography["display_location"]
+    if geography.get("confirmed"):
+        return geography.get("locality") or geography.get("governorate") or "غير محدد"
+    return "غير محدد"
+
+
+def export_sector(opportunity) -> str:
+    """List rule: the authority sector label (not the raw source sector).
+
+    Objects that are not attached to a session (test doubles) have no stored authority sector, so they take the same
+    fallback authority_label_for uses when nothing is stored."""
+    prefetched = getattr(opportunity, "_export_authority_sector", None)
+    if prefetched is not None:  # the export batch loaded the stored value with its other per-row facts
+        return prefetched
+    from sqlalchemy import inspect as sa_inspect
+    state = sa_inspect(opportunity, raiseerr=False)
+    if state is None or state.session is None:
+        from .standardization import canonical_value
+        return canonical_value("sector", opportunity.sector)
+    return authority_label_for(opportunity)
+
+
+def export_sub_activity(opportunity, canonicalize) -> str | None:
+    value = getattr(opportunity, "sub_activity", None)
+    return canonicalize("sub_activity", value) if value else None
+
+
+def export_subsector(opportunity, canonicalize) -> str | None:
+    return canonicalize("subsector", opportunity.subsector) if opportunity.subsector else None
+
+
+def export_booklet_price(payload):
+    """List rule: the verified booklet amount in SAR when the source states one (a number); otherwise the list's label:
+    "مجانية" (free), "بمقابل" (paid, no amount stated), "لا تتطلب كراسة", or "غير محدد" (missing)."""
+    if payload is None:
+        from .booklet_price import public_price_for
+        payload = public_price_for(None)
+    return payload["amount"] if payload.get("amount") is not None else payload["label"]
+
+
+def export_sources(opportunity, not_found_ids=frozenset()) -> str:
+    """List rule: source names in the public link order (most recent record first within each source)."""
+    return " | ".join(record.source.source_name_ar for record, _link in public_source_links(opportunity.source_records, not_found_ids)
+                      if record.source is not None)
+
+
 def _opportunity_export_values(opportunity, source_fact_summary, spreadsheet_safe, canonicalize, geography_for, include_source_ids=True, not_found_ids=frozenset()):
     details = source_fact_summary(opportunity)
     geography = geography_for(opportunity) or {}
@@ -310,12 +364,12 @@ def _opportunity_export_values(opportunity, source_fact_summary, spreadsheet_saf
     values = [
         opportunity.title_ar,
         canonicalize("owner", opportunity.opportunity_owner),
-        canonicalize("sector", opportunity.sector),
+        export_sector(opportunity),
         canonicalize("activity", getattr(opportunity, "activity", None)),
-        canonicalize("sub_activity", getattr(opportunity, "sub_activity", None)),
-        opportunity.subsector,
+        export_sub_activity(opportunity, canonicalize),
+        export_subsector(opportunity, canonicalize),
         canonicalize("opportunity_type", opportunity.opportunity_type),
-        canonicalize("location", opportunity.city) if confirmed_location else ("قيد المراجعة" if geography.get("review_required") else "غير محدد"),
+        export_city(opportunity, geography),
         opportunity.location_description if confirmed_location else None,
         details["locations"],
         details["stages"],
@@ -337,8 +391,9 @@ def _opportunity_export_values(opportunity, source_fact_summary, spreadsheet_saf
         ) if include_source_ids else None),
         canonicalize("publication_platform", opportunity.primary_publication_platform),
         len(opportunity.source_records),
-        " | ".join(record.source.source_name_ar for record in opportunity.source_records),
+        export_sources(opportunity, not_found_ids),
         export_link_text(resolve_preferred_source_link(opportunity.source_records, not_found_ids)) or "",
+        export_booklet_price(getattr(opportunity, "_export_booklet_price", None)),
         " | ".join(sorted({item.asset_type.label_ar for item in getattr(opportunity, "asset_facility_type_assignments", []) if item.asset_type and item.asset_type.active}, key=lambda value: (value,))) or "غير محدد",
         geography.get("country"), geography.get("region"), geography.get("governorate"),
         geography.get("display_location") or geography.get("locality") or geography.get("governorate") or "غير محدد",
@@ -435,7 +490,7 @@ def _build_opportunities_workbook_write_only(
     last_row = max(6, 6 + opportunity_count)
     # WriteOnlyWorksheet does not retain a cell grid; set its dimension before
     # the first append so it is serialized for read-only workbook consumers.
-    sheet.calculate_dimension = lambda: f"A1:AF{max(7,last_row)}"
+    sheet.calculate_dimension = lambda: f"A1:AG{max(7,last_row)}"
     sheet.sheet_view.rightToLeft = True
     sheet.sheet_view.showGridLines = False
     sheet.sheet_properties.tabColor = BRAND["depth"]
@@ -527,7 +582,7 @@ def _build_opportunities_workbook_write_only(
         sheet.row_dimensions[row_index].height = 34
         sheet.append(cells)
 
-    sheet.auto_filter.ref = f"A6:AF{last_row}"
+    sheet.auto_filter.ref = f"A6:AG{last_row}"
     sheet.print_area = f"A1:X{last_row if opportunity_count else 7}"
     if opportunity_count:
         for formula, fill, font_color in STATUS_RULES:

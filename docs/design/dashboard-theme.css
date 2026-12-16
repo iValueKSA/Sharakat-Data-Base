@@ -1,0 +1,114 @@
+/*
+ * Sharakat / رصد dashboard theme: standalone tokens.
+ * Every value below is copied from the platform code (see docs/design/dashboard-theme.md, section 2 and 9 for sources).
+ * Use in any HTML page without the platform. Load the font yourself if you want Ahda Text; otherwise the fallbacks apply.
+ * Values with no source in the code are NOT defined here; the brief lists them as "not defined".
+ */
+:root {
+  color-scheme: dark;
+
+  /* Typography (ui-theme.css and the Ahda Text font stack in styles.css) */
+  --font-family: "Ahda Text", Tahoma, Arial, sans-serif;
+  --font-weight-regular: 400;
+  --font-weight-bold: 700;
+  --fs-caption: 14px;   /* badges, captions, footnotes: the smallest size used on the platform body text */
+  --fs-label: 16px;     /* labels and secondary text */
+  --fs-body: 16px;      /* body and table text */
+  --fs-card: 18px;      /* card titles */
+  --fs-lead: 20px;
+  --fs-title: 24px;     /* section titles */
+  --fs-nav: 17px;       /* sidebar menu */
+  --fs-display: 32px;   /* page title */
+  --fs-kpi: 40px;       /* KPI numbers */
+  --lh-body: 1.6;
+
+  /* Surfaces: each step up is lighter. Page is near-black with a navy tint. */
+  --ui-bg: #0f1224;        /* page */
+  --ui-sidebar: #0b0d1c;   /* sidebar, recessed below the page */
+  --ui-card: #171a30;      /* card */
+  --ui-raised: #1e2238;    /* raised card, KPI tile, input */
+  --ui-hover: #262a44;     /* hover */
+  --ui-bg-rgb: 15, 18, 36; /* = --ui-bg, for translucent overlays */
+  --ui-line: rgba(148, 163, 184, .16);  /* borders and dividers */
+
+  /* Text */
+  --ui-text: #f8fafc;      /* primary */
+  --ui-muted: #c5cddb;     /* secondary */
+  --ui-dim: #aeb7c8;       /* muted / tertiary */
+  --ui-indigo-text: #a5b4fc; /* small links and card kickers */
+  --ui-nav-text: #bdc5d3;  /* inactive nav item */
+
+  /* Accent and gold */
+  --brand-gold: #D4B07A;   /* the brand gold (brand-tokens.css). Use for gold borders and overview numbers */
+  --ahda-gold: var(--brand-gold);
+  --ui-amber: #fbbf24;     /* UI accent: KPI numbers, warnings, nav badges, eyebrow dot */
+  --gold-cta-from: #fbbf24;  /* .button-gold gradient, 120deg */
+  --gold-cta-to: #d99c20;
+  --gold-cta-ink: #211808;   /* text on the gold CTA */
+  --brand-depth: #124E5C;    /* brand Depth (brand-tokens.css), used on .button-dark */
+  --ui-indigo: #818cf8;
+  --ui-cyan: #22d3ee;      /* info; focus ring; nav icons */
+  --ui-emerald: #34d399;   /* success */
+  --ui-fuchsia: #e879f9;   /* critical */
+  --ahda-red-rice: #fda4af; /* danger text (rose-300) */
+  --danger-tint: rgba(248, 113, 113, .12); /* danger background */
+  --critical-tint: rgba(232, 121, 249, .1);
+  --sea-tint: rgba(34, 211, 238, .11);
+  --green-tint: rgba(52, 211, 153, .11);
+  --gold-tint: rgba(251, 191, 36, .12);
+  --depth-tint: rgba(129, 140, 248, .11);
+
+  /* Opportunity types (brand-tokens.css). One colour per type, used everywhere */
+  --type-investment: #4A9FD8;
+  --type-temporary-rental: #E3C98A;
+  --type-missing: #8A94A6;
+
+  /* Sector accent (brand-tokens.css). Sector tiles and sector bars only; never a type colour */
+  --sector-accent: #378aa4;
+
+  /* Categorical chart palette, in order (app.js VO_SLICE_COLORS). Max six slices per donut */
+  --chart-1: #d8ad4a;
+  --chart-2: #378aa4;
+  --chart-3: #6c8ff0;
+  --chart-4: #b58ae0;
+  --chart-5: #5fb58b;
+  --chart-6: #94a3b8;
+
+  /* Radius, shadow, focus */
+  --radius-card: 18px;       /* panel and bento cards (--radius-card) */
+  --radius-card-inner: 16px; /* overview cards and KPI tiles */
+  --radius-control: 11px;
+  --shadow-card: 0 18px 48px rgba(0, 0, 0, .22);
+  --shadow-float: 0 28px 80px rgba(0, 0, 0, .46);
+  --focus-ring: 2px solid var(--ui-cyan); /* offset 3px */
+}
+
+html, body { background: var(--ui-bg); color: var(--ui-text); font-family: var(--font-family); font-size: var(--fs-body); line-height: var(--lh-body); }
+body { direction: rtl; text-align: start; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: var(--focus-ring); outline-offset: 3px; }
+
+/* Card: the usual pattern */
+.dash-card { background: var(--ui-card); border: 1px solid var(--ui-line); border-radius: var(--radius-card-inner); padding: 18px; min-width: 0; box-shadow: var(--shadow-card); }
+.dash-kpi { display: flex; gap: 12px; align-items: center; background: var(--ui-raised); border: 1px solid var(--ui-line); border-radius: var(--radius-card-inner); padding: 16px; min-width: 0; }
+.dash-kpi .num { display: block; font-size: var(--fs-kpi); line-height: 1.1; color: #fff; font-weight: 700; font-variant-numeric: tabular-nums; }
+.dash-kpi .label { font-size: var(--fs-caption); color: var(--ui-muted); }
+
+/* Bar track: RTL, fill anchored to the right (the start edge), grows left (bar-helper.js rule) */
+.dash-bar-track { display: flex; justify-content: flex-start; align-items: center; height: 12px; background: rgba(148, 163, 184, .14); border-radius: 6px; overflow: hidden; direction: rtl; }
+.dash-bar-fill { display: block; flex: 0 0 auto; height: 100%; min-width: 4px; max-width: 100%; background: var(--ui-amber); border-radius: 6px; }
+
+/* Grid, same steps as the platform overview (ui-theme.css, max-width 900px rule):
+   KPI row: 4 columns above 900px, 2 columns at 900px and below (also at 375px).
+   Charts: 3 columns above 900px (a chart may span 2), 1 column at 900px and below. */
+.dash-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.dash-charts { display: grid; grid-template-columns: 1fr; gap: 16px; }
+@media (min-width: 901px) {
+  .dash-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .dash-charts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dash-span-2 { grid-column: span 2; }
+}
+
+/* Motion: no animation unless the user has not asked for less */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}

@@ -9,7 +9,7 @@ from sqlalchemy import select, func, or_, and_, delete, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 import httpx
-from .adapters import ADAPTERS, FurasAdapter, InvestSaudiAdapter, PARSER_VERSION, LOCATION_ACCEPTANCE_THRESHOLD, normalized_record, SourceBlocked, normalize_sector
+from .adapters import challenge_guard_hooks, ADAPTERS, FurasAdapter, InvestSaudiAdapter, PARSER_VERSION, LOCATION_ACCEPTANCE_THRESHOLD, normalized_record, SourceBlocked, normalize_sector
 from .database import SessionLocal
 logger = logging.getLogger("sharakat.service")
 
@@ -374,6 +374,7 @@ DEFAULT_SOURCES=[
  {"source_key":"rcu-investment-opportunities","source_name_ar":"فرص الهيئة الملكية لمحافظة العلا","organization_name":"الهيئة الملكية لمحافظة العلا","base_url":"https://eservices.rcu.gov.sa/","opportunities_url":"https://eservices.rcu.gov.sa/opportunities","source_type":"official_public_investment_opportunity_platform","priority":13,"polling_frequency_minutes":1440,"extraction_method":"Public JSON XHR POST; paginated investment-opportunities/list","notes":"كتالوج عام مستقل للهيئة الملكية لمحافظة العلا. تُحفظ السجلات الخام بهوية UUID الرسمية ومعرّف العرض، ولا يُستنتج المالك أو الموقع من الناشر وحده. الالتقاط الأولي لا ينشئ Masters تلقائياً، والإزالة من المصدر مؤجلة حتى تثبيت خط أساس مستقر."},
  {"source_key":"taadeen-mining-bids","source_name_ar":"منصة تعدين – مزايدات التعدين","organization_name":"منصة تعدين (ناشر الكتالوج العام)؛ الجهة المالكة/المرخصة تُترك غير محددة ما لم يذكرها سجل العطاء صراحة","base_url":"https://cms.taadeen.sa/","opportunities_url":"https://cms.taadeen.sa/en/mining-bids","source_type":"official_public_mining_bid_catalog","priority":14,"polling_frequency_minutes":1440,"extraction_method":"Public paginated HTML catalog plus public round and site/belt bid detail pages","notes":"يُحفظ كل عرض موقع/حزام كمصدر مستقل مع سياق الجولة والمراحل والوثائق. معرّف المصدر هو مسار صفحة التفاصيل الرسمي مع سياق الجولة. لا تُنشأ Masters تلقائياً؛ فحص الهوية ودورة الحياة منفصل. خطة الجولات الأولية التي لا تعرض سجلات تفصيلية لا تُحوّل إلى فرص مواقع."},
  {"source_key":"zatca-elan","source_name_ar":"هيئة الزكاة والضريبة والجمارك – منافسات وفرص استثمارية","organization_name":"هيئة الزكاة والضريبة والجمارك","base_url":"https://zatca.gov.sa/","opportunities_url":"https://zatca.gov.sa/ar/MediaCenter/Elan/Pages/default.aspx","source_type":"official","priority":3,"polling_frequency_minutes":1440,"extraction_method":"Headless Chrome render of the Elan list, then static announcement pages (Al-Ahsa items only); review before publish","notes":"ZATCA Elan investment leases. Al-Ahsa items only (Salwa, Al-Batha, Al-Ahsa and other places in the Al-Ahsa list). Kind: tender. New Masters wait for admin approval."},
+ {"source_key":"tbc-estithmar","source_name_ar":"شركة تطوير للمباني – فرص الاستثمار","organization_name":"شركة تطوير للمباني","base_url":"https://tbc.sa/","opportunities_url":"https://tbc.sa/Estithmar/buy.aspx","source_type":"official","priority":3,"polling_frequency_minutes":1440,"extraction_method":"Static ASP.NET listing page (one page of cards); Al-Ahsa cards only by city tag","notes":"TBC Estithmar: investment competitions for Ministry of Education assets. Al-Ahsa cards only. Owner is not stated on the listing; the booklet is an ASP.NET postback and is not read."},
  {"source_key":"umm-al-qura-watchlist","source_name_ar":"أم القرى – إعلانات المزايدات (قائمة الجهات)","organization_name":"جريدة أم القرى (جهات مختارة)","base_url":"https://www.uqn.gov.sa/","opportunities_url":"https://www.uqn.gov.sa/advertisements","source_type":"official","priority":3,"polling_frequency_minutes":1440,"extraction_method":"First listing page, then static notice pages; one opportunity per item row; review before publish","notes":"Umm Al-Qura advertisements of watchlist entities or Al-Ahsa mentions with an investment term (مزايدة، تأجير، استثمار). Kind: tender. New Masters wait for admin approval."},
  {"source_key":"health-cluster-alahsa","source_name_ar":"تجمع الأحساء الصحي (مزايدات)","organization_name":"تجمع الأحساء الصحي","base_url":"https://www.moh.gov.sa/","opportunities_url":"https://www.moh.gov.sa/","source_type":"official","priority":4,"polling_frequency_minutes":1440,"extraction_method":"Probe only","notes":"بحاجة لإعداد: probe only; the parser is configured after the first probe from Saudi Arabia.","coverage_status":"NEEDS_SETUP"},
  {"source_key":"ksau-hs-alahsa","source_name_ar":"جامعة الملك سعود بن عبدالعزيز للعلوم الصحية (الأحساء)","organization_name":"جامعة الملك سعود بن عبدالعزيز للعلوم الصحية","base_url":"https://ksau-hs.edu.sa/","opportunities_url":"https://ksau-hs.edu.sa/","source_type":"official","priority":4,"polling_frequency_minutes":1440,"extraction_method":"Probe only","notes":"بحاجة لإعداد: probe only.","coverage_status":"NEEDS_SETUP"},
@@ -387,7 +388,7 @@ DEFAULT_SOURCES=[
 locks: dict[str,asyncio.Lock]={}
 
 def seed_sources(db:Session):
-    coverage_defaults={"furas":"COMPLETE_PUBLIC_SOURCE","zatca-elan":"PUBLIC_COVERAGE_LIMITED","umm-al-qura-watchlist":"PUBLIC_COVERAGE_LIMITED","alahsa-opportunities":"COMPLETE_PUBLIC_SOURCE","ahda":"COMPLETE_FOR_DEFINED_SCOPE",
+    coverage_defaults={"furas":"COMPLETE_PUBLIC_SOURCE","zatca-elan":"PUBLIC_COVERAGE_LIMITED","tbc-estithmar":"PUBLIC_COVERAGE_LIMITED","umm-al-qura-watchlist":"PUBLIC_COVERAGE_LIMITED","alahsa-opportunities":"COMPLETE_PUBLIC_SOURCE","ahda":"COMPLETE_FOR_DEFINED_SCOPE",
         "invest-saudi":"COMPLETE_PUBLIC_SOURCE","kfu":"COMPLETE_FOR_DEFINED_SCOPE","modon":"PUBLIC_COVERAGE_LIMITED","ncp":"COMPLETE_FOR_DEFINED_SCOPE",
         "nhc":"PUBLIC_COVERAGE_LIMITED","pif":"PUBLIC_COVERAGE_LIMITED","mwan":"COMPLETE_FOR_DEFINED_SCOPE","waha-development":"PUBLIC_COVERAGE_LIMITED","rcjy-investment-opportunities":"COMPLETE_FOR_DEFINED_SCOPE","rcu-investment-opportunities":"COMPLETE_FOR_DEFINED_SCOPE","taadeen-mining-bids":"COMPLETE_FOR_DEFINED_SCOPE"}
     for item in DEFAULT_SOURCES:
@@ -750,6 +751,13 @@ def _safe_record(db,source,raw,counts,owner_alias_registry=None,allow_master_cre
             master_owner=alias.canonical_name_ar
     # 2026-12-08: the Master projection always carries the canonical spelling of the owner entity. The source record
     # keeps the raw value it was published with (raw.owner is never changed).
+    # Owner rule (2026-12-16): when the source states no owner, the owner is taken only from an explicit statement in
+    # the opportunity's own text (app/explicit_owner.py). A structured owner always wins; "تحت إشراف X" never counts.
+    if not master_owner:
+        from .explicit_owner import explicit_owner_from_texts
+        _raw_map=raw.raw if isinstance(raw.raw,dict) else {}
+        _found=explicit_owner_from_texts([raw.title,raw.description,_raw_map.get("raw_text"),_raw_map.get("extracted_description")])
+        if _found: master_owner=_found[0]
     master_owner=canonical_owner_name(master_owner) if master_owner else master_owner
     values=normalized_record(raw)
     # Canonical Master projection only. Keep RawOpportunity and SourceOpportunity
@@ -1346,7 +1354,7 @@ async def _sync_furas_checkpointed(db:Session,source:Source,job:SyncJob,counts:d
     try:
         from .tls import create_source_ssl_context
         async with httpx.AsyncClient(timeout=SOURCE_HTTP_TIMEOUT,verify=create_source_ssl_context("furas"),
-                follow_redirects=True,limits=httpx.Limits(max_connections=4)) as client:
+                follow_redirects=True,limits=httpx.Limits(max_connections=4),event_hooks=challenge_guard_hooks()) as client:
             if unusable_current_checkpoint:
                 raise StaleFurasCheckpoint("Current job checkpoint lacks a verifiable immutable membership snapshot")
             async def commit_batch(batch_records,checkpoint):
@@ -1671,7 +1679,7 @@ async def _sync_source_unlocked(source_key:str,queued_job_id:int|None=None,*,def
                         if provider_id:portal_cache[str(provider_id)]=item
                 adapter.portal_detail_cache=portal_cache
             from .tls import create_source_ssl_context
-            async with httpx.AsyncClient(timeout=timeout,verify=create_source_ssl_context(source_key),follow_redirects=True,limits=httpx.Limits(max_connections=4)) as client:
+            async with httpx.AsyncClient(timeout=timeout,verify=create_source_ssl_context(source_key),follow_redirects=True,limits=httpx.Limits(max_connections=4),event_hooks=challenge_guard_hooks()) as client:
                 records,pages=await adapter.fetch(client)
             ingestion_lock_acquired=acquire_sync_ingestion_lock(db)
             if source_key=="invest-saudi":

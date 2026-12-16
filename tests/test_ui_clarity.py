@@ -155,7 +155,7 @@ def test_csv_endpoint_is_staff_only_for_anonymous_callers(monkeypatch):
 
 
 def test_archive_toggle_is_admin_and_analyst_only():
-    assert re.search(r'<select[^>]*id="archiveFilter"[^>]*data-role="admin,analyst"', HTML)
+    assert re.search(r'<select[^>]*id="archiveFilter"[^>]*data-perm="view_opportunities"', HTML)
     assert 'id="dashArchive"' not in HTML                     # the analysis follows the list's toggle
     for option in ("الفرص المتاحة", "منتهية حديثاً (حتى 30 يوماً)", "الأرشيف (أكثر من 30 يوماً)"):
         assert HTML.count(option) >= 1, option
@@ -219,14 +219,15 @@ def test_only_four_pages_in_the_menu_plus_admin_pages():
 
 def test_role_gates_match_the_menu():
     review_nav = re.search(r'<button class="nav-item" data-view="review"[^>]*>', HTML).group(0)
-    assert 'data-role="admin,analyst"' in review_nav
+    assert 'data-perm="review_decide"' in review_nav
     # Analysts open إعدادات المنصة for the alert-sound section only (2026-12-10); the other admin panels are hidden.
-    assert 'PAGE_ROLES = { review: ["admin", "analyst"], alerts: ["admin"], admin: ["admin", "analyst"], investors: ["admin", "analyst"] }' in APP_JS
+    assert 'const PAGE_PERMS = { review: ["review_decide"], alerts: ["alerts_business", "alerts_technical"], admin: ADMIN_VIEW_PERMS, investors: INVESTOR_PERMS }' in APP_JS
     admin_nav = re.search(r'<button class="nav-item" data-view="admin"[^>]*>', HTML).group(0)
-    assert 'data-role="admin,analyst"' in admin_nav
-    assert 'TAB_ROLES = { "opportunities/analysis": ["admin", "analyst"], "sources/log": ["admin"], "investors/database": ["admin"], "investors/pending": ["admin"], "investors/questions": ["admin"], "investors/settings": ["admin"] }' in APP_JS
+    assert 'data-perm="view_overview,' in admin_nav
+    assert '"sources/log": ["sync_log_view"]' in APP_JS and '"investors/database": ["investors_personal"]' in APP_JS
+    assert '"investors/questions": ["investors_config"]' in APP_JS
     log_tab = re.search(r'<button[^>]*data-tab-name="log"[^>]*>', HTML).group(0)
-    assert 'data-role="admin"' in log_tab
+    assert 'data-perm="sync_log_view"' in log_tab
 
 
 def test_every_page_tab_has_a_matching_panel():

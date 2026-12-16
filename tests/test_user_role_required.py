@@ -33,8 +33,14 @@ def _user(**overrides):
     return User(**fields)
 
 
-def test_the_allowed_roles_are_exactly_the_three_staff_roles():
+def test_the_built_in_roles_are_unchanged():
     assert ALLOWED_USER_ROLES == ("admin", "analyst", "viewer")
+
+
+def test_a_matrix_role_key_is_accepted_at_the_model_level():
+    # Any lowercase key is a role; the permissions matrix decides which keys exist (app/permissions.py).
+    from app.models import require_user_role
+    assert require_user_role("general-director") == "general-director"
 
 
 @pytest.mark.parametrize("role", ["admin", "analyst", "viewer"])
@@ -59,7 +65,7 @@ def test_an_explicit_none_role_is_refused(session_factory):
         _user(role=None)
 
 
-@pytest.mark.parametrize("bad", ["", "superuser", "Admin", "investor", "anonymous"])
+@pytest.mark.parametrize("bad", ["", "Admin", "investor", "Bad Role", "x"])
 def test_an_invalid_role_is_refused_at_construction(bad):
     with pytest.raises(ValueError):
         _user(role=bad)
@@ -71,7 +77,7 @@ def test_an_invalid_role_is_refused_when_changed_later(session_factory):
     with session_factory() as db:
         user = db.scalar(select(User).where(User.email == "person@example.test"))
         with pytest.raises(ValueError):
-            user.role = "superuser"
+            user.role = "Bad Role"
 
 
 def test_a_row_written_without_a_role_cannot_reach_the_database(session_factory):

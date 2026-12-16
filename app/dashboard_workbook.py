@@ -181,7 +181,7 @@ def _support_sheet(ws, title, headers, rows, table_name, *, widths, header_row=3
 
 # ---------------------------------------------------------------- data
 def standard_export_rows():
-    """The 32 standard columns, from the same pipeline as GET /api/export.csv (contract unchanged)."""
+    """The standard export columns (as many as GET /api/export.csv), from the same pipeline."""
     from .main import export_csv  # imported here to avoid an import cycle with the API module
     response = export_csv()
 
@@ -222,8 +222,8 @@ def gather(db, *, today: date):
     official: dict[int, tuple[str, str]] = {}   # master id -> (official page url, official reference)
     if ids:
         from .source_links import UNAVAILABLE_CONFIRMED, preferred_official_record
-        from .document_collection.booklet_scope import active_not_found_ids
-        dead_ids = active_not_found_ids(db)
+        from .link_status import dead_record_ids
+        dead_ids = dead_record_ids(db)
         records_by_master: dict[int, list] = {}
         for record, source in db.execute(select(SourceOpportunity, Source).join(
                 Source, Source.id == SourceOpportunity.source_id).where(SourceOpportunity.master_opportunity_id.in_(ids))

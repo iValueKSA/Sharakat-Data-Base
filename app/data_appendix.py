@@ -161,7 +161,7 @@ def assemble(*, header, std_rows, masters, sources) -> bytes:
     defs = wb.create_sheet(SHEET_DEFS)
 
     cols = list(header) + [label for _key, label in EXTRA_COLUMNS]
-    _sheet(opp, "ملحق البيانات: الفرص المتاحة (الأعمدة القياسية الـ32 ثم أعمدة المنصة)", cols,
+    _sheet(opp, f"ملحق البيانات: الفرص المتاحة (الأعمدة القياسية الـ{len(header)} ثم أعمدة المنصة)", cols,
            _opportunity_rows(header, std_rows, masters, letters), "tblOpportunities", [26] * len(cols))
 
     _sheet(src, "المصادر الرسمية التي تخدم محافظة الأحساء", ["المصدر", "الجهة المشغّلة", "نوع المصدر", "الرابط الأساسي",
@@ -170,7 +170,7 @@ def assemble(*, header, std_rows, masters, sources) -> bytes:
     dict_rows = []
     for index, name in enumerate(header):
         values = [row[index] if index < len(row) else "" for row in std_rows]
-        dict_rows.append([get_column_letter(index + 1), name, "عمود من تصدير الفرص القياسي (32 عمودًا)", "نص",
+        dict_rows.append([get_column_letter(index + 1), name, f"عمود من تصدير الفرص القياسي ({len(header)} عمودًا)", "نص",
                           "تصدير الفرص القياسي", _coverage(values), "لم يتغير عقد التصدير"])
     for key, label in EXTRA_COLUMNS:
         definition, kind, sources_txt, note = DICTIONARY_NOTES[key]

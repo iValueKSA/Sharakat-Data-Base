@@ -140,8 +140,8 @@ def test_static_header_menu_and_teaser_wiring():
     assert 'id="visitorLoginItem"' in html and 'id="visitorRegisterItem"' in html and 'hidden><span>إنشاء حساب مستثمر' in html
     assert 'visitorRegisterItem.hidden = !state.enabled' in investor_js
     # Staff items stay staff-only in the visitor menu.
-    assert 'id="openChangePassword" data-role="admin,analyst,viewer"' in html
-    assert 'id="logoutButton" data-role="admin,analyst,viewer"' in html
+    assert 'id="openChangePassword" data-staff>' in html
+    assert 'id="logoutButton" data-staff>' in html
     assert "if (!state.user) { const visitorMenu" in app_js
     # Refresh is hidden for visitors, and the overview blocks are hidden from visitors and staff alike.
     assert 'body[data-user-role=""] #refreshBtn' in css and 'body[data-user-role=""] .overview-content' in css
@@ -150,8 +150,8 @@ def test_static_header_menu_and_teaser_wiring():
     assert '<button type="button" class="button button-gold" id="voTeaserCta" hidden>' in html
     # Empty "لماذا الأحساء؟" block stays hidden for visitors; the placeholder is staff-only.
     assert '<section class="vo-card-block vo-why" id="voWhy" aria-labelledby="voWhyTitle" hidden>' in html
-    assert 'placeholder="نص تعريفي بانتظار اعتماد الهيئة" data-role="admin"' in html
-    assert 'data-role="admin,analyst" hidden aria-labelledby="voWhyStaffTitle"' in html
+    assert 'placeholder="نص تعريفي بانتظار اعتماد الهيئة" data-perm="edit_why_text"' in html
+    assert 'data-perm="edit_why_text" hidden aria-labelledby="voWhyStaffTitle"' in html
 
 
 def test_sector_cards_open_the_filtered_list_and_keep_canonical_ids(world):

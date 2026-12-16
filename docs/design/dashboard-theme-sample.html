@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>نموذج لوحة المعلومات - رصد</title>
+<style>
+/* Self-contained sample of docs/design/dashboard-theme.md. No CDN, no external files.
+   Values are the platform's (see the brief). The sample numbers are illustrative, not platform data. */
+:root {
+  color-scheme: dark;
+  --font-family: "Ahda Text", Tahoma, Arial, sans-serif;
+  --fs-caption: 14px; --fs-label: 16px; --fs-body: 16px; --fs-card: 18px;
+  --fs-title: 24px; --fs-display: 32px; --fs-kpi: 40px; --lh-body: 1.6;
+  --ui-bg: #0f1224; --ui-sidebar: #0b0d1c; --ui-card: #171a30; --ui-raised: #1e2238; --ui-hover: #262a44;
+  --ui-line: rgba(148, 163, 184, .16);
+  --ui-text: #f8fafc; --ui-muted: #c5cddb; --ui-dim: #aeb7c8; --ui-indigo-text: #a5b4fc;
+  --brand-gold: #D4B07A; --ui-amber: #fbbf24; --ui-cyan: #22d3ee; --ui-emerald: #34d399; --ahda-red-rice: #fda4af;
+  --type-investment: #4A9FD8; --type-temporary-rental: #E3C98A; --type-missing: #8A94A6;
+  --radius-card: 16px; --radius-kpi: 16px;
+  --shadow-card: 0 18px 48px rgba(0, 0, 0, .22);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--ui-bg); color: var(--ui-text); font-family: var(--font-family); font-size: var(--fs-body); line-height: var(--lh-body); }
+body {
+  min-height: 100vh; padding: 24px;
+  background-image: radial-gradient(ellipse at 76% -8%, rgba(49, 46, 129, .18), transparent 39%), radial-gradient(ellipse at 8% 38%, rgba(8, 145, 178, .06), transparent 34%);
+}
+:focus-visible { outline: 2px solid var(--ui-cyan); outline-offset: 3px; }
+.wrap { max-width: 1200px; margin: 0 auto; }
+header { margin-bottom: 18px; }
+.kicker { color: var(--ui-amber); font-size: var(--fs-caption); font-weight: 700; }
+h1 { margin: 6px 0 4px; font-size: var(--fs-display); line-height: 1.3; color: #fff; }
+.sub { margin: 0; color: var(--ui-muted); font-size: var(--fs-label); }
+.note { margin: 6px 0 0; color: var(--ui-dim); font-size: var(--fs-caption); }
+
+/* KPI row */
+.kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 18px 0; }
+.kpi { background: var(--ui-raised); border: 1px solid var(--ui-line); border-radius: var(--radius-kpi); padding: 16px; min-width: 0; }
+.kpi .num { display: block; font-size: var(--fs-kpi); line-height: 1.1; color: #fff; font-weight: 700; font-variant-numeric: tabular-nums; }
+.kpi .label { font-size: var(--fs-caption); color: var(--ui-muted); }
+.kpi.gold .num { color: var(--brand-gold); }
+
+/* Chart grid */
+.charts { display: grid; grid-template-columns: 1fr; gap: 16px; }
+.card { background: var(--ui-card); border: 1px solid var(--ui-line); border-radius: var(--radius-card); padding: 18px; min-width: 0; box-shadow: var(--shadow-card); }
+.card h2 { margin: 0 0 4px; font-size: var(--fs-card); font-weight: 700; color: #fff; }
+.card .hint { margin: 0 0 14px; color: var(--ui-dim); font-size: var(--fs-caption); }
+
+/* Bar chart: RTL track, fill anchored to the right (start edge), grows left */
+.bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.bar-row { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 2fr) auto; gap: 10px; align-items: center; }
+.bar-name { font-size: var(--fs-label); color: var(--ui-text); overflow-wrap: anywhere; }
+.track { display: flex; justify-content: flex-start; align-items: center; height: 12px; background: rgba(148, 163, 184, .14); border-radius: 6px; overflow: hidden; direction: rtl; }
+.fill { display: block; flex: 0 0 auto; height: 100%; min-width: 4px; max-width: 100%; background: var(--ui-amber); border-radius: 6px; }
+.bar-value { font-size: var(--fs-label); color: #fff; min-width: 96px; text-align: left; direction: ltr; font-variant-numeric: tabular-nums; }
+
+/* Donut */
+.donut { display: grid; gap: 14px; justify-items: center; }
+.donut svg { width: 170px; height: 170px; }
+.donut-total { fill: #fff; font-size: var(--fs-title); font-weight: 700; text-anchor: middle; }
+.donut-caption { fill: var(--ui-muted); font-size: var(--fs-caption); text-anchor: middle; }
+.legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; width: 100%; }
+.legend li { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; font-size: var(--fs-label); }
+.legend i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+.legend small { color: var(--ui-muted); font-size: var(--fs-caption); }
+.legend b { font-variant-numeric: tabular-nums; }
+
+/* Table */
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: var(--fs-body); }
+th, td { text-align: right; padding: 10px 8px; border-bottom: 1px solid var(--ui-line); }
+th { color: var(--ui-muted); font-size: var(--fs-caption); font-weight: 700; }
+td.num, th.num { text-align: left; direction: ltr; font-variant-numeric: tabular-nums; }
+tr:hover td { background: var(--ui-hover); }
+.btn-gold { display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px; border: 0; border-radius: 11px; background: linear-gradient(120deg, #fbbf24, #d99c20); color: #211808; font: inherit; font-weight: 700; cursor: pointer; }
+
+@media (min-width: 901px) {
+  .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .charts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .span-2 { grid-column: span 2; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="kicker">نموذج تصميم</div>
+    <h1>لوحة فرص الاستثمار</h1>
+    <p class="sub">مثال على نظام الألوان والمسافات والرسوم البيانية للوحات رصد.</p>
+    <p class="note">أرقام توضيحية لعرض التصميم فقط، وليست بيانات المنصة.</p>
+  </header>
+
+  <section class="kpis" aria-label="المؤشرات الرئيسية">
+    <div class="kpi gold"><span class="num">1,284</span><span class="label">إجمالي الفرص</span></div>
+    <div class="kpi"><span class="num">512</span><span class="label">فرص استثمارية</span></div>
+    <div class="kpi"><span class="num">438</span><span class="label">تأجير مؤقت</span></div>
+    <div class="kpi"><span class="num">334</span><span class="label">نوع غير محدد</span></div>
+  </section>
+
+  <section class="charts">
+    <article class="card span-2" aria-labelledby="bars-title">
+      <h2 id="bars-title">الفرص حسب القطاع</h2>
+      <p class="hint">النسبة من أكبر قيمة في المجموعة. «أخرى» تأتي دائمًا في آخر الصف.</p>
+      <ul class="bars" id="bars"></ul>
+    </article>
+
+    <article class="card" aria-labelledby="donut-title">
+      <h2 id="donut-title">نوع الفرصة</h2>
+      <p class="hint">المجموع يساوي إجمالي الفرص في المؤشر الأول.</p>
+      <div class="donut">
+        <svg viewBox="0 0 200 200" role="img" aria-label="توزيع أنواع الفرص">
+          <g id="arcs" transform="rotate(-90 100 100)"></g>
+          <text class="donut-total" x="100" y="100">1,284</text>
+          <text class="donut-caption" x="100" y="122">إجمالي</text>
+        </svg>
+        <ul class="legend" id="legend"></ul>
+      </div>
+    </article>
+  </section>
+
+  <section class="card" style="margin-top:16px" aria-labelledby="table-title">
+    <h2 id="table-title">تفاصيل القطاعات</h2>
+    <p class="hint">نفس الأرقام في الرسم السابق.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>القطاع</th><th class="num">عدد الفرص</th><th class="num">النسبة</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <p style="margin:14px 0 0"><button class="btn-gold" type="button">تصدير</button></p>
+  </section>
+</div>
+
+<script>
+// Sample data. The categorical palette is the platform's VO_SLICE_COLORS order; the donut colours are the type tokens.
+const sectors = [
+  ["قطاع السياحة", 320], ["الزراعة", 260], ["الصناعة", 210], ["التجزئة", 180], ["الخدمات", 150], ["أخرى", 164]
+];
+const types = [
+  { name: "فرص استثمارية", value: 512, color: "#4A9FD8" },
+  { name: "تأجير مؤقت", value: 438, color: "#E3C98A" },
+  { name: "نوع غير محدد", value: 334, color: "#8A94A6" }
+];
+const total = 1284;
+const pct = (v, t) => (t > 0 ? Math.round((v / t) * 1000) / 10 : 0);
+const fmt = n => n.toLocaleString("en-US");   // Latin digits, as the platform formats numbers
+
+// Bars: width = value / max of the group (bar-helper.js rule). Right-anchored by the RTL track.
+const max = Math.max(...sectors.map(s => s[1]));
+document.getElementById("bars").innerHTML = sectors.map(([name, v]) => {
+  const w = Math.round(Math.min(100, (v / max) * 100) * 100) / 100;
+  return `<li class="bar-row"><span class="bar-name">${name}</span>
+    <span class="track" role="img" aria-label="${name}: ${fmt(v)}"><span class="fill" style="width:${w}%"></span></span>
+    <span class="bar-value">${fmt(v)} · ${pct(v, total)}%</span></li>`;
+}).join("");
+
+// Table: same numbers as the bars
+document.getElementById("rows").innerHTML = sectors.map(([name, v]) =>
+  `<tr><td>${name}</td><td class="num">${fmt(v)}</td><td class="num">${pct(v, total)}%</td></tr>`).join("") +
+  `<tr><td><b>المجموع</b></td><td class="num"><b>${fmt(sectors.reduce((a, s) => a + s[1], 0))}</b></td><td class="num">100%</td></tr>`;
+
+// Donut: stroke segments on a circle (r = 80, circumference ~ 502.65)
+const C = 2 * Math.PI * 80;
+let acc = 0;
+document.getElementById("arcs").innerHTML = types.map(t => {
+  const frac = t.value / total, dash = frac * C;
+  const seg = `<circle cx="100" cy="100" r="80" fill="none" stroke="${t.color}" stroke-width="26"
+    stroke-dasharray="${dash} ${C - dash}" stroke-dashoffset="${-acc * C}"><title>${t.name}: ${fmt(t.value)}</title></circle>`;
+  acc += frac;
+  return seg;
+}).join("");
+document.getElementById("legend").innerHTML = types.map(t =>
+  `<li><i style="background:${t.color}"></i><span>${t.name}</span><b class="num">${fmt(t.value)}</b><small>${pct(t.value, total)}%</small></li>`).join("");
+</script>
+</body>
+</html>

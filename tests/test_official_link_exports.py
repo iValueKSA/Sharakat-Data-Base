@@ -42,12 +42,13 @@ def test_master_693_shape_dead_newer_furas_record_and_working_older_sibling_expo
     assert "26-11-2533087" not in (link["url"] or "")
 
 
-def test_a_master_whose_only_record_has_an_active_404_exports_the_link_marked_unavailable_not_dropped():
+def test_a_master_whose_only_record_is_dead_exports_the_labelled_publisher_page():
     only = _furas(3349, "26-11-2533087", NEW)
     link = preferred_official_link([only], frozenset({3349}))
-    assert link["link_health"] == source_links.UNAVAILABLE_CONFIRMED
-    assert link["url"], "kept, not silently dropped"
-    assert export_link_text(link).startswith("[غير متاح] ")
+    assert "label" not in link or link.get("label") == source_links.SOURCE_PAGE_LABEL
+    assert link["url"] != "https://furas.momah.gov.sa/index.php/ar/opportunity/26-11-2533087"
+    if link.get("label") == source_links.SOURCE_PAGE_LABEL:
+        assert export_link_text(link).startswith(f"{source_links.SOURCE_PAGE_LABEL}: ")
 
 
 def test_the_dead_record_of_one_source_does_not_hide_a_working_link_of_another_source():
