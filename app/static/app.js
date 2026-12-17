@@ -119,10 +119,17 @@ function renderOpportunityDetail(item, documentsMarkup) {
   const shown = admin ? fields : fields.filter(([label]) => DETAIL_PUBLIC_LABELS.includes(label));
   const grid = `<div class="detail-grid">${shown.map(([label, value]) => `<div class="detail-field"><small>${label}</small><b>${safe(value === null || value === undefined || value === "" ? "غير منشور" : value)}</b></div>`).join("")}</div>`;
   const location = item.location || item.geography?.locality || item.geography?.governorate || "";
-  const official = (item.sources || []).find(source => source.url);
-  const publicBlock = `<div class="detail-sources detail-public"><h3>الموقع والإعلان</h3><p>الموقع: ${safe(location || "غير منشور")}</p>${official ? `<a class="button button-dark detail-official-link" href="${safe(official.url)}" target="_blank" rel="noreferrer">فتح الإعلان الأصلي ↗</a>` : ""}</div>`;
+  const linked = (item.sources || []).filter(source => source.url);   // the server lists the best source first
+  const [best, ...others] = linked;
+  const publicBlock = `<div class="detail-sources detail-public"><h3>الموقع والإعلان</h3><p>الموقع: ${safe(location || "غير منشور")}</p>${best ? sourceLinkMarkup(best, true) : ""}${others.length ? `<h4>مصادر أخرى</h4><ul class="detail-other-sources">${others.map(source => `<li>${sourceLinkMarkup(source, false)}</li>`).join("")}</ul>` : ""}</div>`;
   const technical = `<details class="detail-technical"><summary>تفاصيل تقنية</summary>${SOURCES_TECHNICAL(item)}${CHANGES_TECHNICAL(item)}</details>`;
   return `<div class="detail-head"><div class="eyebrow">${safe(item.canonical_id)}</div><h2 id="modalTitle">${safe(item.title)}</h2><p>الجهة المالكة: ${safe(item.owner || "غير محددة")} · الحالة الموحدة: ${safe(statusLabel(item.status))}</p>${relistCallout}</div>${grid}${documentsMarkup}${admin ? technical : publicBlock}`;
+}
+// One public source link (owner rule, 2026-12-17): the publisher's public name, then «رابط الفرصة» or «صفحة المصدر».
+// Opens in a new tab with rel="noopener"; internal fields are never shown here.
+function sourceLinkMarkup(source, primary) {
+  const name = source.publication_platform || source.name || "مصدر";
+  return `<a class="button ${primary ? "button-dark detail-official-link" : "button-quiet"}" href="${safe(source.url)}" target="_blank" rel="noopener noreferrer">${safe(name)} · ${safe(source.link_label || "رابط الفرصة")} ↗</a>`;
 }
 function GRID_FIELDS(item) {
   return [["القطاع حسب تصنيف الهيئة", item.sector], ["القطاع في المصدر", item.source_sector], ["النشاط", item.activity], ["النشاط الفرعي", item.sub_activity], ["نوع الفرصة", item.type], ["نموذج الاستثمار", item.investment_model], ["نوع الأصل أو الموقع", item.asset_facility_type || "غير محدد"], ["الدولة", item.geography?.country], ["المنطقة", item.geography?.region], ["المحافظة", item.geography?.governorate], ["المدينة / الموقع", item.geography?.locality || (item.geography?.confirmed ? item.geography?.governorate : item.geography?.status_ar)], ["الحي", item.geography?.district], ["حالة الموقع الجغرافي", item.geography?.status_ar], ["سبب المراجعة", item.geography?.reason], ["وصف الموقع", item.location], ["المساحة", item.area !== null && item.area !== undefined ? areaText(item) : null], ["القيمة الاستثمارية", item.investment_value !== null && item.investment_value !== undefined ? Number(item.investment_value).toLocaleString("en-US") + (item.currency ? " " + item.currency : "") : null], ["مدة العقد", item.duration_text || null], ["آخر موعد للتقديم", item.deadline || "غير محدد"], ["الرقم المرجعي", item.reference || item.canonical_id], ["مستوى ثقة الموقع", Math.round((item.confidence || 0) * 100) + "٪"], ["عدد المصادر", item.source_count]];
@@ -147,7 +154,7 @@ function sourceAnnouncementBase(source) {
     const note = source.link_health === "REDIRECTED_VALID" ? " (تم التحقق بعد إعادة التوجيه)"
       : source.link_health === "VALID" ? " (رابط متحقق)"
       : source.link_health === "UNVERIFIED" ? " (لم يُتحقق من الرابط بعد)" : "";
-    return `<a href="${safe(source.url)}" target="_blank" rel="noreferrer">${safe(source.publication_platform || source.name)} · فتح الإعلان الأصلي ↗</a>${note ? `<small class="source-location-evidence">${safe(note)}</small>` : ""}`;
+    return `<a href="${safe(source.url)}" target="_blank" rel="noopener noreferrer">${safe(source.publication_platform || source.name)} · ${safe(source.link_label || "رابط الفرصة")} ↗</a>${note ? `<small class="source-location-evidence">${safe(note)}</small>` : ""}`;
   }
   const message = source.link_health === "UNAVAILABLE_CONFIRMED"
     ? "الإعلان غير متاح حاليًا على المصدر"
@@ -345,6 +352,27 @@ function renderVoPriority(rows) {
   const sorted = rows.filter(row => row.count > 0).sort((a, b) => (unclassified(a) - unclassified(b)) || b.count - a.count || String(a.name).localeCompare(String(b.name), "ar"));
   $("voPriority").innerHTML = sorted.length ? voBars(sorted.map(row => ({ name: row.name || sectorLabel(row.canonical_id), count: row.count, key: row.canonical_id })), row => voSectorHref(row.key)) : '<p class="vo-empty">لا توجد فرص متاحة حاليًا.</p>';
 }
+// «الفرص حسب المدينة» (owner, 2026-12-17): the same town assignment as the map (heroMap.localities), the towns with
+// opportunities largest first, then «مواقع أخرى», then «غير محدد» last. Each bar opens the list filtered by the map ids.
+function renderVoTowns(stats, total) {
+  const box = $("voTownBars");
+  if (!box) return;
+  if (!stats || !total) { box.innerHTML = '<p class="vo-empty">لا توجد فرص متاحة حاليًا.</p>'; return; }
+  const OTHER = "مواقع أخرى";
+  const named = (stats.byName || []).filter(([, count]) => count > 0).map(([name, count]) => ({ name, count, ids: (stats.idsByName || {})[name] || [] }));
+  const towns = named.filter(row => row.name !== OTHER).sort((a, b) => b.count - a.count || (a.name < b.name ? -1 : 1));
+  const other = named.filter(row => row.name === OTHER);
+  const assigned = named.reduce((sum, row) => sum + row.count, 0);
+  const unassigned = Math.max(0, total - assigned);
+  const rows = [...towns, ...other, ...(unassigned > 0 ? [{ name: "غير محدد", count: unassigned, ids: [] }] : [])];
+  const max = Math.max(1, ...rows.map(row => row.count));
+  box.innerHTML = `<ul class="vo-bars vo-town-bars">${rows.map(row => {
+    const pct = (row.count / total * 100).toLocaleString("ar-SA-u-nu-latn", { maximumFractionDigits: 1 });
+    const body = `<span class="vo-bar-name">${safe(row.name)}</span><span class="vo-bar-track" aria-hidden="true"><span class="vo-bar-fill" style="width:${voBarWidth(row.count, max)}%"></span></span><b class="vo-bar-value">${voInt(row.count)} <small>(${pct}%)</small></b>`;
+    const href = row.ids.length && row.name !== "غير محدد" ? `?view=opportunities&tab=list&map_ids=${encodeURIComponent(row.ids.join(","))}` : "";
+    return `<li>${href ? `<a href="${safe(href)}" aria-label="${safe(row.name)}: ${voInt(row.count)} فرصة">${body}</a>` : `<span class="vo-bar-row">${body}</span>`}</li>`;
+  }).join("")}</ul><p class="vo-town-total">المجموع ${voInt(assigned + unassigned)} من ${voInt(total)} فرصة متاحة</p>`;
+}
 function renderVoClosing(items) {
   $("voClosingList").innerHTML = items.length ? items.map(item => `<button type="button" class="vo-card" data-detail="${safe(item.id)}"><span class="vo-card-sector">${safe(sectorLabel(item.sector))}</span><b class="vo-card-title">${safe(item.title)}</b><span class="vo-countdown">${item.days_left === null ? "" : `يتبقى ${voInt(item.days_left)} يومًا`}</span><small>${safe(item.deadline || "")}</small></button>`).join("") : '<p class="vo-empty">لا توجد مواعيد خلال 30 يومًا.</p>';
   bindDetailButtons();
@@ -357,9 +385,59 @@ function renderVoTeaser(items) {
   const lock = '<svg class="vo-lock-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
   $("voTeaser").innerHTML = items.map(item => `<article class="vo-tcard"><span class="vo-tsector">${safe(item.sector)}</span><b class="vo-tblur">${safe(item.title)}</b><span class="vo-tlock" role="img" aria-label="سجّل لتفاصيل الفرصة" title="سجّل لتفاصيل الفرصة">${lock}</span></article>`).join("");
 }
-function renderVoWhy(text) {
-  $("voWhy").hidden = !String(text || "").trim();
-  $("voWhyText").textContent = text || "";
+// The «لماذا الأحساء؟» hero (owner redesign, 2026-12-17). First on the page, hidden while the body is empty. The
+// KPIs are the overview's own numbers; the text is plain (textContent only). The title is not repeated in the body.
+const WHY_DEFAULT_TITLE = "الأحساء... واحة الفرص";
+const WHY_TILE_ICONS = [
+  '<svg viewBox="0 0 24 24" fill="none" stroke="#D4B07A" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.4l-5.3 2.7 1-5.8-4.2-4.1 5.9-.9z"/></svg>',
+  '<svg viewBox="0 0 24 24" fill="none" stroke="#D4B07A" stroke-width="1.8" stroke-linecap="round"><path d="M12 21V11"/><path d="M12 11c-4-1-6-4-6-7 3 0 5 2 6 4 1-2 3-4 6-4 0 3-2 6-6 7z"/></svg>',
+  '<svg viewBox="0 0 24 24" fill="none" stroke="#D4B07A" stroke-width="1.8"><path d="M12 21s-6-5.5-6-11a6 6 0 0 1 12 0c0 5.5-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/></svg>',
+  '<svg viewBox="0 0 24 24" fill="none" stroke="#D4B07A" stroke-width="1.8"><rect x="4" y="4" width="6" height="6" rx="1.2"/><rect x="14" y="4" width="6" height="6" rx="1.2"/><rect x="4" y="14" width="6" height="6" rx="1.2"/><rect x="14" y="14" width="6" height="6" rx="1.2"/></svg>',
+];
+// Title: the last words «واحة الفرص» are drawn in gold; the rest stays in the primary text colour.
+function renderWhyTitle(element, title) {
+  const text = String(title || WHY_DEFAULT_TITLE).trim();
+  const accent = "واحة الفرص";
+  element.textContent = "";
+  if (text.endsWith(accent) && text.length > accent.length) {
+    element.append(text.slice(0, -accent.length));
+    const span = document.createElement("span");
+    span.className = "why-hero-accent";
+    span.textContent = accent;
+    element.append(span);
+  } else element.textContent = text;
+}
+// Paragraphs: blank lines or line breaks split the saved text; a first line equal to the title is not repeated.
+function whyParagraphs(body, title) {
+  const lines = String(body || "").split(/\n\s*\n|\n/).map(line => line.trim()).filter(Boolean);
+  if (lines.length && lines[0] === String(title || "").trim()) lines.shift();
+  return lines;
+}
+function whyTileNode(label, index) {
+  const item = document.createElement("li");
+  item.className = "why-hero-tile";
+  const icon = document.createElement("span");
+  icon.className = "why-hero-tile-icon";
+  icon.setAttribute("aria-hidden", "true");
+  icon.innerHTML = WHY_TILE_ICONS[index] || "";
+  const text = document.createElement("span");
+  text.textContent = label;
+  item.append(icon, text);
+  return item;
+}
+function renderVoWhy(data) {
+  const body = String(data.why_text || "").trim();
+  $("whyHero").hidden = !body;
+  if (body) {
+    const title = data.why_title || WHY_DEFAULT_TITLE;
+    renderWhyTitle($("whyHeroTitle"), title);
+    $("whyHeroBody").replaceChildren(...whyParagraphs(body, title).map(text => { const p = document.createElement("p"); p.textContent = text; return p; }));
+    const tiles = (data.why_tiles || []).map((label, index) => [label, index]).filter(([label]) => String(label || "").trim());
+    $("whyHeroTiles").replaceChildren(...tiles.map(([label, index]) => whyTileNode(label, index)));
+    $("whyHeroTiles").hidden = !tiles.length;
+  }
+  $("whyKpiAvailable").textContent = voInt(data.available || 0);
+  $("whyKpiSources").textContent = voInt((data.sources || {}).official_total || 0);
 }
 async function loadVisitorOverview() {
   const data = await api("/api/visitor/overview");
@@ -370,7 +448,6 @@ async function loadVisitorOverview() {
   voCountUp($("voSources"), data.sources.official_total, voInt);
   voCountUp($("voClosing"), data.closing_30, voInt);
   renderVoPriority([...data.priority_sectors, ...data.other_sectors]);
-  $("voSectorShare").innerHTML = voDonut(data.sector_slices, { title: "حصة القطاعات", hrefFor: slice => (slice.key === "other" || slice.key.endsWith(":missing")) ? "" : voSectorHref(slice.key) });
   $("voSplit").innerHTML = voDonut(data.type_slices, { title: "نوع الفرصة", hrefFor: voTypeHref, colorFor: slice => TYPE_COLOR[slice.key] || "var(--type-missing)" });
   renderVoClosing(data.closing_soon);
   // The strip is hidden when more than half of the available opportunities would count as new (a fresh server).
@@ -380,18 +457,41 @@ async function loadVisitorOverview() {
   renderVoTeaser(data.teaser);
   renderMapTypeCounts(data);
   $("voTeaserCta").hidden = !data.registration_enabled;
-  renderVoWhy(data.why_text);
+  renderVoWhy(data);
 }
-// Staff only: the editor for the "لماذا الأحساء؟" text. The placeholder is shown in the field while the text is empty.
+// Staff only: the editor for the «لماذا الأحساء؟» text and its four tile labels (optional, hidden when empty).
 async function loadWhyEditor() {
   const data = await api("/api/visitor/overview");
   $("voWhyInput").value = data.why_text || "";
-  $("voWhyStaffNote").textContent = data.why_text ? "يظهر هذا النص للزوار أسفل القطاعات." : "لم يُحفظ نص بعد، ولن يظهر للزوار حتى يُحفظ.";
+  $("voWhyTitleInput").value = data.why_title || "";
+  const tiles = data.why_tiles || [];
+  [1, 2, 3, 4].forEach(n => { $(`voWhyTile${n}`).value = tiles[n - 1] || ""; });
+  renderWhyPreview();
+  $("voWhyStaffNote").textContent = data.why_text ? "يظهر هذا القسم للزوار أعلى الصفحة، قبل الخريطة." : "لم يُحفظ نص بعد، ولن يظهر للزوار حتى يُحفظ.";
 }
+// Live preview of the hero as a visitor sees it. Text is set with textContent only; nothing is rendered as markup.
+function renderWhyPreview() {
+  const box = $("voWhyPreview");
+  if (!box) return;
+  const body = $("voWhyInput").value.trim();
+  if (!body) { box.innerHTML = '<p class="vo-empty">لن يظهر القسم للزوار حتى يُكتب النص.</p>'; return; }
+  const title = $("voWhyTitleInput").value.trim() || WHY_DEFAULT_TITLE;
+  const heading = document.createElement("b");
+  heading.className = "why-preview-title";
+  renderWhyTitle(heading, title);
+  const paragraphs = whyParagraphs(body, title).map(text => { const p = document.createElement("p"); p.className = "why-preview-text"; p.textContent = text; return p; });
+  const labels = [1, 2, 3, 4].map(n => $(`voWhyTile${n}`).value.trim()).filter(Boolean);
+  const list = document.createElement("ul");
+  list.className = "why-preview-tiles";
+  labels.forEach(label => { const item = document.createElement("li"); item.textContent = label; list.append(item); });
+  box.replaceChildren(heading, ...paragraphs, ...(labels.length ? [list] : []));
+}
+["voWhyInput", "voWhyTitleInput", "voWhyTile1", "voWhyTile2", "voWhyTile3", "voWhyTile4"].forEach(id => $(id).addEventListener("input", renderWhyPreview));
 $("voWhySave").onclick = async () => {
   const status = $("voWhyStatus");
+  const tiles = [1, 2, 3, 4].map(n => $(`voWhyTile${n}`).value);
   try {
-    await api("/api/admin/visitor-why", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: $("voWhyInput").value }) });
+    await api("/api/admin/visitor-why", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: $("voWhyInput").value, title: $("voWhyTitleInput").value, tiles }) });
     status.textContent = "تم الحفظ."; await loadWhyEditor();
   } catch (error) { status.textContent = error.message; }
 };
@@ -712,12 +812,35 @@ async function renderOverviewMap() {
     if (!heroMap) heroMap = window.GeoMap.mount(mount, { variant: "hero", initialMode, arcAnchor: document.querySelector(".mh-head h1"), onReview: renderMapReview });
     await heroMap.ready;
     heroMap.setData(payload);
+    renderVoTowns(heroMap.localities(), Number((payload.counts || {}).total) || 0);
     const counts = payload.counts || {};
     $("mhUnmapped").textContent = `${ovNum(counts.unmapped || 0)} فرصة بدون موقع على الخريطة`;
     $("mhAttr").textContent = window.GeoMap.entity.alahsa.attribution;
   } catch (error) {
     mount.innerHTML = `<p class="ov-empty">تعذّر تحميل الخريطة الآن.</p>`;
   }
+}
+// Investor accounts (owner, 2026-12-17): disable/re-enable is immediate; a deletion request starts the existing 30-day
+// grace period, shows the scheduled date and can be cancelled before it. The routes need investors_approve (IT: 403).
+function investorControlsMarkup(user) {
+  if (user.status === "DELETION_REQUESTED") {
+    const when = user.scheduled_for ? formatDateLatin(user.scheduled_for) : "";
+    return `<span class="tag">مجدول للحذف${when ? " في " + safe(when) : ""}</span><button class="button button-quiet" data-investor-cancel-deletion="${user.id}">إلغاء طلب الحذف</button>`;
+  }
+  return `<button class="button button-quiet" data-investor-active="${user.id}" data-next-active="${!user.is_active}">${user.is_active ? "تعطيل الحساب" : "تفعيل الحساب"}</button><button class="button button-quiet" data-investor-delete="${user.id}">طلب حذف البيانات</button>`;
+}
+// Shows exactly what an erasure removes and what stays, then asks for confirmation.
+async function investorDeletionRequest(id) {
+  let preview;
+  try { preview = await api(`/api/admin/investors/${id}/deletion-preview`); } catch (error) { toast(error.message); return; }
+  const removed = preview.will_delete;
+  const message = `سيبدأ طلب حذف البيانات بفترة 30 يومًا، ثم يُحذف الحساب تلقائيًا.\n\nيُحذف: ${removed.personal_fields.join("، ")}، و${removed.questionnaire_answers} إجابة على الاستبيان، و${removed.sessions} جلسة، و${removed.email_tokens} رمز بريد.\n\nيبقى: ${preview.stays.join("، ")}.\n\nيمكن إلغاء الطلب قبل موعد الحذف.`;
+  if (!await appConfirm(message, { title: "طلب حذف بيانات المستثمر", confirmText: "بدء الطلب" })) return;
+  try { await api(`/api/admin/investors/${id}/deletion-request`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm: true }) }); toast("بدأ طلب الحذف وسيُنفَّذ في موعده"); loadAdmin(); } catch (error) { toast(error.message); }
+}
+async function investorDeletionCancel(id) {
+  if (!await appConfirm("سيُلغى طلب الحذف، ويعود الحساب إلى حالته المعتادة. هل تريد المتابعة؟")) return;
+  try { await api(`/api/admin/investors/${id}/deletion-cancel`, { method: "POST" }); toast("أُلغي طلب الحذف"); loadAdmin(); } catch (error) { toast(error.message); }
 }
 // Admin-only: stored points outside the governorate boundary. Their data is never changed here.
 function renderMapReview(items) {
@@ -997,6 +1120,7 @@ async function loadOpportunities() {
             ${field("deadline", item.kind === "open" && !item.deadline ? "الموعد" : "آخر موعد", safe(item.deadline || item.deadline_label || "الموعد غير محدد"))}
             <div class="opportunity-field" data-column="status"><span>الحالة</span><b><span class="tag opportunity-status${statusTone}">${safe(status)}</span></b></div>
             <div class="opportunity-field" data-column="sources"><span>المصادر</span><b><span class="source-pill">${Number(item.source_count || 0).toLocaleString("en-US-u-nu-latn")} مصادر</span></b></div>
+            ${(() => { const first = (item.sources || []).find(source => source.url); return first ? `<div class="opportunity-field" data-column="source_link"><span>الجهة الناشرة</span><b><a href="${safe(first.url)}" target="_blank" rel="noopener noreferrer">${safe(first.publication_platform || first.name || "مصدر")} · ${safe(first.link_label || "رابط الفرصة")} ↗</a></b></div>` : ""; })()}
           </div>
         </div>
         <div class="opportunity-card-action" data-column="action"><button type="button" class="row-action" data-detail="${safe(item.id)}" aria-label="عرض تفاصيل: ${title}">عرض التفاصيل <span aria-hidden="true">↗</span></button></div>
@@ -1322,9 +1446,20 @@ async function loadAdmin() {
     const dqFailures = [...(dq.failed_gates || []), ...(dq.warning_gates || [])];
     $("dqFailureDetails").innerHTML = dqFailures.length ? `<details><summary>تفاصيل الحالات (${dqFailures.length.toLocaleString("en-US-u-nu-latn")})</summary>${dqFailures.map(gate => `<div class="dq-failure ${gate.status === "FAIL" ? "is-fail" : "is-warning"}"><b>${safe(gate.gate_key)}</b><span>${safe(gate.domain)} · ${safe(gate.status)}</span><small>${safe(gate.message || "")}</small>${gate.sample_ids?.length ? `<small>معرّفات: ${safe(gate.sample_ids.join("، "))}</small>` : ""}</div>`).join("")}</details>` : '<p class="dq-clear">لا توجد إخفاقات أو تحذيرات في آخر تشغيل.</p>';
     $("scheduleList").innerHTML = (schedules.sources || []).map(item => `<div class="schedule-row"><b>${safe(state.sources.find(source => source.key === item.source_key)?.name || item.source_key)}</b><span>${item.enabled ? "مفعّل" : "متوقف"}</span><span>كل ${Number(item.interval_minutes).toLocaleString("en-US-u-nu-latn")} دقيقة</span><span>آخر تشغيل: ${date(item.last_run)}</span><span>الحالة: ${safe(statusLabel(item.health))}</span></div>`).join("") || '<div class="loading">لا توجد جداول مصادر.</div>';
-    $("userList").innerHTML = users.map(user => `<div class="user-row"><b>${safe(user.display_name)}</b><span>${safe(user.email)}</span><span>${roleLabel(user.role, window.roleLabels?.[user.role])} · ${user.is_active ? "نشط" : "معطّل"}</span>${user.kind === "investor" ? `<a class="button button-quiet" href="?view=investors&tab=database">عرض في صفحة المستثمرين</a><button class="button button-quiet" data-investor-active="${user.id}" data-next-active="${!user.is_active}">${user.is_active ? "تعطيل الحساب" : "تفعيل الحساب"}</button>` : user.is_active && user.id !== state.user?.id ? `<button class="button button-quiet" data-disable-user="${user.id}">تعطيل الحساب</button>` : "<small>الحساب الحالي</small>"}</div>`).join("") || '<div class="loading">لا يوجد مستخدمون.</div>';
+    $("userList").innerHTML = users.map(user => `<div class="user-row"><b>${safe(user.display_name)}</b><span>${safe(user.email)}</span><span>${roleLabel(user.role, window.roleLabels?.[user.role])} · ${user.is_active ? "نشط" : "معطّل"}</span>${user.kind === "investor" ? `<a class="button button-quiet" href="?view=investors&tab=database">عرض في صفحة المستثمرين</a>${hasPerm("investors_approve") && user.status !== "DELETED" ? investorControlsMarkup(user) : ""}` : user.id === state.user?.id ? "<small>الحساب الحالي</small>" : `${user.is_active ? `<button class="button button-quiet" data-disable-user="${user.id}">تعطيل الحساب</button>` : `<button class="button button-quiet" data-enable-user="${user.id}">إعادة التفعيل</button>`}<button class="button button-quiet" data-delete-user="${user.id}" data-email="${safe(user.email)}">حذف نهائي</button>`}</div>`).join("") || '<div class="loading">لا يوجد مستخدمون.</div>';
+    document.querySelectorAll("[data-investor-delete]").forEach(button => button.onclick = () => investorDeletionRequest(button.dataset.investorDelete));
+    document.querySelectorAll("[data-investor-cancel-deletion]").forEach(button => button.onclick = () => investorDeletionCancel(button.dataset.investorCancelDeletion));
     document.querySelectorAll("[data-investor-active]").forEach(button => button.onclick = async () => { const active = button.dataset.nextActive === "true"; if (!await appConfirm(active ? "سيُفعّل هذا الحساب الاستثماري. هل تريد المتابعة؟" : "سيُعطّل هذا الحساب الاستثماري وتُنهى جلساته. هل تريد المتابعة؟")) return; try { await api(`/api/admin/investors/${button.dataset.investorActive}/status`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ active }) }); toast(active ? "تم تفعيل الحساب" : "تم تعطيل الحساب"); loadAdmin(); } catch (error) { toast(error.message); } });
-    document.querySelectorAll("[data-disable-user]").forEach(button => button.onclick = async () => { if (!await appConfirm("سيُعطّل هذا الحساب وتُنهى جلساته الحالية. هل تريد المتابعة؟")) return; try { await api(`/api/admin/users/${button.dataset.disableUser}/disable?confirm=true`, { method: "POST" }); toast("تم تعطيل الحساب"); loadAdmin(); } catch (error) { toast(error.message); } });
+    document.querySelectorAll("[data-disable-user]").forEach(button => button.onclick = async () => { if (!await appConfirm("سيُعطّل هذا الحساب وتُنهى جلساته الحالية. يبقى في القائمة معطّلًا، ويمكن إعادة تفعيله. هل تريد المتابعة؟")) return; try { await api(`/api/admin/users/${button.dataset.disableUser}/disable?confirm=true`, { method: "POST" }); toast("تم تعطيل الحساب"); loadAdmin(); } catch (error) { toast(error.message); } });
+    document.querySelectorAll("[data-enable-user]").forEach(button => button.onclick = async () => { if (!await appConfirm("سيُعاد تفعيل هذا الحساب وتستطيع الدخول من جديد. هل تريد المتابعة؟")) return; try { await api(`/api/admin/users/${button.dataset.enableUser}/enable?confirm=true`, { method: "POST" }); toast("تمت إعادة تفعيل الحساب"); loadAdmin(); } catch (error) { toast(error.message); } });
+    document.querySelectorAll("[data-delete-user]").forEach(button => button.onclick = async () => {
+      const id = button.dataset.deleteUser, email = button.dataset.email || "";
+      if (!await appConfirm(`سيُحذف هذا الحساب نهائيًا (${email}): ينتهي كل دخول له، وتُزال بياناته الشخصية. لا يمكن التراجع عن الحذف. تبقى سجلات ما قام به من إجراءات ومراجعات، تظهر باسم «مستخدم محذوف».`, { title: "حذف نهائي للحساب", confirmText: "متابعة" })) return;
+      const typed = await appPrompt(`للتأكيد، اكتب البريد الإلكتروني للحساب: ${email}`, "", { title: "تأكيد الحذف النهائي", label: "البريد الإلكتروني", confirmText: "حذف نهائي" });
+      if (typed === null) return;
+      if (typed.trim().toLowerCase() !== email.toLowerCase()) { toast("البريد المكتوب لا يطابق الحساب، ولم يُحذف شيء."); return; }
+      try { await api(`/api/admin/users/${id}/delete`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm_email: typed.trim() }) }); toast("تم الحذف النهائي للحساب"); loadAdmin(); } catch (error) { toast(error.message); }
+    });
   } catch (error) { toast(error.message); }
 }
 

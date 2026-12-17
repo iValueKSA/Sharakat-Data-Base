@@ -694,6 +694,38 @@ def admin_status(investor_id: int, payload: StatusPayload, x_admin_token: str | 
         return {"id": account.id, "status": account.status, "is_active": account.is_active}
 
 
+@router.get("/api/admin/investors/{investor_id}/deletion-preview")
+def admin_deletion_preview(investor_id: int, x_admin_token: str | None = Header(default=None)):
+    """What a deletion will remove, before the admin confirms (investors_approve; IT never reaches this)."""
+    _admin(x_admin_token)
+    with _m().SessionLocal() as db:
+        account = db.get(InvestorAccount, investor_id)
+        if account is None: raise HTTPException(404, "المستثمر غير موجود.")
+        return accounts.deletion_preview(db, account)
+
+
+@router.post("/api/admin/investors/{investor_id}/deletion-request")
+def admin_deletion_request(investor_id: int, payload: ConfirmPayload, x_admin_token: str | None = Header(default=None)):
+    identity = _admin(x_admin_token)
+    if not payload.confirm: raise HTTPException(422, "يجب تأكيد طلب حذف البيانات.")
+    with _m().SessionLocal() as db:
+        account = db.get(InvestorAccount, investor_id)
+        if account is None: raise HTTPException(404, "المستثمر غير موجود.")
+        if account.status in ("DELETED", "DELETION_REQUESTED"): raise HTTPException(409, "طلب الحذف مُسجَّل بالفعل أو الحساب محذوف.")
+        due = accounts.request_deletion(db, account, actor_user_id=(identity or {}).get("id")).due_at
+        return {"ok": True, "status": "DELETION_REQUESTED", "scheduled_for": _iso(due)}
+
+
+@router.post("/api/admin/investors/{investor_id}/deletion-cancel")
+def admin_deletion_cancel(investor_id: int, x_admin_token: str | None = Header(default=None)):
+    identity = _admin(x_admin_token)
+    with _m().SessionLocal() as db:
+        account = db.get(InvestorAccount, investor_id)
+        if account is None: raise HTTPException(404, "المستثمر غير موجود.")
+        accounts.cancel_deletion(db, account, (identity or {}).get("id"))
+        return {"ok": True, "status": account.status, "is_active": account.is_active}
+
+
 @router.post("/api/admin/investors/{investor_id}/role")
 def admin_investor_role(investor_id: int, payload: RolePayload, x_admin_token: str | None = Header(default=None)):
     _admin(x_admin_token)

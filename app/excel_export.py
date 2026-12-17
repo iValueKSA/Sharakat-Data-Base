@@ -11,7 +11,7 @@ from typing import Callable, Iterable
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from .source_links import export_link_text, public_source_links, resolve_preferred_source_link
+from .source_links import best_first, export_link_text, link_target, public_source_links, resolve_preferred_source_link
 from .authority_sector import authority_label_for
 
 from openpyxl import Workbook
@@ -268,8 +268,9 @@ def build_opportunities_workbook(
                 cell.font = DATA_TITLE_FONT
             if column in {1, 2, 4, 8, 9, 23, 24, 25}:
                 cell.alignment = WRAPPED_TEXT_ALIGNMENT
-            if column == 25 and _is_web_url(raw_value):
-                cell.hyperlink = raw_value.strip()
+            target = link_target(raw_value) if column == 25 else None
+            if target:
+                cell.hyperlink = target
                 cell.font = HYPERLINK_FONT
         sheet.row_dimensions[row_index].height = 34
 
@@ -353,7 +354,7 @@ def export_booklet_price(payload):
 
 def export_sources(opportunity, not_found_ids=frozenset()) -> str:
     """List rule: source names in the public link order (most recent record first within each source)."""
-    return " | ".join(record.source.source_name_ar for record, _link in public_source_links(opportunity.source_records, not_found_ids)
+    return " | ".join(record.source.source_name_ar for record, _link in best_first(public_source_links(opportunity.source_records, not_found_ids))
                       if record.source is not None)
 
 
@@ -575,8 +576,8 @@ def _build_opportunities_workbook_write_only(
             hyperlink = None
             if column == 1:
                 style = (DATA_TITLE_FONT, *style[1:])
-            if column == 25 and _is_web_url(raw_value):
-                hyperlink = raw_value.strip()
+            if column == 25 and link_target(raw_value):
+                hyperlink = link_target(raw_value)
                 style = (HYPERLINK_FONT, *style[1:])
             cells.append(_write_only_cell(sheet, value, style, alignment, number_format, hyperlink))
         sheet.row_dimensions[row_index].height = 34

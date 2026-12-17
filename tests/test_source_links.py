@@ -80,9 +80,10 @@ def test_generic_invest_saudi_listing_page_is_not_exposed_as_original_opportunit
         raw_data_json={"qualified_location": False}, source_opportunity_id="investsaudi:generic-1",
         source_reference_number=None, official_source_id_original=None)
     resolution = resolve_source_link(record, source)
+    # Invest Saudi links come only from the API title (owner rule, 2026-12-17): no title, so no opportunity link.
+    # The listing page is shown only as the labelled «صفحة المصدر» fallback (see tests/test_invest_saudi_search_links.py).
     assert resolution["url"] is None
-    assert resolution["link_health"] == "GENERIC_SOURCE_PAGE"
-    assert resolution["historical_url"] == source.opportunities_url
+    assert resolution["link_health"] == "MISSING"
 
 
 def test_each_source_link_is_resolved_independently_for_a_multi_source_master():

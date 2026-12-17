@@ -155,9 +155,13 @@ def collect_targets(db, *, source_key: str | None = None, limit: int | None = No
     titles = {m.id: m.title_ar for m in masters}
     records = db.scalars(select(SourceOpportunity).where(SourceOpportunity.master_opportunity_id.in_(list(titles)))
                          .options(selectinload(SourceOpportunity.source)).order_by(SourceOpportunity.id)).all()
+    from .source_links import is_internal_url
     items = []
     for record in records:
         if source_key and record.source.source_key != source_key:
+            continue
+        # A CMS/API address is INTERNAL: never requested and never shown (owner rule, 2026-12-17).
+        if is_internal_url(record.source_url):
             continue
         items.append({"master_id": record.master_opportunity_id, "title": (titles.get(record.master_opportunity_id) or "")[:120],
                       "source_key": record.source.source_key, "source_record_id": record.id,

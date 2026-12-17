@@ -31,6 +31,16 @@
   const BEACON_BEAM_PX = 190;           // the vertical light beam above the beacon
   const BEACON_HALF_PX = 84;            // half width of the beacon hit area (plateau and label)
   const GOLD = "#D4B07A";
+  // Major cities that get a fan line: the 13 regional capitals plus Jeddah. Al-Ahsa has its own beacon and gets none.
+  const MAJOR_CITY_IDS = ["riyadh", "jeddah", "makkah", "madinah", "dammam", "buraidah", "hail", "tabuk", "sakaka", "arar", "abha", "albaha", "jazan", "najran"];
+  const MAJOR_IDS = new Set(MAJOR_CITY_IDS);
+  const LABEL_PAD = 3;      // gap kept between a fan line and a label box
+  // Label offsets tried in turn: horizontal (from the dot) and vertical (from the dot's centre), in px.
+  const LABEL_GAPS = [{ x: 9, y: 10 }, { x: 22, y: 22 }, { x: 36, y: 36 }, { x: 56, y: 56 }, { x: 80, y: 80 }];
+  const LEADER_FROM_PX = 36;  // a label placed farther than this from its dot gets a thin leader line
+  const FAN_CLEAR_PX = 30;  // a fan line fades within this distance of another city
+  const FAN_RGB = "129,140,248";  // --ui-indigo (#818cf8): the theme accent, distinct from the region borders
+  const BORDER_RGB = "197,205,219"; // ui-muted (#c5cddb): region borders, thinner and dimmer
   // Locality names (display only, no data is changed). A tower is named from the source's own locality text when it
   // matches this fixed list; otherwise from the nearest town centre in GAZETTEER (within GAZETTEER_MAX_KM); otherwise
   // OTHER_LOCALITY. The source's location field is almost always the governorate itself, so the centres do most of the work.
@@ -438,22 +448,22 @@ const reducedMotion = () => !!(global.matchMedia && global.matchMedia("(prefers-
         // National view: thin glowing lines for the 13 administrative regions, under the outline.
       if (state.mode === "national" && state.regionRings) {
         const strokeRegions = (width, alpha) => {
-          ctx.strokeStyle = `rgba(47,240,226,${alpha})`; ctx.lineWidth = width;
+          ctx.strokeStyle = `rgba(${BORDER_RGB},${alpha})`; ctx.lineWidth = width;
           state.regionRings.forEach(ring => {
             ctx.beginPath();
             ring.forEach((p, i) => { const q = project(p.x, p.y, plateZ); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); });
             ctx.closePath(); ctx.stroke();
           });
         };
-        strokeRegions(3, 0.07);
-        strokeRegions(0.8, 0.42);
+        strokeRegions(2.4, 0.035);
+        strokeRegions(0.6, 0.24);
       }
       ctx.strokeStyle = PALETTE.goldSoft; ctx.lineWidth = 1.6;
         plane.rings.forEach(ring => { ctx.beginPath(); ring.forEach((p, i) => { const q = project(p.x, p.y, plateZ); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); ctx.stroke(); });
         ctx.restore();
       }
 
-      if (state.mode !== "alahsa" && national) { drawBeacon(project); drawPins(project); }
+      if (state.mode !== "alahsa" && national) { drawBeacon(project); }
     }
 
     function drawFrame(now) {
@@ -476,35 +486,11 @@ const reducedMotion = () => !!(global.matchMedia && global.matchMedia("(prefers-
       // Light arcs from the title to every cluster (hero only; they never leave the oasis).
       const anchor = config.arcAnchor && !narrowScreen() ? anchorPoint() : null;
       const tops = state.mode === "alahsa" ? state.clusters.map((c, index) => ({ c, index, p: project(c.x, c.y, kmForPx(pillarPx(c, t, index), sc)) })) : [];
-      // Fan lines exist only in the national view: from the anchor to every city pin (sourced coordinates from
-      // city-pins.json). Drilling into Al-Ahsa hides them completely; returning to the national view shows them again.
-      const fanPlane = state.mode === "national" ? (state.pins || []) : [];
-      const arcTo = fanPlane.map(p => project(p.x, p.y, 0));
-      if (anchor && arcTo.length) {
-        ctx.save();
-        // Thin teal lines with a soft halo: a wide faint stroke under a thin brighter one, drawn once per frame.
-        arcTo.forEach(p => {
-          const cx = (anchor.x + p.x) / 2, cy = Math.min(anchor.y, p.y) - 70;
-          ctx.beginPath(); ctx.moveTo(anchor.x, anchor.y); ctx.quadraticCurveTo(cx, cy, p.x, p.y);
-          ctx.strokeStyle = "rgba(47,240,226,0.07)"; ctx.lineWidth = 3; ctx.stroke();
-          ctx.strokeStyle = "rgba(47,240,226,0.34)"; ctx.lineWidth = 0.9; ctx.stroke();
-        });
-        // The glowing anchor point under the title.
-        const glow = ctx.createRadialGradient(anchor.x, anchor.y, 0, anchor.x, anchor.y, 9);
-        glow.addColorStop(0, "rgba(47,240,226,0.9)"); glow.addColorStop(1, "rgba(47,240,226,0)");
-        ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(anchor.x, anchor.y, 9, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = "#c9fff9"; ctx.beginPath(); ctx.arc(anchor.x, anchor.y, 1.8, 0, Math.PI * 2); ctx.fill();
-        ctx.restore();
-      }
-      if (anchor && !reduce && arcTo.length) {
-        ctx.save();
-        arcTo.forEach((p, i) => {
-          const u = ((t * 0.12) + i * 0.137) % 1, cx = (anchor.x + p.x) / 2, cy = Math.min(anchor.y, p.y) - 70;
-          const x = (1 - u) * (1 - u) * anchor.x + 2 * u * (1 - u) * cx + u * u * p.x, y = (1 - u) * (1 - u) * anchor.y + 2 * u * (1 - u) * cy + u * u * p.y;
-          ctx.fillStyle = "rgba(47,240,226,0.85)"; ctx.beginPath(); ctx.arc(x, y, 1.8, 0, Math.PI * 2); ctx.fill();
-        });
-        ctx.restore();
-      }
+      // Fan lines (national view only, never in Al-Ahsa): from the anchor to each major city pin, same origin and curves.
+      // Drawn after the static layers and before the pins and labels (see drawFrame's end).
+      const pinLayout = state.mode === "national" && national && state.pins && state.pins.length ? layoutNationalLabels(project) : null;
+      state.labelRects = pinLayout ? pinLayout.labels.map(l => l.rect) : [];
+      if (anchor && pinLayout) drawFanLines(anchor, pinLayout, t);
 
       // Pillars: far first. Two tones: tenders (teal, base) and promotional (gold, top).
       const pillars = tops.slice().sort((a, b) => b.p.depth - a.p.depth);
@@ -528,31 +514,142 @@ const reducedMotion = () => !!(global.matchMedia && global.matchMedia("(prefers-
         ctx.beginPath(); ctx.arc(top.x, top.y, 2.6, 0, Math.PI * 2); ctx.fill();
         ctx.restore();
       }
+      if (pinLayout) drawPinLayer(pinLayout);
     }
 
 
     // National view: the Al-Ahsa outline (teal, on the ground) and the city pins. The active pin is a DOM button
     // (keyboard focusable, see updateOverlays); muted pins are canvas dots with their names, never clickable.
     const pinScreen = [];
-    function drawPins(project) {
+    const rectsOverlap = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+    // Label width: the same estimate as before (no measureText), so the verifier can reproduce the layout exactly.
+    const labelWidth = name => name.length * 8 + 16;
+
+    // Exact segment/rectangle test (Liang-Barsky): true when the segment a-b touches the rectangle r.
+    function segmentHitsRect(a, b, r) {
+      let t0 = 0, t1 = 1;
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const edges = [[-dx, a.x - r.x0], [dx, r.x1 - a.x], [-dy, a.y - r.y0], [dy, r.y1 - a.y]];
+      for (const [p, q] of edges) {
+        if (p === 0) { if (q < 0) return false; continue; }
+        const t = q / p;
+        if (p < 0) { if (t > t1) return false; if (t > t0) t0 = t; }
+        else { if (t < t0) return false; if (t < t1) t1 = t; }
+      }
+      return t0 <= t1;
+    }
+
+    // Label layout (national view). Major cities are placed first, then the rest in list order. Each label tries spots
+    // at three gaps (right, left, below, above at each gap) and keeps the first that overlaps no earlier label, no
+    // active-pin box and no other pin dot. A pin that fits nowhere is returned in `unlabelled` (dot and name on hover).
+    function layoutNationalLabels(project) {
+      const screen = (state.pins || []).map(pin => ({ pin, p: project(pin.x, pin.y, 0) }));
+      const blockers = screen.filter(({ pin }) => pin.active).map(({ p }) => ({ x0: p.x - 130, x1: p.x + 130, y0: p.y - 78, y1: p.y - 14 }));
+      const muted = screen.filter(({ pin }) => !pin.active);
+      const dots = muted.map(({ pin, p }) => ({ id: pin.id, x0: p.x - 6, x1: p.x + 6, y0: p.y - 6, y1: p.y + 6 }));
+      const order = muted.slice().sort((a, b) => Number(MAJOR_IDS.has(b.pin.id)) - Number(MAJOR_IDS.has(a.pin.id)));
+      const placed = [], labels = [], unlabelled = [];
+      order.forEach(({ pin, p }) => {
+        const w = labelWidth(pin.name_ar), h = 18;
+        // Right and left first: a fan line arrives from above, so a label above its own pin would sit on that line.
+        const spots = [];
+        // Right and left first at each gap; a fan line arrives from above, so an upper spot is the last choice.
+        LABEL_GAPS.forEach(g => spots.push({ x0: p.x + g.x, y0: p.y - 9 }, { x0: p.x - g.x - w, y0: p.y - 9 }, { x0: p.x - w / 2, y0: p.y + g.y }, { x0: p.x - w / 2, y0: p.y - g.y - h },
+          { x0: p.x + g.x, y0: p.y - g.y - h }, { x0: p.x - g.x - w, y0: p.y - g.y - h }, { x0: p.x + g.x, y0: p.y + g.y }, { x0: p.x - g.x - w, y0: p.y + g.y }));
+        const fit = spots.map(sp => ({ x0: sp.x0, x1: sp.x0 + w, y0: sp.y0, y1: sp.y0 + h }))
+          .find(r => ![...placed, ...blockers].some(o => rectsOverlap(r, o)) && !dots.some(d => d.id !== pin.id && rectsOverlap(r, d)));
+        if (fit) { placed.push(fit); labels.push({ pin, p, rect: fit }); } else unlabelled.push(pin);
+      });
+      return { screen, labels, unlabelled };
+    }
+    // Leader: from the dot to the nearest point of a far label (only where the label is placed far away).
+    function leaderTo(p, r) {
+      const x = clamp(p.x, r.x0, r.x1), y = clamp(p.y, r.y0, r.y1);
+      return { x, y };
+    }
+
+    // Fan lines: masked where they would cross a label box (with a small pad), faded near other cities, and the moving
+    // dots are skipped inside a pad. The line ends on its own city pin, which is drawn above it.
+    function drawFanLines(anchor, layout, t) {
+      const targets = layout.screen.filter(({ pin }) => !pin.active && MAJOR_IDS.has(pin.id));
+      const pads = layout.labels.map(({ rect }) => ({ x0: rect.x0 - LABEL_PAD, x1: rect.x1 + LABEL_PAD, y0: rect.y0 - LABEL_PAD, y1: rect.y1 + LABEL_PAD }));
+      const inPad = q => pads.some(r => q.x > r.x0 && q.x < r.x1 && q.y > r.y0 && q.y < r.y1);
+      const crossesPad = (a, b) => pads.some(r => segmentHitsRect(a, b, r));
+      const curve = (p, u) => {
+        const cx = (anchor.x + p.x) / 2, cy = Math.min(anchor.y, p.y) - 70;
+        return { x: (1 - u) * (1 - u) * anchor.x + 2 * u * (1 - u) * cx + u * u * p.x, y: (1 - u) * (1 - u) * anchor.y + 2 * u * (1 - u) * cy + u * u * p.y };
+      };
+      const fadeAt = (q, targetId) => {
+        let d = Infinity;
+        layout.screen.forEach(({ pin, p }) => { if (!pin.active && pin.id !== targetId) d = Math.min(d, Math.hypot(p.x - q.x, p.y - q.y)); });
+        return clamp((d - 6) / (FAN_CLEAR_PX - 6), 0.4, 1);
+      };
+      const N = 56;
+      ctx.save(); ctx.lineCap = "round";
+      targets.forEach(({ pin, p }) => {
+        const pts = [];
+        for (let i = 0; i <= N; i++) pts.push(curve(p, i / N));
+        const fade = pts.map(q => fadeAt(q, pin.id));
+        for (let i = 0; i < N; i++) {
+          const a = pts[i], b = pts[i + 1];
+          if (crossesPad(a, b)) continue;
+          const f = Math.min(fade[i], fade[i + 1]);
+          ctx.strokeStyle = `rgba(${FAN_RGB},${(0.07 * f).toFixed(3)})`; ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+          ctx.strokeStyle = `rgba(${FAN_RGB},${(0.42 * f).toFixed(3)})`; ctx.lineWidth = 0.9;
+          ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+        }
+      });
+      if (!reduce) targets.forEach(({ p }, i) => {
+        const u = ((t * 0.12) + i * 0.137) % 1, q = curve(p, u);
+        if (inPad(q)) return;
+        ctx.fillStyle = `rgba(${FAN_RGB},0.85)`; ctx.beginPath(); ctx.arc(q.x, q.y, 1.6, 0, Math.PI * 2); ctx.fill();
+      });
+      // The glowing anchor point under the title.
+      const glow = ctx.createRadialGradient(anchor.x, anchor.y, 0, anchor.x, anchor.y, 9);
+      glow.addColorStop(0, "rgba(47,240,226,0.9)"); glow.addColorStop(1, "rgba(47,240,226,0)");
+      ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(anchor.x, anchor.y, 9, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#c9fff9"; ctx.beginPath(); ctx.arc(anchor.x, anchor.y, 1.8, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+
+    // Pins and labels: drawn last, so labels sit on top of the fan lines and the region borders.
+    function drawPinLayer(layout) {
       pinScreen.length = 0;
-      const boxes = [];
+      layout.screen.forEach(({ pin, p }) => pinScreen.push({ pin, p }));
+      const rgb = overlayRgb();
       ctx.save(); ctx.font = "600 13px 'Segoe UI', Tahoma, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      state.pins.forEach(pin => {
-        const p = project(pin.x, pin.y, 0);
-        pinScreen.push({ pin, p });
-        if (pin.active) { boxes.push({ x0: p.x - 130, x1: p.x + 130, y0: p.y - 78, y1: p.y - 14 }); return; }
-        // Muted pin: a small dot and its name; hover only highlights it.
+      layout.screen.forEach(({ pin, p }) => {
+        if (pin.active) return;
         const hot = state.hoverPin === pin.id;
-        ctx.globalAlpha = hot ? 1 : 0.55; ctx.fillStyle = hot ? PALETTE.teal : PALETTE.survey;
+        ctx.globalAlpha = hot ? 1 : 0.6; ctx.fillStyle = hot ? PALETTE.teal : PALETTE.survey;
         ctx.beginPath(); ctx.arc(p.x, p.y, hot ? 4.6 : 3.2, 0, Math.PI * 2); ctx.fill();
-        const w = pin.name_ar.length * 8 + 16, x0 = p.x - w / 2, y0 = p.y - 28;
-        if (boxes.some(o => x0 < o.x1 && x0 + w > o.x0 && y0 < o.y1 && y0 + 18 > o.y0)) return;   // lower priority label hidden
-        boxes.push({ x0, x1: x0 + w, y0, y1: y0 + 18 });
-        ctx.globalAlpha = hot ? 0.95 : 0.6; ctx.fillStyle = `rgba(${overlayRgb()}, 0.72)`; ctx.fillRect(x0, y0, w, 18);
-        ctx.fillStyle = hot ? "#FFFFFF" : "rgba(234,253,252,0.8)"; ctx.fillText(pin.name_ar, p.x, y0 + 9);
+      });
+      // Labels: a dark backdrop and a dark halo keep the text readable over the map.
+      layout.labels.forEach(({ pin, p, rect }) => {
+        const hot = state.hoverPin === pin.id, cx = (rect.x0 + rect.x1) / 2, cy = rect.y0 + 9;
+        const far = Math.hypot(rect.x0 + (rect.x1 - rect.x0) / 2 - p.x, rect.y0 + 9 - p.y);
+        if (far > LEADER_FROM_PX) {
+          const edge = leaderTo(p, rect);
+          ctx.globalAlpha = 0.45; ctx.strokeStyle = "rgba(234,253,252,0.8)"; ctx.lineWidth = 0.8;
+          ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(edge.x, edge.y); ctx.stroke();
+        }
+        ctx.globalAlpha = hot ? 0.95 : 0.78; ctx.fillStyle = `rgba(${rgb}, 0.78)`;
+        ctx.fillRect(rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0);
+        ctx.globalAlpha = 1; ctx.lineJoin = "round"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(8,12,24,0.9)";
+        ctx.strokeText(pin.name_ar, cx, cy);
+        ctx.fillStyle = hot ? "#FFFFFF" : "#EAFDFC"; ctx.fillText(pin.name_ar, cx, cy);
       });
       ctx.restore();
+    }
+
+    // Hover name: the first of four spots that covers no label; the tooltip never sits over a city label.
+    function tipSpot(x, y) {
+      const w = tip.offsetWidth || 90, h = tip.offsetHeight || 24, rects = state.labelRects || [];
+      const spots = [{ x: x + 12, y: y - 30 }, { x: x + 12, y: y + 12 }, { x: x - 12 - w, y: y - 30 }, { x: x - 12 - w, y: y + 12 }];
+      const clear = sp => { const r = { x0: sp.x, x1: sp.x + w, y0: sp.y, y1: sp.y + h }; return rects.every(l => !rectsOverlap(r, l)); };
+      const pick = spots.find(clear) || spots[0];
+      return { x: clamp(pick.x, 8, state.width - w - 8), y: clamp(pick.y, 8, state.height - h - 8) };
     }
 
     // National view: Al-Ahsa as a raised gold plateau with a small cylinder, two soft ground rings and a light beam.
@@ -812,6 +909,14 @@ const reducedMotion = () => !!(global.matchMedia && global.matchMedia("(prefers-
         const priceInfo = data.booklet_price;
         const rentInfo = data.rent_per_m2;
         const rentLine = rentInfo ? `<p class="gm-booklet">${escapeHtml(rentInfo.display)}</p>` : "";
+        // Area and the opportunity link follow the same rules as the list and the export: «رابط الفرصة», and
+        // «صفحة المصدر» only for the publisher's page fallback; a link confirmed unavailable is marked, never dropped.
+        const areaLabel = data.area ? `${Number(data.area).toLocaleString("en-US-u-nu-latn")}${data.area_unit ? " " + data.area_unit : ""}` : "غير محددة";
+        const link = data.opportunity_link || {};
+        const linkText = link.label === "صفحة المصدر" ? "صفحة المصدر" : "رابط الفرصة";
+        const linkLine = link.url
+          ? `<p class="gm-booklet"><a class="gm-link" href="${escapeAttr(link.url)}" target="_blank" rel="noopener noreferrer">${linkText}</a>${link.link_health === "UNAVAILABLE_CONFIRMED" ? " [غير متاح]" : ""}</p>`
+          : `<p class="gm-booklet">${linkText}: غير متاح</p>`;
         const priceLine = priceInfo
           ? `<p class="gm-booklet">${escapeHtml(priceInfo.display)}${priceInfo.official_page_url && priceInfo.class !== "NO_BOOKLET" ? ` <a class="gm-link" href="${escapeAttr(priceInfo.official_page_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(priceInfo.class === "PAID" ? "شراء من منصة فرص" : "تنزيل من منصة فرص")}</a>` : ""}</p>`
           : "";
@@ -820,10 +925,12 @@ const reducedMotion = () => !!(global.matchMedia && global.matchMedia("(prefers-
           <dl class="gm-facts">
             <div><dt>الجهة المالكة</dt><dd>${escapeHtml(data.owner || "—")}</dd></div>
             <div><dt>القطاع</dt><dd>${escapeHtml(data.sector || item.sector || "—")}</dd></div>
+            <div><dt>المساحة</dt><dd>${escapeHtml(areaLabel)}</dd></div>
             <div><dt>نوع الأصل</dt><dd>${escapeHtml(data.asset_facility_type || "—")}</dd></div>
             <div><dt>الموعد</dt><dd>${escapeHtml(deadline)}</dd></div>
           </dl>
           ${bookletLine}
+          ${linkLine}
           ${priceLine}${rentLine}
           <div class="gm-actions"><a class="gm-cta" href="?view=opportunities&id=${id}">عرض الفرصة</a></div>`);
       } catch (error) {
@@ -913,7 +1020,8 @@ const reducedMotion = () => !!(global.matchMedia && global.matchMedia("(prefers-
       pinScreen.forEach(({ pin, p }) => { if (pin.active) return; const d = Math.hypot(p.x - x, p.y - y); if (d < best) { best = d; hit = pin; } });
       if (hit) {
         tip.textContent = hit.name_ar; tip.hidden = false; state.hoverPin = hit;
-        tip.style.transform = `translate3d(${clamp(x + 12, 8, state.width - 160)}px, ${clamp(y - 30, 8, state.height - 36)}px, 0)`;
+        const spot = tipSpot(x, y);
+        tip.style.transform = `translate3d(${spot.x}px, ${spot.y}px, 0)`;
       } else if (state.hoverPin) { state.hoverPin = null; tip.hidden = true; }
     });
     container.addEventListener("pointerleave", () => { state.hoverPin = null; if (state.mode === "national") tip.hidden = true; });
@@ -998,15 +1106,17 @@ const reducedMotion = () => !!(global.matchMedia && global.matchMedia("(prefers-
         };
       });
       // Records per naming method, per locality and per district (drill labels and the report read these).
-      const methods = { source: 0, gazetteer: 0, other: 0 }, byName = new Map(), byDistrict = new Map();
+      const methods = { source: 0, gazetteer: 0, other: 0 }, byName = new Map(), byDistrict = new Map(), idsByName = {};
       let withDistrict = 0;
       state.items.forEach(item => {
         methods[item.localityMethod] += item.count;
         byName.set(item.locality, (byName.get(item.locality) || 0) + item.count);
+        // Master ids per town: the visitor overview links each town bar to the list filtered to these ids (map_ids).
+        idsByName[item.locality] = (idsByName[item.locality] || []).concat(item.ids);
         if (item.district) { withDistrict += item.count; byDistrict.set(item.district, (byDistrict.get(item.district) || 0) + item.count); }
       });
       state.localityStats = {
-        methods, byName: [...byName.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)),
+        methods, idsByName, byName: [...byName.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)),
         districts: { withDistrict, distinct: byDistrict.size, byName: [...byDistrict.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)) },
       };
       // null for visitors who are not admins: the review note stays hidden for them.

@@ -51,6 +51,9 @@ PRICE_HEADER = "سعر الكراسة (ريال)"  # booklet price: amount in SA
 UNKNOWN_DURATION = "غير واضح المدة"
 
 CSV_HEADERS_EXPECTED = list(HEADERS)
+INVEST_SAUDI_SEARCH = "https://investsaudi.sa/investment-opportunities"
+INTERNAL_MARKERS = ("/backend/", "/wp-json/", "wp-admin", "/sectors-opportunities/")   # never shown anywhere (owner rule, 2026-12-17)
+SOURCE_PAGE_PREFIX = "صفحة المصدر: "
 
 
 # ---------------------------------------------------------------- platform side (the list API)
@@ -90,8 +93,14 @@ def read_xlsx(params: dict) -> dict:
             cells = [sheet.cell(r, c) for c in range(1, len(HEADERS) + 1)]
             if all(cell.value is None for cell in cells) or cells[0].value == EMPTY_MESSAGE:
                 continue
-            rows.append({"row": r, "cells": {header[i]: cells[i] for i in range(len(HEADERS))}})
-        meta = {"rtl": bool(sheet.sheet_view.rightToLeft), "header": header,
+            link_targets = {header[i]: (cells[i].hyperlink.target if cells[i].hyperlink else None) for i in range(len(HEADERS))}
+            rows.append({"row": r, "cells": {header[i]: cells[i] for i in range(len(HEADERS))}, "link_targets": link_targets})
+        # Whole-file scan: every XML part of the workbook (cells, hyperlinks, relationships, comments).
+        import zipfile
+        with zipfile.ZipFile(response.path) as archive:
+            internal_hits = sum(archive.read(name).decode("utf-8", "replace").lower().count(marker)
+                                for name in archive.namelist() for marker in INTERNAL_MARKERS)
+        meta = {"rtl": bool(sheet.sheet_view.rightToLeft), "header": header, "internal_hits": internal_hits,
                 "count_cell": sheet.cell(4, 9).value,
                 "widths": {k: v.width for k, v in sheet.column_dimensions.items()}}
         workbook.close()
@@ -112,7 +121,8 @@ def read_csv(params: dict) -> dict:
     table = list(csv.reader(io.StringIO(text)))
     header = table[0]
     rows = [{"row": i + 2, "cells": dict(zip(header, record))} for i, record in enumerate(table[1:])]
-    return {"rows": rows, "meta": {"header": header}}
+    internal_hits = sum(text.lower().count(marker) for marker in INTERNAL_MARKERS)
+    return {"rows": rows, "meta": {"header": header, "internal_hits": internal_hits}}
 
 
 # ---------------------------------------------------------------- the platform value for every export column
@@ -238,8 +248,42 @@ class Report:
         print(f"[SKIP] {case} | {name} - {why}")
 
 
+def link_checks(report: Report, case: str, label: str, export_rows: list[dict], is_xlsx: bool) -> None:
+    """Owner rule (2026-12-17): no cell shows a CMS/API address, and the XLSX hyperlink of the link cell is the same URL."""
+    leaks = []
+    mismatched = []
+    for row in export_rows:
+        for column, cell in row["cells"].items():
+            text = cell.value if hasattr(cell, "value") else cell
+            if isinstance(text, str) and any(marker in text.lower() for marker in INTERNAL_MARKERS):
+                leaks.append(f"row {row['row']} {column}")
+        if is_xlsx and "رابط الفرصة" in row["cells"]:
+            text = row["cells"]["رابط الفرصة"].value
+            target = (row.get("link_targets") or {}).get("رابط الفرصة")
+            url = str(text or "").split(": ", 1)[1] if str(text or "").startswith(SOURCE_PAGE_PREFIX) else str(text or "")
+            if url.startswith("http") and target != url:
+                mismatched.append(f"row {row['row']}: cell {url[:60]!r} vs hyperlink {str(target)[:60]!r}")
+    # Invest Saudi links are the search on the listing page (owner rule, 2026-12-17) or, without a title, the labelled listing.
+    bad_format = []
+    for row in export_rows:
+        cell = row["cells"].get("رابط الفرصة")
+        text = str((cell.value if hasattr(cell, "value") else cell) or "")
+        url = text.split(": ", 1)[1] if text.startswith(SOURCE_PAGE_PREFIX) else text
+        if "investsaudi.sa" in url and not (url.startswith(INVEST_SAUDI_SEARCH + "?opportunities-search=")
+                                            or (text.startswith(SOURCE_PAGE_PREFIX) and url == INVEST_SAUDI_SEARCH)):
+            bad_format.append(f"row {row['row']}: {url[:70]}")
+    report.check(case, f"{label}: every Invest Saudi link is the search format or the labelled listing page",
+                 not bad_format, f"{len(bad_format)} bad: " + "; ".join(bad_format[:3]) if bad_format else "")
+    report.check(case, f"{label}: no CMS or API address in any cell", not leaks,
+                 f"{len(leaks)} cell(s): " + ", ".join(leaks[:5]) if leaks else "")
+    if is_xlsx:
+        report.check(case, f"{label}: every link cell is a real hyperlink to the same URL", not mismatched,
+                     f"{len(mismatched)} mismatch(es): " + "; ".join(mismatched[:3]) if mismatched else "")
+
+
 def compare_rows(report: Report, case: str, label: str, export_rows: list[dict], items: list[dict],
                  masters: dict, is_xlsx: bool) -> None:
+    link_checks(report, case, label, export_rows, is_xlsx)
     expected_tokens = {}
     for item in items:
         expected_tokens[item["id"]] = {token(s["key"], s["source_external_id"]) for s in item.get("sources", [])
@@ -295,6 +339,8 @@ items_by_id: dict[int, dict] = {}
 
 
 def format_checks(report: Report, case: str, xlsx: dict) -> None:
+    hits = xlsx["meta"].get("internal_hits", 0)
+    report.check(case, "XLSX file: no CMS or API address anywhere in the file", hits == 0, f"{hits} occurrence(s)" if hits else "")
     meta = xlsx["meta"]
     report.check(case, "XLSX headers are the Arabic export headers in order", meta["header"] == HEADERS)
     report.check(case, "XLSX sheet is right-to-left", meta["rtl"])
@@ -327,6 +373,8 @@ def format_checks(report: Report, case: str, xlsx: dict) -> None:
 
 
 def csv_format_checks(report: Report, case: str, csv_data: dict) -> None:
+    hits = csv_data["meta"].get("internal_hits", 0)
+    report.check(case, "CSV file: no CMS or API address anywhere in the file", hits == 0, f"{hits} occurrence(s)" if hits else "")
     header = csv_data["meta"]["header"]
     # The CSV column order differs from the XLSX (its own contract); the set of headers must match.
     report.check(case, "CSV headers are the same set of Arabic export headers", set(header) == set(HEADERS),

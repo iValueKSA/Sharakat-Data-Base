@@ -9,7 +9,8 @@ Rules (owner decision 2026-12-10, design section 2.4):
              email is replaced by a non-routable placeholder, the password hash is removed, the status becomes DELETED,
              and answers, sessions and tokens are deleted. The row and its consent history stay, with no personal values.
 
-Only investor tables are written. Staff users, opportunities, sources and audit rows are never changed.
+Only investor tables are written, plus one anonymous audit line per erasure (INVESTOR_ERASED). Staff users, opportunities,
+sources and every other audit row are never changed.
 The dry-run prints counts and investor ids only (no names, emails or mobiles).
 
   python scripts/investor_retention.py            # dry-run (default)
@@ -30,8 +31,8 @@ if str(ROOT) not in sys.path:
 from sqlalchemy import delete, select  # noqa: E402
 
 from app.investors.settings import APPROVAL_PURGE_DAYS, INACTIVE_ANONYMISE_MONTHS, UNVERIFIED_PURGE_DAYS  # noqa: E402
-from app.models import (InvestorAccount, InvestorConsent, InvestorDeletionRequest, InvestorEmailToken,  # noqa: E402
-                        InvestorProfileAnswer, InvestorSession)
+from app.models import (AuditEvent, InvestorAccount, InvestorConsent, InvestorDeletionRequest,  # noqa: E402
+                        InvestorEmailToken, InvestorProfileAnswer, InvestorSession)
 
 
 def _aware(value):
@@ -81,6 +82,10 @@ def _anonymise(db, account_id: int, now: datetime) -> None:
     for request in db.scalars(select(InvestorDeletionRequest).where(InvestorDeletionRequest.investor_id == account_id,
                                                                     InvestorDeletionRequest.completed_at.is_(None))).all():
         request.completed_at = now
+    # One anonymous audit line: the event, the internal id and the time. No name, email, mobile or answers.
+    db.add(AuditEvent(user_id=None, event_type="INVESTOR_ERASED", entity_type="investor_account", entity_id=str(account_id),
+                      before_json={}, after_json={"erased": True}, request_metadata={"actor": "SYSTEM:investor_retention"},
+                      created_at=now))
 
 
 def run(*, apply: bool, session_factory=None, now: datetime | None = None) -> dict:

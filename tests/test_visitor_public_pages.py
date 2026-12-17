@@ -17,7 +17,7 @@ from app.models import Base, Opportunity, Source, SourceOpportunity, SystemSetti
 
 NOW = datetime.now(timezone.utc)
 OVERVIEW_KEYS = {"available", "closing_30", "new_week", "new_week_visible", "new_week_basis", "area", "sources", "booklets", "priority_sectors", "other_sectors", "sectors_covered", "sector_slices", "type_slices", "deadline_slices", "platform_slices",
-                 "types", "closing_soon", "new_this_week", "teaser", "registration_enabled", "why_text"}
+                 "types", "closing_soon", "new_this_week", "teaser", "registration_enabled", "why_text", "why_title", "why_tiles"}
 SOURCE_KEYS = {"name", "url", "available_count"}
 FORBIDDEN_KEYS = {"enabled", "technical_health", "freshness_status", "last_successful_sync", "recent_jobs", "pending_review_total",
                   "data_quality", "worker_id", "error", "raw_status", "source_key", "coverage_status", "al_ahsa_scope"}
@@ -149,7 +149,8 @@ def test_static_header_menu_and_teaser_wiring():
     assert "$(\"voTeaserCta\").hidden = !data.registration_enabled;" in app_js
     assert '<button type="button" class="button button-gold" id="voTeaserCta" hidden>' in html
     # Empty "لماذا الأحساء؟" block stays hidden for visitors; the placeholder is staff-only.
-    assert '<section class="vo-card-block vo-why" id="voWhy" aria-labelledby="voWhyTitle" hidden>' in html
+    assert '<section class="why-hero" id="whyHero" aria-labelledby="whyHeroTitle" hidden>' in html   # hero above the map, hidden while empty
+    assert 'class="why-hero-content"' in html and 'class="why-hero-visual"' in html   # two columns: content, visual
     assert 'placeholder="نص تعريفي بانتظار اعتماد الهيئة" data-perm="edit_why_text"' in html
     assert 'data-perm="edit_why_text" hidden aria-labelledby="voWhyStaffTitle"' in html
 

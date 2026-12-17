@@ -64,7 +64,7 @@ def _deadline_range_conditions(after, before):
     if before: conditions.append(canonical & (Opportunity.submission_deadline <= before))
     return conditions
 from .deadline_distribution import ACTIVE_OPPORTUNITY_STATUSES, DEADLINE_BUCKETS, classify_deadline_population
-from .source_links import export_link_text, opportunity_link, public_source_links, resolve_preferred_source_link, resolve_source_link
+from .source_links import best_first, export_link_text, opportunity_link, public_source_links, source_entry_link, resolve_preferred_source_link, resolve_source_link, scrub_internal_urls, scrub_internal_text, is_internal_url
 from .documents import BOOKLET_FILTERS, document_json, investor_level_sql, not_superseded_sql, official_source_pages
 from .booklet_price import FREE, PAID, NO_BOOKLET, UNKNOWN, PRICE_CLASS_LABELS_AR, price_by_master, public_price_for, public_rent_for
 from .models import OpportunityDocumentVerification
@@ -863,6 +863,8 @@ def validate_forwarded_allow_ips(value: str) -> str:
     return ",".join(trusted)
 
 def spreadsheet_safe(value):
+    # Every export cell (XLSX and CSV) passes here: an internal CMS/API address is removed from the cell (owner rule, 2026-12-17).
+    if isinstance(value,str) and is_internal_url(value): value=scrub_internal_text(value)
     if isinstance(value,str) and value.lstrip(" \t\r\n").startswith(("=","+","-","@")):
         return "'"+value
     return value
@@ -938,6 +940,21 @@ def frontend_no_cache_headers(now:datetime|None=None)->dict[str,str]:
     from email.utils import format_datetime
     moment=(now or datetime.now(timezone.utc))-timedelta(seconds=1)
     return {"Expires":format_datetime(moment.astimezone(timezone.utc),usegmt=True),"Cache-Control":"no-cache"}
+
+@app.middleware("http")
+async def scrub_internal_addresses(request:Request,call_next):
+    """Owner rule (2026-12-17): no response shows a CMS or API address (/backend/, /wp-json/, wp-admin). Backstop for every
+    JSON response; the shared link rule (app/source_links.py) already keeps them out of the link fields."""
+    response=await call_next(request)
+    if "application/json" not in response.headers.get("content-type",""): return response
+    body=b"".join([chunk async for chunk in response.body_iterator])
+    lowered=body.lower()
+    if not any(marker in lowered for marker in (b"/backend/",b"/wp-json/",b"wp-admin",b"/sectors-opportunities/")):
+        return Response(content=body,status_code=response.status_code,headers={k:v for k,v in response.headers.items() if k.lower()!="content-length"},media_type=response.media_type)
+    try: data=json.loads(body)
+    except ValueError: return Response(content=body,status_code=response.status_code,media_type=response.media_type)
+    cleaned=json.dumps(scrub_internal_urls(data),ensure_ascii=False).encode("utf-8")
+    return Response(content=cleaned,status_code=response.status_code,headers={k:v for k,v in response.headers.items() if k.lower() not in ("content-length","content-type")},media_type=response.media_type)
 
 @app.middleware("http")
 async def security_and_correlation(request:Request,call_next):
@@ -1399,8 +1416,11 @@ def list_users(x_admin_token:str|None=Header(default=None)):
     admin_auth(x_admin_token)
     from .models import InvestorAccount
     with SessionLocal() as db:
-        staff=[{"id":u.id,"email":u.email,"display_name":u.display_name,"role":u.role,"is_active":u.is_active,"last_login_at":dt(u.last_login_at),"kind":"staff"} for u in db.scalars(select(User).order_by(User.email)).all()]
-        investors=[{"id":a.id,"email":a.email,"display_name":a.display_name,"role":"investor","is_active":a.is_active and a.status=="ACTIVE","status":a.status,"last_login_at":dt(a.last_login_at),"kind":"investor"} for a in db.scalars(select(InvestorAccount).order_by(InvestorAccount.email)).all()]
+        from .models import InvestorDeletionRequest
+        due_by_investor={r.investor_id:r.due_at for r in db.scalars(select(InvestorDeletionRequest).where(InvestorDeletionRequest.completed_at.is_(None))).all()}
+        staff=[{"id":u.id,"email":u.email,"display_name":u.display_name,"role":u.role,"is_active":u.is_active,"last_login_at":dt(u.last_login_at),"kind":"staff"} for u in db.scalars(select(User).order_by(User.email)).all() if not _is_deleted_user(u)]
+        investors=[{"id":a.id,"email":a.email,"display_name":a.display_name,"role":"investor","is_active":a.is_active and a.status=="ACTIVE","status":a.status,"last_login_at":dt(a.last_login_at),"kind":"investor",
+                    "scheduled_for":(dt(due_by_investor[a.id]) if a.id in due_by_investor else None)} for a in db.scalars(select(InvestorAccount).order_by(InvestorAccount.email)).all()]
         return staff+(investors if requester_has("investors_personal") else [])
 
 @app.post("/api/admin/users")
@@ -1484,19 +1504,70 @@ def save_permissions(payload:dict,x_admin_token:str|None=Header(default=None)):
         db.commit()
     return {"ok":True,"version":matrix["version"]}
 
+def _is_deleted_user(user) -> bool:
+    """A deleted account keeps its row so that history links to it («مستخدم محذوف (#id)»); it cannot sign in or be listed."""
+    return str(user.email or "").endswith(DELETED_EMAIL_SUFFIX)
+
+def _actor_may_touch(db, actor: dict | None, target) -> None:
+    """Shared safety rules for disable, enable and delete (owner, 2026-12-17)."""
+    if target is None or _is_deleted_user(target): raise HTTPException(404,"User not found")
+    if target.id == (actor or {}).get("id"): raise HTTPException(409,"لا يمكن تنفيذ هذا الإجراء على حسابك")
+    if target.role == ADMIN_ROLE and actor is not None and actor.get("role") != ADMIN_ROLE:
+        raise HTTPException(403,"لا يملك إلا المشرف صلاحية تعديل حساب مشرف")
+
 @app.post("/api/admin/users/{user_id}/disable")
 def disable_user(user_id:int,confirm:bool=Query(False),x_admin_token:str|None=Header(default=None)):
     identity=admin_auth(x_admin_token)
     with SessionLocal() as db:
         user=db.get(User,user_id)
-        if not user:raise HTTPException(404,"User not found")
+        _actor_may_touch(db,identity,user)
         if not confirm:raise HTTPException(409,"Explicit confirmation is required")
-        if user.id==(identity or {}).get("id"):raise HTTPException(409,"Cannot disable the active account")
         if user.role==ADMIN_ROLE and user.is_active and _active_admin_count(db)<=1: raise HTTPException(409,"لا يمكن تعطيل آخر مشرف نشط")
+        before={"is_active":user.is_active,"role":user.role}
         user.is_active=False
         db.query(UserSession).filter(UserSession.user_id==user.id).delete(synchronize_session=False)
-        audit(db,"USER_DISABLED",(identity or {}).get("id"),"user",str(user.id),before={"is_active":True},after={"is_active":False});db.commit()
+        audit(db,"USER_DISABLED",(identity or {}).get("id"),"user",str(user.id),before=before,after={"is_active":False,"role":user.role});db.commit()
         return {"ok":True,"is_active":False}
+
+@app.post("/api/admin/users/{user_id}/enable")
+def enable_user(user_id:int,confirm:bool=Query(False),x_admin_token:str|None=Header(default=None)):
+    identity=admin_auth(x_admin_token)
+    with SessionLocal() as db:
+        user=db.get(User,user_id)
+        _actor_may_touch(db,identity,user)
+        if not confirm:raise HTTPException(409,"Explicit confirmation is required")
+        before={"is_active":user.is_active,"role":user.role}
+        user.is_active=True
+        user.failed_login_count=0; user.locked_until=None
+        audit(db,"USER_ENABLED",(identity or {}).get("id"),"user",str(user.id),before=before,after={"is_active":True,"role":user.role});db.commit()
+        return {"ok":True,"is_active":True}
+
+@app.post("/api/admin/users/{user_id}/delete")
+async def delete_user(user_id:int,request:Request,x_admin_token:str|None=Header(default=None)):
+    """Permanent removal. The account can no longer sign in, its sessions end, and its personal data is removed.
+    Its history (audit events, reviews, approvals) stays and shows «مستخدم محذوف (#id)». The admin must type the email."""
+    identity=admin_auth(x_admin_token)
+    try:
+        body=await request.json()
+    except ValueError:
+        body={}
+    typed=str((body or {}).get("confirm_email","") if isinstance(body,dict) else "").strip().lower()
+    with SessionLocal() as db:
+        user=db.get(User,user_id)
+        _actor_may_touch(db,identity,user)
+        if not typed or typed!=str(user.email).lower(): raise HTTPException(422,"اكتب البريد الإلكتروني للحساب كما هو للتأكيد")
+        if user.role==ADMIN_ROLE and user.is_active and _active_admin_count(db)<=1: raise HTTPException(409,"لا يمكن حذف آخر مشرف نشط")
+        role=user.role
+        db.query(UserSession).filter(UserSession.user_id==user.id).delete(synchronize_session=False)
+        user.email=f"deleted-{user.id}{DELETED_EMAIL_SUFFIX}"
+        user.display_name=f"مستخدم محذوف (#{user.id})"
+        user.password_hash=""
+        user.is_active=False
+        user.failed_login_count=0; user.locked_until=None
+        audit(db,"USER_DELETED",(identity or {}).get("id"),"user",str(user.id),before={"role":role,"is_active":True},
+              after={"role":role,"is_active":False,"label":f"مستخدم محذوف (#{user.id})"})
+        db.commit()
+        return {"ok":True,"label":f"مستخدم محذوف (#{user.id})"}
 
 @app.post("/api/auth/login")
 def login(payload:LoginPayload,request:Request,response:Response):
@@ -1973,7 +2044,7 @@ def update_alert(alert_id:int,action:str,x_admin_token:str|None=Header(default=N
 
 @app.get("/api/dashboard")
 def dashboard():
-    payload=_dashboard_payload()
+    payload=scrub_internal_urls(_dashboard_payload())   # sync-job metrics name API endpoints: never shown (owner rule, 2026-12-17)
     if not requester_sees_internal_detail():
         # Visitors get only the public aggregates: no sync jobs, review backlog, source counts or data-quality counts.
         return {key:payload[key] for key in VISITOR_DASHBOARD_KEYS if key in payload}
@@ -2350,9 +2421,12 @@ def data_dashboard_geography(q:str="",period:str="all",status:str="",sector:str=
         mapped_count=sum(len(point["ids"]) for point in points)
         eligible_ids={master_id for point in points for master_id in point["ids"]}
         coordinate_metrics=_geographic_coordinate_metrics(masters,eligible_ids)
-        return {"map_scope":"AL_AHSA","boundary":{"name":"محافظة الأحساء","source":"geoBoundaries / OpenStreetMap","license":"CC BY-SA 2.0"},
+        payload={"map_scope":"AL_AHSA","boundary":{"name":"محافظة الأحساء","source":"geoBoundaries / OpenStreetMap","license":"CC BY-SA 2.0"},
             "counts":{"total":total,"coordinate_records":coordinate_count,"exact_mapped":mapped_count,"locality_mapped":0,"missing_coordinates":missing_count,"outside_boundary":boundary_excluded,"unverified_coordinates":unverified,"unmapped":total-mapped_count,**coordinate_metrics},
-            "points":points,"review_points":review_points if requester_is_admin() else None,"coordinate_precision":"مصدرية مباشرة WGS84؛ تطابق هندسة سجل Furas الخام، 7 منازل عشرية في العرض"}
+            "points":points,"coordinate_precision":"مصدرية مباشرة WGS84؛ تطابق هندسة سجل Furas الخام، 7 منازل عشرية في العرض"}
+        # Review points (outside-boundary records with their source keys) are staff-only: the key is absent for everyone else.
+        if requester_is_admin(): payload["review_points"]=review_points
+        return payload
 
 @app.get("/api/geography/catalog")
 def geographic_reference_catalog():
@@ -2749,6 +2823,14 @@ def staff_sources(request:Request, scope:str="al_ahsa"):
 # ---- Visitor pages (public, aggregates and public records only). Staff views are separate endpoints.
 VISITOR_WHY_KEY = "visitor.why_alahsa"
 VISITOR_WHY_MAX = 1200
+VISITOR_WHY_TITLE_KEY = "visitor.why_alahsa_title"
+VISITOR_WHY_TITLE_DEFAULT = "الأحساء... واحة الفرص"
+VISITOR_WHY_TITLE_MAX = 80
+VISITOR_WHY_TILES_KEY = "visitor.why_alahsa_tiles"
+VISITOR_WHY_TILE_MAX = 40
+VISITOR_WHY_TILE_COUNT = 4
+VISITOR_WHY_TILE_DEFAULTS = ("تراث عالمي — اليونسكو", "من أكبر الواحات في العالم", "موقع استراتيجي في المنطقة الشرقية", "قطاعات استثمارية متنوعة")
+DELETED_EMAIL_SUFFIX = "@deleted.invalid"
 NON_SECTOR_LABELS = ("غير مصنف", "متعدد القطاعات")
 VISITOR_PRIORITY_SECTORS = ("sector:tourism", "sector:agriculture", "sector:logistics", "sector:culture")
 
@@ -2918,6 +3000,9 @@ def visitor_overview():
             return {"id": opportunity.canonical_id, "title": opportunity.title_ar, "sector": opportunity.sector or "",
                     "deadline": opportunity.submission_deadline, "days_left": (day - today).days if day else None}
         why = db.scalar(select(SystemSetting.value).where(SystemSetting.key == VISITOR_WHY_KEY)) or ""
+        why_title = db.scalar(select(SystemSetting.value).where(SystemSetting.key == VISITOR_WHY_TITLE_KEY)) or VISITOR_WHY_TITLE_DEFAULT
+        stored_tiles = db.scalar(select(SystemSetting.value).where(SystemSetting.key == VISITOR_WHY_TILES_KEY))
+        why_tiles = list(VISITOR_WHY_TILE_DEFAULTS) if stored_tiles is None else _why_tiles_from(stored_tiles)
     priority = [{"canonical_id": cid, "name": next((row["name"] for row in sector_rows if row["canonical_id"] == cid), ""),
                  "count": next((row["count"] for row in sector_rows if row["canonical_id"] == cid), 0)} for cid in VISITOR_PRIORITY_SECTORS]
     other = [{"canonical_id": row["canonical_id"], "name": row["name"], "count": row["count"]} for row in sector_rows
@@ -2955,6 +3040,8 @@ def visitor_overview():
         "teaser": teaser,
         "registration_enabled": bool(registration_enabled()),
         "why_text": why,
+        "why_title": why_title,
+        "why_tiles": why_tiles,
     }
 
 @app.get("/api/sources")
@@ -2969,6 +3056,23 @@ def visitor_sources():
     return {"sources": items, "with_opportunities": sum(1 for item in items if item["available_count"] > 0),
             "official_total": len(items), "available_total": available_total}
 
+def _why_tiles_from(raw) -> list[str]:
+    """The four optional highlight labels, stored as a JSON list. Empty labels are dropped (the tile is hidden)."""
+    import json
+    try:
+        values = json.loads(raw) if raw else []
+    except ValueError:
+        return []
+    return [str(v).strip() for v in values if isinstance(v, str) and str(v).strip()][:VISITOR_WHY_TILE_COUNT]
+
+def _validate_plain_label(value, limit: int, message: str) -> str:
+    import re
+    if not isinstance(value, str): raise HTTPException(422, message)
+    text = value.strip()
+    if len(text) > limit: raise HTTPException(422, f"{message}: أطول من {limit} حرف")
+    if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f<>]", text): raise HTTPException(422, f"{message}: نص عادي بدون وسوم أو رموز < و >")
+    return text
+
 @app.put("/api/admin/visitor-why")
 async def set_visitor_why(request: Request):
     """Admin-only write of the "لماذا الأحساء؟" text. Plain text only (no markup), at most 1200 characters.
@@ -2976,27 +3080,50 @@ async def set_visitor_why(request: Request):
     import hashlib, re
     identity = user_for_session(request.cookies.get(SESSION_COOKIE))
     if not identity: raise HTTPException(401, "Authentication required")
-    if identity.get("role") != "admin": raise HTTPException(403, "Insufficient permissions")
+    if not role_has(identity.get("role"), "edit_why_text"): raise HTTPException(403, "Insufficient permissions")
     try:
         body = await request.json()
     except ValueError:
         raise HTTPException(422, "الطلب غير صالح")
     raw = (body or {}).get("text", "") if isinstance(body, dict) else ""
+    title_raw = (body or {}).get("title", None) if isinstance(body, dict) else None
+    title = None
+    if title_raw is not None:
+        if not isinstance(title_raw, str): raise HTTPException(422, "العنوان يجب أن يكون نصًا عاديًا")
+        title = title_raw.strip() or VISITOR_WHY_TITLE_DEFAULT
+        if len(title) > VISITOR_WHY_TITLE_MAX: raise HTTPException(422, f"العنوان أطول من {VISITOR_WHY_TITLE_MAX} حرف")
+        if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f<>]", title): raise HTTPException(422, "العنوان يقبل نصًا عاديًا بدون وسوم أو رموز < و >")
     if not isinstance(raw, str): raise HTTPException(422, "النص يجب أن يكون نصًا عاديًا")
     text = raw.strip()
     if len(text) > VISITOR_WHY_MAX: raise HTTPException(422, f"النص أطول من {VISITOR_WHY_MAX} حرف")
     if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", text): raise HTTPException(422, "النص يحتوي على رموز غير مسموحة")
     if re.search(r"[<>]", text): raise HTTPException(422, "لا يُقبل النص إلا كنص عادي بدون وسوم أو رموز < و >")
+    tiles = None
+    if isinstance(body, dict) and "tiles" in body:
+        raw_tiles = body.get("tiles")
+        if not isinstance(raw_tiles, list) or len(raw_tiles) > VISITOR_WHY_TILE_COUNT: raise HTTPException(422, "الوسوم الأربعة يجب أن تكون قائمة من أربعة عناصر كحد أقصى")
+        tiles = [_validate_plain_label(item or "", VISITOR_WHY_TILE_MAX, "الوسم") for item in raw_tiles]
     digest = lambda value: hashlib.sha256(value.encode("utf-8")).hexdigest()
     with SessionLocal() as db:
         setting = db.scalar(select(SystemSetting).where(SystemSetting.key == VISITOR_WHY_KEY))
         before = setting.value if setting is not None else ""
         if setting is None: db.add(SystemSetting(key=VISITOR_WHY_KEY, value=text))
         else: setting.value = text
+        before_title = db.scalar(select(SystemSetting.value).where(SystemSetting.key == VISITOR_WHY_TITLE_KEY)) or VISITOR_WHY_TITLE_DEFAULT
+        if tiles is not None:
+            import json
+            tiles_setting = db.scalar(select(SystemSetting).where(SystemSetting.key == VISITOR_WHY_TILES_KEY))
+            payload_json = json.dumps([t for t in tiles if t], ensure_ascii=False)
+            if tiles_setting is None: db.add(SystemSetting(key=VISITOR_WHY_TILES_KEY, value=payload_json))
+            else: tiles_setting.value = payload_json
+        if title is not None:
+            title_setting = db.scalar(select(SystemSetting).where(SystemSetting.key == VISITOR_WHY_TITLE_KEY))
+            if title_setting is None: db.add(SystemSetting(key=VISITOR_WHY_TITLE_KEY, value=title))
+            else: title_setting.value = title
         db.add(AuditEvent(user_id=identity.get("id"), event_type="visitor_why.updated", entity_type="system_setting",
-                          entity_id=VISITOR_WHY_KEY, before_json={"length": len(before), "sha256": digest(before)},
-                          after_json={"length": len(text), "sha256": digest(text)}, request_metadata={},
-                          created_at=datetime.now(timezone.utc)))
+                          entity_id=VISITOR_WHY_KEY, before_json={"length": len(before), "sha256": digest(before), "title_length": len(before_title)},
+                          after_json={"length": len(text), "sha256": digest(text), "title_length": len(title if title is not None else before_title)},
+                          request_metadata={}, created_at=datetime.now(timezone.utc)))
         db.commit()
     return {"saved": True, "length": len(text)}
 
@@ -4709,7 +4836,7 @@ def deadline_label_for(kind,deadline,status):
 # ids, provider references, raw source fields, change log, review or quality data.
 # Admin and analyst payloads keep the full shape. Enforced here, not only in the UI.
 INVESTOR_HIDDEN_OPPORTUNITY_FIELDS = {"owner_source","source_facts","confidence","changes","reason","review","evidence"}
-INVESTOR_SOURCE_FIELDS = ("name","publication_platform","publishing_entity","source_operator","url","canonical_status","opportunity_locations")
+INVESTOR_SOURCE_FIELDS = ("name","publication_platform","publishing_entity","source_operator","url","link_label","canonical_status","opportunity_locations")
 INVESTOR_DOCUMENT_HIDDEN = {"source_id","source_key","source_opportunity_id","provider_opportunity_reference","master_opportunity_id"}
 INVESTOR_PAGE_HIDDEN = {"source_id","source_key","source_opportunity_id","provider_opportunity_reference"}
 INTERNAL_ROLES = ("admin","analyst")  # legacy name; access is decided by permissions (app/permissions.py)
@@ -4755,8 +4882,9 @@ def opp_json(o, geography=None, not_found_ids=frozenset()):
     location_status_ar={"CONFIRMED":"موقع مؤكد","LOCATION_UNSPECIFIED":"الموقع غير محدد","LOCATION_REVIEW_REQUIRED":"الموقع قيد المراجعة"}.get(geography.get("status"),"الموقع غير محدد")
     display_city=geography.get("display_location") or ((geography.get("locality") or geography.get("governorate")) if confirmed else "غير محدد")
     sources=[]
-    for r,link in public_source_links(o.source_records,not_found_ids):
-        sources.append({"booklet_note":(r.raw_data_json.get("booklet_note") if isinstance(r.raw_data_json,dict) else None),"name":r.source.source_name_ar,"publication_platform":r.source.source_name_ar,"publishing_entity":source_publishing_entity(r),"source_operator":r.source.organization_name,"url":link["url"],"historical_url":link["historical_url"],"checked_url":link["checked_url"],"link_health":link["link_health"],"link_checked_at":link["checked_at"],"url_repaired":link["url_repaired"],"key":r.source.source_key,"source_external_id":r.source_opportunity_id,"title":r.source_title,"raw_location":r.raw_location,"raw_status":r.raw_status,"canonical_status":canonical_value("status",r.canonical_status),"status_review_flags":((((r.standardized_data_json or {}).get("fields") or {}).get("status") or {}).get("review_flags") or []),"project_stage":(r.raw_data_json or {}).get("project_stage"),"investment_model":((((r.standardized_data_json or {}).get("fields") or {}).get("investment_model") or {}).get("canonical_label") if (((r.standardized_data_json or {}).get("fields") or {}).get("investment_model") or {}).get("mapping_status") == "MAPPED" else None),"qualification_reason":(r.raw_data_json or {}).get("qualification_reason"),"location_scope":(r.raw_data_json or {}).get("location_scope"),"opportunity_locations":[x.location_name for x in r.opportunity_locations] or (r.raw_data_json or {}).get("opportunity_locations",[])})
+    for r,link in best_first(public_source_links(o.source_records,not_found_ids)):   # best link first (owner rule, 2026-12-17)
+        entry_url,entry_label=source_entry_link(r,link)
+        sources.append({"booklet_note":(r.raw_data_json.get("booklet_note") if isinstance(r.raw_data_json,dict) else None),"name":r.source.source_name_ar,"publication_platform":r.source.source_name_ar,"publishing_entity":source_publishing_entity(r),"source_operator":r.source.organization_name,"url":entry_url,"link_label":entry_label,"historical_url":link["historical_url"],"checked_url":link["checked_url"],"link_health":link["link_health"],"link_checked_at":link["checked_at"],"url_repaired":link["url_repaired"],"key":r.source.source_key,"source_external_id":r.source_opportunity_id,"title":r.source_title,"raw_location":r.raw_location,"raw_status":r.raw_status,"canonical_status":canonical_value("status",r.canonical_status),"status_review_flags":((((r.standardized_data_json or {}).get("fields") or {}).get("status") or {}).get("review_flags") or []),"project_stage":(r.raw_data_json or {}).get("project_stage"),"investment_model":((((r.standardized_data_json or {}).get("fields") or {}).get("investment_model") or {}).get("canonical_label") if (((r.standardized_data_json or {}).get("fields") or {}).get("investment_model") or {}).get("mapping_status") == "MAPPED" else None),"qualification_reason":(r.raw_data_json or {}).get("qualification_reason"),"location_scope":(r.raw_data_json or {}).get("location_scope"),"opportunity_locations":[x.location_name for x in r.opportunity_locations] or (r.raw_data_json or {}).get("opportunity_locations",[])})
     from .deadline_display import display_deadline
     shown_deadline=display_deadline(o.submission_deadline,[r for r in o.source_records if r.source is not None])
     kind_fields=_kind_fields(o)

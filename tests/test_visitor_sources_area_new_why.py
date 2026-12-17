@@ -194,8 +194,8 @@ def test_why_text_write_leaves_an_audit_event_without_the_text(world):
 
 def test_why_text_is_rendered_with_text_content_and_shown_only_when_saved():
     app_js = (STATIC / "app.js").read_text(encoding="utf-8")
-    assert "$(\"voWhyText\").textContent = text || \"\";" in app_js
-    assert "$(\"voWhy\").hidden = !String(text || \"\").trim();" in app_js
+    assert "$(\"whyHeroBody\").replaceChildren" in app_js   # paragraphs, textContent only
+    assert "$(\"whyHero\").hidden = !body;" in app_js
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     assert 'id="voWhyInput" rows="5" maxlength="1200"' in html
 

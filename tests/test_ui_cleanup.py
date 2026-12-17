@@ -17,7 +17,8 @@ def test_public_detail_shows_location_and_original_link_only_and_technical_block
     assert 'const admin = hasPerm("view_opportunities");' in APP_JS
     assert "${admin ? technical : publicBlock}" in APP_JS
     public_block = APP_JS[APP_JS.index("const publicBlock"):APP_JS.index("const technical")]
-    assert "فتح الإعلان الأصلي" in public_block and "الموقع:" in public_block
+    assert "sourceLinkMarkup(best, true)" in public_block and "الموقع:" in public_block
+    assert "مصادر أخرى" in public_block and 'rel="noopener noreferrer"' in APP_JS
     for banned in ("النشر حسب المصدر", "سجل التغييرات", "معرّف المصدر التقني", "جهة النشر"):
         assert banned not in public_block
 

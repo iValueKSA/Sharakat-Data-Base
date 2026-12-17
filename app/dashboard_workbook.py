@@ -212,16 +212,17 @@ def gather(db, *, today: date):
     # The same published-booklet rule as the platform (investor level, not superseded, exact source record).
     from .main import _published_booklet_rows
     from .booklet_price import excel_price_text, excel_rent_text, price_by_master
+    from .source_links import scrub_internal_text
     prices = price_by_master(db, ids) if ids else {}
     booklets: dict[int, str] = {}
     if ids:
         for oid, _level, url in db.execute(_published_booklet_rows().add_columns(OpportunityDocument.url).where(
                 OpportunityDocument.opportunity_id.in_(ids)).order_by(OpportunityDocument.id)).all():
-            booklets.setdefault(oid, url)
+            booklets.setdefault(oid, scrub_internal_text(url or ""))
     keys_by_master: dict[int, list[str]] = {}
     official: dict[int, tuple[str, str]] = {}   # master id -> (official page url, official reference)
     if ids:
-        from .source_links import UNAVAILABLE_CONFIRMED, preferred_official_record
+        from .source_links import UNAVAILABLE_CONFIRMED, preferred_official_record, scrub_internal_text
         from .link_status import dead_record_ids
         dead_ids = dead_record_ids(db)
         records_by_master: dict[int, list] = {}

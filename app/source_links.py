@@ -19,7 +19,7 @@ INVALID = "INVALID"
 
 SOURCE_PAGE_LABEL = "صفحة المصدر"   # fallback label: the publisher's page, never shown as the opportunity link
 TEMPORARILY_UNVERIFIABLE_SHOWN = TEMPORARILY_UNVERIFIABLE
-_RANK = {VALID: 0, REDIRECTED_VALID: 1, "UNVERIFIED": 2, TEMPORARILY_UNVERIFIABLE: 2}   # lower is preferred
+_RANK = {VALID: 0, REDIRECTED_VALID: 1, "UNVERIFIED": 2, TEMPORARILY_UNVERIFIABLE: 2, "SEARCH_LINK": 3}   # a search link never beats a direct link   # lower is preferred
 _FURAS_REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{2,199}$")
 _TEMP_RENTAL_ALIASES = {"TemporaryRental": "TempRental", "TempRental": "TempRental"}
 
@@ -40,6 +40,23 @@ def furas_detail_url(reference: str | None, opportunity_type: str | None) -> str
     return f"https://furas.momah.gov.sa/index.php/ar/opportunity/{quote(ref, safe='')}?{urlencode({'type': route_type})}"
 
 
+INVEST_SAUDI_SEARCH_BASE = "https://investsaudi.sa/investment-opportunities"
+# API ids of opportunity records whose search was checked in the browser (2026-12-17) and does NOT return the target
+# first (or at all). For these the search link is not shown; the rule falls back to the best other link. Re-check when
+# the site's search changes. 32289: "Al Ahsaa Independent Strategic Water Reservoir (ISWR)" → "No Opportunities found".
+INVEST_SAUDI_SEARCH_NOT_FOUND = frozenset({32289})
+
+
+def invest_saudi_search_url(title) -> str | None:
+    """The public way to open one Invest Saudi opportunity (owner, 2026-12-17): the listing page filtered by the
+    opportunity's title exactly as the API gives it, encoded with quote_plus (spaces become +). There is no per-
+    opportunity public page. None when the title is missing."""
+    from urllib.parse import quote_plus
+    if not isinstance(title, str) or not title.strip():
+        return None
+    return f"{INVEST_SAUDI_SEARCH_BASE}?opportunities-search={quote_plus(title.strip())}"
+
+
 @lru_cache(maxsize=1)
 def _link_health_index() -> dict:
     path = Path(__file__).with_name("source_link_health.json")
@@ -51,7 +68,60 @@ def _link_health_index() -> dict:
             if isinstance(row, dict) and row.get("source_record_id") is not None}
 
 
+# Internal CMS and API addresses are never shown to anyone (owner rule, 2026-12-17): the CMS back end and the JSON
+# API of a publisher are not public pages. Any URL that contains one of these markers is internal.
+INTERNAL_URL_MARKERS = ("/backend/", "/wp-json/", "wp-admin", "/sectors-opportunities/")
+INTERNAL_SOURCE_URL = "INTERNAL_SOURCE_URL"
+
+
+def is_internal_url(url) -> bool:
+    """True for a CMS/API address (see INTERNAL_URL_MARKERS). Non-strings and empty values are not internal."""
+    if not isinstance(url, str) or not url:
+        return False
+    lowered = url.casefold()
+    return any(marker in lowered for marker in INTERNAL_URL_MARKERS)
+
+
+def public_safe_url(url):
+    """The URL unchanged when it is public; None when it is an internal CMS/API address."""
+    return None if is_internal_url(url) else url
+
+
+_URL_KEYS = ("url", "historical_url", "checked_url", "stored_url")
+_INTERNAL_IN_TEXT = re.compile(r"https?://[^\s\"'<>]*(?:/backend/|/wp-json/|wp-admin|/sectors-opportunities/)[^\s\"'<>]*", re.IGNORECASE)
+
+
+def scrub_internal_text(value: str) -> str:
+    """The text without any internal CMS/API address (a URL-only value becomes an empty string)."""
+    return _INTERNAL_IN_TEXT.sub("", value).strip() if is_internal_url(value) else value
+
+
+def scrub_internal_urls(value):
+    """Backstop for every JSON response: a string that is an internal address becomes None; an internal address
+    inside free text is removed from the text. Structure is kept, so no record is dropped."""
+    if isinstance(value, dict):
+        return {key: scrub_internal_urls(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [scrub_internal_urls(item) for item in value]
+    if isinstance(value, str) and is_internal_url(value):
+        return None if value.strip().casefold().startswith(("http://", "https://")) else scrub_internal_text(value)
+    return value
+
+
 def resolve_source_link(record, source=None, audited_health: str | None = None) -> dict:
+    """The one link rule for every output (list, detail, map, investor pages, dashboards, exports).
+
+    An internal CMS/API address is never returned in any URL field: the link is marked INTERNAL_SOURCE_URL with no URL,
+    so the shared fallback shows the publisher's listing page with the label "صفحة المصدر" instead."""
+    link = _resolve_source_link(record, source, audited_health)
+    if any(is_internal_url(link.get(key)) for key in _URL_KEYS):
+        link = {**link, **{key: public_safe_url(link.get(key)) for key in _URL_KEYS}}
+        if link.get("url") is None:
+            link["link_health"] = INTERNAL_SOURCE_URL
+    return link
+
+
+def _resolve_source_link(record, source=None, audited_health: str | None = None) -> dict:
     """Resolve the display/export URL without altering raw or historical values."""
     if source is None:
         source = record.source
@@ -67,6 +137,19 @@ def resolve_source_link(record, source=None, audited_health: str | None = None) 
                     or getattr(record, "source_opportunity_id", None))
         source_type = attributes.get("OPPORTUNITYTYPE")
         canonical_url = furas_detail_url(reference, source_type)
+
+    if getattr(source, "source_key", None) == "invest-saudi":
+        # The search link is built from the API title; the stored backend address is never used (see INTERNAL_URL_MARKERS).
+        # Only the opportunity family is covered by the public opportunities search (project, PIF and regional records are not).
+        family = raw.get("source_record_family") if isinstance(raw, dict) else None
+        api_id = raw.get("id") if isinstance(raw, dict) else None
+        search_url = invest_saudi_search_url(raw.get("title") if isinstance(raw, dict) else None) \
+            if family == "opportunity" and api_id not in INVEST_SAUDI_SEARCH_NOT_FOUND else None
+        if search_url is None:
+            return {"url": None, "historical_url": stored_url, "checked_url": None, "checked_at": None,
+                    "stored_url": stored_url, "link_health": MISSING, "url_repaired": False}
+        return {"url": search_url, "historical_url": stored_url, "checked_url": search_url, "checked_at": None,
+                "stored_url": stored_url, "link_health": "SEARCH_LINK", "url_repaired": True}
 
     current_url = canonical_url or stored_url
     # Stored status from the link check (app/link_status.py), used only when it was judged for this URL.
@@ -193,6 +276,41 @@ def opportunity_link(records, not_found_ids=frozenset()) -> dict:
 def resolve_preferred_source_link(records, not_found_ids=frozenset()) -> dict:
     """Legacy name kept for the XLSX/CSV export call sites: delegates to preferred_official_link."""
     return preferred_official_link(records, not_found_ids)
+
+
+def link_target(value) -> str | None:
+    """The clickable address of a link cell: the URL itself, or the URL after the «صفحة المصدر:» label. None for an
+    unavailable link («[غير متاح]») and for any internal address, so those cells are never hyperlinks."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if text.startswith(SOURCE_PAGE_LABEL + ": "):
+        text = text[len(SOURCE_PAGE_LABEL) + 2:].strip()
+    if not text.startswith(("https://", "http://")) or is_internal_url(text):
+        return None
+    return text
+
+
+def source_entry_link(record, link: dict) -> tuple[str | None, str | None]:
+    """(url, label) shown for one source of a Master (owner rule, 2026-12-17): the record's own link as «رابط الفرصة»;
+    when it has none, the publisher's page as «صفحة المصدر»; nothing when the link is confirmed unavailable."""
+    if link.get("url"):
+        return link["url"], "رابط الفرصة"
+    if link.get("link_health") == UNAVAILABLE_CONFIRMED:
+        return None, None
+    page = publisher_page_url(getattr(record, "source", None))
+    return (page, SOURCE_PAGE_LABEL) if page else (None, None)
+
+
+def best_first(pairs) -> list:
+    """Order (record, link) pairs as every output shows them (owner rule, 2026-12-17): a direct deep link first, then the
+    Invest Saudi search link, then the labelled publisher page. The same order in the list, detail, exports and dashboards."""
+    def tier(pair):
+        url, label = source_entry_link(*pair)
+        if label == SOURCE_PAGE_LABEL or not url:
+            return 2
+        return 1 if url.startswith(INVEST_SAUDI_SEARCH_BASE + "?opportunities-search=") else 0
+    return sorted(pairs, key=tier)
 
 
 def export_link_text(link: dict) -> str | None:

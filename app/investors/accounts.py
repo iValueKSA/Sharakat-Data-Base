@@ -5,9 +5,10 @@ import re
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from ..models import InvestorAccount, InvestorDeletionRequest, InvestorEmailToken
+from ..models import (InvestorAccount, InvestorConsent, InvestorDeletionRequest, InvestorEmailToken, InvestorProfileAnswer,
+                      InvestorSession)
 from ..security import hash_password
 from ..security import audit as audit_event
 from . import approval, mailer, privacy
@@ -142,8 +143,9 @@ def update_profile(db, account: InvestorAccount, *, name=None, mobile=None, orga
     return account
 
 
-def request_deletion(db, account: InvestorAccount) -> InvestorDeletionRequest:
-    """Immediate: the account stops working and its sessions end. Completed later by the retention command."""
+def request_deletion(db, account: InvestorAccount, actor_user_id: int | None = None) -> InvestorDeletionRequest:
+    """Immediate: the account stops working and its sessions end. Completed later by the retention command (erasure).
+    An admin's request names the admin in the audit line; the investor's own request has no actor."""
     now = utcnow()
     account.status = "DELETION_REQUESTED"
     account.is_active = False
@@ -152,10 +154,45 @@ def request_deletion(db, account: InvestorAccount) -> InvestorDeletionRequest:
     request = InvestorDeletionRequest(investor_id=account.id, requested_at=now,
                                       due_at=now + timedelta(days=DELETION_GRACE_DAYS))
     db.add(request)
-    audit_event(db, "INVESTOR_DELETION_REQUESTED", None, "investor_account", str(account.id),
-                metadata={"due_days": DELETION_GRACE_DAYS})
+    audit_event(db, "INVESTOR_DELETION_REQUESTED", actor_user_id, "investor_account", str(account.id),
+                metadata={"due_days": DELETION_GRACE_DAYS, "scheduled_for": (now + timedelta(days=DELETION_GRACE_DAYS)).isoformat()})
     db.commit()
     return request
+
+
+def open_deletion_request(db, account: InvestorAccount):
+    return db.scalar(select(InvestorDeletionRequest).where(InvestorDeletionRequest.investor_id == account.id,
+                                                           InvestorDeletionRequest.completed_at.is_(None)))
+
+
+def deletion_preview(db, account: InvestorAccount) -> dict:
+    """What an erasure removes and what stays, shown to the admin before confirming. Counts only, no personal values."""
+    open_request = open_deletion_request(db, account)
+    count = lambda model: db.scalar(select(func.count()).select_from(model).where(model.investor_id == account.id)) or 0
+    return {"investor_id": account.id, "status": account.status,
+            "scheduled_for": open_request.due_at.isoformat() if open_request else None,
+            "will_delete": {"personal_fields": ["الاسم", "رقم الجوال", "اسم الجهة", "البريد الإلكتروني", "كلمة المرور"],
+                            "questionnaire_answers": count(InvestorProfileAnswer),
+                            "sessions": count(InvestorSession), "email_tokens": count(InvestorEmailToken)},
+            "stays": ["سجل الموافقة على إشعار الخصوصية (بدون بيانات شخصية)",
+                      "سطر تدقيق مجهول الهوية يُسجَّل عند الحذف النهائي"]}
+
+
+def cancel_deletion(db, account: InvestorAccount, actor_user_id: int | None) -> InvestorAccount:
+    """Ends an open deletion request before its date. The request row is closed (completed_at is set, so the retention
+    command skips it) and the account returns to its normal state. No migration: the closing time marks the cancel."""
+    request = open_deletion_request(db, account)
+    if account.status != "DELETION_REQUESTED" or request is None:
+        raise HTTPException(409, "لا يوجد طلب حذف مفتوح لهذا الحساب.")
+    now = utcnow()
+    request.completed_at = now
+    account.status = "ACTIVE" if account.email_verified_at else "DISABLED"
+    account.is_active = account.status == "ACTIVE"
+    account.updated_at = now
+    audit_event(db, "INVESTOR_DELETION_CANCELLED", actor_user_id, "investor_account", str(account.id),
+                before={"status": "DELETION_REQUESTED"}, after={"status": account.status})
+    db.commit()
+    return account
 
 
 def admin_create(db, actor_user_id: int, *, name: str, email: str, mobile: str, organization, password: str,
@@ -196,7 +233,7 @@ def set_active(db, actor_user_id: int, account: InvestorAccount, active: bool) -
     if not active:
         revoke_sessions(db, account.id)
     account.updated_at = utcnow()
-    audit_event(db, "INVESTOR_STATUS_CHANGED", actor_user_id, "investor_account", str(account.id),
+    audit_event(db, "INVESTOR_ENABLED" if account.is_active else "INVESTOR_DISABLED", actor_user_id, "investor_account", str(account.id),
                 before=before, after={"is_active": account.is_active, "status": account.status})
     db.commit()
     return account

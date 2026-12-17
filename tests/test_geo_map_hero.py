@@ -93,9 +93,9 @@ def test_geography_points_carry_kind_counts_and_coordinates_are_untouched(map_cl
 
 def test_outliers_are_listed_for_admin_only_and_never_for_anonymous_or_viewer_or_analyst(map_client):
     client, factory, ids = map_client
-    assert client.get("/api/data-dashboard/geography", cookies=_cookies(factory, "anonymous")).json()["review_points"] is None
-    assert client.get("/api/data-dashboard/geography", cookies=_cookies(factory, "viewer")).json()["review_points"] is None
-    assert client.get("/api/data-dashboard/geography", cookies=_cookies(factory, "analyst")).json()["review_points"] is None
+    assert client.get("/api/data-dashboard/geography", cookies=_cookies(factory, "anonymous")).json().get("review_points") is None
+    assert client.get("/api/data-dashboard/geography", cookies=_cookies(factory, "viewer")).json().get("review_points") is None
+    assert client.get("/api/data-dashboard/geography", cookies=_cookies(factory, "analyst")).json().get("review_points") is None
     admin = client.get("/api/data-dashboard/geography", cookies=_cookies(factory, "admin")).json()
     assert [item["id"] for item in admin["review_points"]] == [ids["D"]]
     outlier = admin["review_points"][0]
@@ -179,10 +179,10 @@ def test_title_anchor_sits_at_the_top_centre_of_the_map_and_lines_are_hidden_on_
     assert "x: container.clientWidth / 2, y: ANCHOR_TOP_PX" in MAP_JS          # inside the clipped canvas
     assert "const narrowScreen = () => !!(global.innerWidth && global.innerWidth < 720)" in MAP_JS
     assert "const anchor = config.arcAnchor && !narrowScreen() ? anchorPoint() : null" in MAP_JS
-    # the lines are drawn whether or not motion is reduced; only the moving pulses depend on it
-    assert "if (anchor && arcTo.length) {" in MAP_JS
-    assert "if (anchor && !reduce && arcTo.length) {" in MAP_JS
-    assert "ctx.strokeStyle = \"rgba(47,240,226,0.34)\"; ctx.lineWidth = 0.9" in MAP_JS   # thin teal, semi-transparent
+    # the lines are drawn whether or not motion is reduced; only the moving pulses depend on it (drawFanLines, national view)
+    assert "if (anchor && pinLayout) drawFanLines(anchor, pinLayout, t)" in MAP_JS
+    assert "if (!reduce) targets.forEach" in MAP_JS
+    assert "ctx.strokeStyle = `rgba(${FAN_RGB},${(0.42 * f).toFixed(3)})`; ctx.lineWidth = 0.9" in MAP_JS   # thin, semi-transparent accent
 
 
 def test_title_is_the_single_centred_heading_above_the_map():
@@ -194,10 +194,10 @@ def test_title_is_the_single_centred_heading_above_the_map():
 
 def test_fan_lines_exist_only_in_the_national_view_to_every_city_pin():
     """Owner (2026-12-10): the fan is drawn only in the national view, from the anchor to each city pin."""
-    assert "const fanPlane = state.mode === \"national\" ? (state.pins || []) : [];" in MAP_JS
-    assert "const arcTo = fanPlane.map(p => project(p.x, p.y, 0));" in MAP_JS
-    assert "if (anchor && arcTo.length) {" in MAP_JS          # static arcs
-    assert "if (anchor && !reduce && arcTo.length) {" in MAP_JS  # moving dots follow the same list
+    assert 'state.mode === "national" && national && state.pins' in MAP_JS   # the layout exists only in the national view
+    assert "const targets = layout.screen.filter(({ pin }) => !pin.active && MAJOR_IDS.has(pin.id));" in MAP_JS
+    assert "if (anchor && pinLayout) drawFanLines(anchor, pinLayout, t)" in MAP_JS  # static arcs
+    assert "if (!reduce) targets.forEach" in MAP_JS                 # moving dots follow the same list
     # The Al-Ahsa boundary fan and its sampler are removed, not hidden.
     for gone in ("BOUNDARY_FAN_COUNT", "boundaryFan", "evenlySpacedAlongRing", "GeoMapSampling", "fanPlane.push"):
         assert gone not in MAP_JS, gone
@@ -209,9 +209,9 @@ def test_the_view_switch_shows_the_fan_in_national_and_hides_it_in_al_ahsa():
     assert 'flyTo(to, FLIGHT_MS, "alahsa")' in MAP_JS
     # Returning to the national view switches the mode back, and the fan list is recomputed every frame.
     assert 'state.mode = "national";' in MAP_JS
-    assert MAP_JS.index("const fanPlane = state.mode") < MAP_JS.index("const arcTo = fanPlane.map")
-    # No fan is built anywhere else, so nothing can keep lines on screen in the Al-Ahsa view.
-    assert MAP_JS.count("fanPlane") == 2   # declaration and the one arc list
+    assert MAP_JS.index('state.mode === "national" && national && state.pins') < MAP_JS.index("if (anchor && pinLayout) drawFanLines")
+    # No fan is drawn anywhere else, so nothing can keep lines on screen in the Al-Ahsa view.
+    assert MAP_JS.count("drawFanLines(") == 2   # the definition and the one call
 
 
 def test_narrow_screens_move_the_toolbar_below_the_gold_pill_and_hide_the_inset():

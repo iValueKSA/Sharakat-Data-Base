@@ -100,6 +100,7 @@ PERMISSION_RULES = [
     (None, r"^/api/admin/investors/demand$", "investors_aggregate"),
     (None, r"^/api/admin/investors(/[^/]+/(approve|reject)|/reject-bulk|/pending)$", "investors_approve"),
     (None, r"^/api/admin/investors/[^/]+/(status|role)$", "investors_approve"),
+    (None, r"^/api/admin/investors/[^/]+/(deletion-preview|deletion-request|deletion-cancel)$", "investors_approve"),
     (None, r"^/api/admin/investors(/|$)", "investors_personal"),
     (None, r"^/api/admin/(questionnaire|privacy-notice|investor-settings)", "investors_config"),
     (None, r"^/api/admin/users(/|$)", "users_manage"),

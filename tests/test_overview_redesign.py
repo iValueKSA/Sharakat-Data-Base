@@ -77,7 +77,8 @@ def test_alahsa_plateau_lies_inside_the_kingdom_outline_within_two_pixels_on_a_1
 
 def test_the_separate_teal_outline_is_gone_and_the_beacon_is_drawn_on_the_national_plane():
     assert "rgba(47,240,226,0.55)" not in MAP_JS          # the old separate outline
-    assert "function drawBeacon(project)" in MAP_JS and "drawBeacon(project); drawPins(project);" in MAP_JS
+    assert "function drawBeacon(project)" in MAP_JS and "drawBeacon(project); }" in MAP_JS
+    assert "if (pinLayout) drawPinLayer(pinLayout)" in MAP_JS      # pins and labels are drawn above the beacon
     assert "const plane = state.boundary" in MAP_JS       # the same boundary plane as the Al-Ahsa view
     for part in ("ellipse(pts.base.x", "BEACON_BEAM_PX", "BEACON_CYL_PX", "BEACON_PLATE_PX"):
         assert part in MAP_JS
@@ -94,7 +95,7 @@ def test_the_whole_beacon_is_the_active_pin_hit_area_and_it_is_focusable():
 
 
 def test_muted_pins_are_not_clickable_and_hover_only_highlights():
-    drawn = MAP_JS[MAP_JS.index("function drawPins(project)"):MAP_JS.index("// National view: Al-Ahsa as a raised")]
+    drawn = MAP_JS[MAP_JS.index("function drawPinLayer(layout)"):MAP_JS.index("function tipSpot(x, y)")]
     assert "addEventListener" not in drawn and ".onclick" not in drawn
     assert "const hot = state.hoverPin === pin.id;" in MAP_JS
     hover = MAP_JS[MAP_JS.index("const setHoverPin"):MAP_JS.index('container.addEventListener("pointerleave"')]
@@ -132,7 +133,9 @@ def test_one_label_per_tower_the_count_bubble_is_hidden_where_the_pill_is_drawn(
 
 
 def test_label_collisions_are_checked_for_muted_pins_and_for_towers():
-    assert "boxes.some(o => x0 < o.x1 && x0 + w > o.x0" in MAP_JS            # muted city pin labels
+    assert "function layoutNationalLabels(project)" in MAP_JS                # muted city pin labels
+    assert "![...placed, ...blockers].some(o => rectsOverlap(r, o))" in MAP_JS   # against earlier labels and active box
+    assert "!dots.some(d => d.id !== pin.id && rectsOverlap(r, d))" in MAP_JS    # and other pins' dots
     assert "nodeBoxes.some(o => o.key !== key && hit(o))" in MAP_JS          # tower labels against every other tower
     assert "const text = `${towerLabel(c)} · ${c.count.toLocaleString" in MAP_JS
 
