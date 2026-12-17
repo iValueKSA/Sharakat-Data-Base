@@ -3073,6 +3073,62 @@ def _validate_plain_label(value, limit: int, message: str) -> str:
     if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f<>]", text): raise HTTPException(422, f"{message}: نص عادي بدون وسوم أو رموز < و >")
     return text
 
+def _strategy_identity(request: Request, permission: str) -> dict:
+    """Server-side gate for the strategy endpoints: no session or a role without the permission is a 403 with no data."""
+    identity = user_for_session(request.cookies.get(SESSION_COOKIE))
+    if not identity or not role_has(identity.get("role"), permission): raise HTTPException(403, "Insufficient permissions")
+    return identity
+
+@app.get("/api/strategy")
+def get_strategy(request: Request):
+    """The two strategy houses, the sector mapping and the counts (strategy_view). Counts use the overview's available definition."""
+    from . import strategy as strat
+    identity = _strategy_identity(request, "strategy_view")
+    with SessionLocal() as db:
+        state = strat.page_state(db, _visitor_visible_conditions())
+    state["can_manage"] = role_has(identity.get("role"), "strategy_manage")
+    return state
+
+@app.put("/api/strategy/content")
+async def set_strategy_content(request: Request):
+    from . import strategy as strat
+    identity = _strategy_identity(request, "strategy_manage")
+    try: body = await request.json()
+    except ValueError: raise HTTPException(422, "الطلب غير صالح")
+    with SessionLocal() as db:
+        current = strat.read_envelope(db, strat.CONTENT_KEY)
+        if current is None: raise HTTPException(409, "غير متاح بعد: لم تُزرع بيانات البيتين الاستراتيجيين.")
+        data = strat.validate_content((body or {}).get("content") if isinstance(body, dict) else None, current["data"])
+        envelope = strat.write_envelope(db, strat.CONTENT_KEY, data, actor_id=identity.get("id"), event="STRATEGY_CONTENT_UPDATED")
+        db.commit()
+        return {"ok": True, "content_version": envelope["version"]}
+
+@app.put("/api/strategy/mapping")
+async def set_strategy_mapping(request: Request):
+    from . import strategy as strat
+    identity = _strategy_identity(request, "strategy_manage")
+    try: body = await request.json()
+    except ValueError: raise HTTPException(422, "الطلب غير صالح")
+    with SessionLocal() as db:
+        content = strat.read_envelope(db, strat.CONTENT_KEY)
+        if content is None: raise HTTPException(409, "غير متاح بعد: لم تُزرع بيانات البيتين الاستراتيجيين.")
+        data = strat.validate_mapping(body if isinstance(body, dict) else None, content["data"])
+        envelope = strat.write_envelope(db, strat.MAPPING_KEY, data, actor_id=identity.get("id"), event="STRATEGY_MAPPING_UPDATED")
+        db.commit()
+        return {"ok": True, "mapping_version": envelope["version"]}
+
+@app.put("/api/strategy/approval")
+async def set_strategy_approval(request: Request):
+    from . import strategy as strat
+    identity = _strategy_identity(request, "strategy_manage")
+    try: body = await request.json()
+    except ValueError: raise HTTPException(422, "الطلب غير صالح")
+    if not isinstance(body, dict) or not isinstance(body.get("approved"), bool): raise HTTPException(422, "قيمة الاعتماد يجب أن تكون صحيحًا أو خطأ")
+    with SessionLocal() as db:
+        envelope = strat.write_envelope(db, strat.APPROVAL_KEY, {"approved": body["approved"]}, actor_id=identity.get("id"), event="STRATEGY_APPROVAL_CHANGED")
+        db.commit()
+        return {"ok": True, "approved": body["approved"], "approval_version": envelope["version"]}
+
 @app.put("/api/admin/visitor-why")
 async def set_visitor_why(request: Request):
     """Admin-only write of the "لماذا الأحساء؟" text. Plain text only (no markup), at most 1200 characters.
@@ -4524,7 +4580,7 @@ def export_csv(q:str="",sector:str="",sector_values:str="",activity:str="",sub_a
             prices_all=_price_by_master(db)
             first=io.StringIO();csv.writer(first).writerow(headers);yield "\ufeff"+first.getvalue()
             for o in rows:
-                o._export_authority_sector=stored_sectors.get(o.id) or canonical_value("sector",o.sector)
+                o._export_authority_sector=canonical_value("sector",stored_sectors.get(o.id) or o.sector)
                 o._export_booklet_price=_public_price_for(prices_all.get(o.id))
                 details=source_fact_summary(o);geo=_opportunity_geography(
                     db,o,pending,source_locations,reference_units,reference_datasets)
@@ -4682,7 +4738,7 @@ def export_xlsx(q:str="",sector:str="",sector_values:str="",activity:str="",sub_
                     stored_sectors=_authority_sector_by_master(db,row_ids)
                     prices=_price_by_master(db,row_ids)
                     for row in batch:
-                        row._export_authority_sector=stored_sectors.get(row.id) or canonical_value("sector",row.sector)
+                        row._export_authority_sector=canonical_value("sector",stored_sectors.get(row.id) or row.sector)
                         row._export_booklet_price=_public_price_for(prices.get(row.id))
                         row._xlsx_export_geography=_opportunity_geography(
                             db,row,pending,source_locations,reference_units,reference_datasets)

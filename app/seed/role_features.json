@@ -1,0 +1,16 @@
+{
+ "version": 1,
+ "permissions": [
+  {
+   "key": "strategy_view",
+   "default_roles": [
+    "exec-vp",
+    "general-director"
+   ]
+  },
+  {
+   "key": "strategy_manage",
+   "default_roles": []
+  }
+ ]
+}

@@ -53,7 +53,10 @@ def test_the_map_pins_use_the_same_values_as_the_type_tokens():
 
 def test_legend_and_overview_read_the_tokens_and_the_old_blue_is_gone():
     css = read("ui-theme.css")
+    # The retired blue is gone from this stylesheet; the sector data colour is declared once, in brand-tokens.css.
     assert "#378aa4" not in css.lower()
+    tokens = read("brand-tokens.css").lower()
+    assert tokens.count("--sector-accent: #378aa4") == 1
     for selector in (".em-dot-tender", ".em-dot-open", ".em-dot-missing", ".ov-seg-tender", ".ov-seg-open",
                      ".ov-seg-missing", ".ov-dot-tender", ".ov-dot-open", ".ov-dot-missing", ".ov-legend .ov-dot-open"):
         rules = re.findall(re.escape(selector) + r"\s*\{[^}]*\}", css)

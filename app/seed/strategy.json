@@ -1,0 +1,245 @@
+{
+ "version": 1,
+ "content": {
+  "ahda": {
+   "name": "البيت الاستراتيجي لهيئة تطوير الأحساء",
+   "vision": "قائد التنمية المستدامة في الأحساء",
+   "mission": "الريادة في التخطيط والتطوير الشامل للأحساء عبر تعزيز ميزاتها التنافسية، وتكامل الشراكات بما يضمن التنمية المستدامة",
+   "values": [
+    "المواءمة",
+    "المسؤولية",
+    "التكامل",
+    "الاستدامة"
+   ],
+   "pillars": [
+    {
+     "id": "01",
+     "title": "التخطيط والتطوير",
+     "objectives": [
+      {
+       "id": "1.1",
+       "text": "تعزيز توافق الخطط التنموية للجهات مع استراتيجية الأحساء وبناء قاعدة معلومات جيومكانية موحدة"
+      },
+      {
+       "id": "1.2",
+       "text": "رفع كفاءة تنفيذ المشاريع التنموية"
+      },
+      {
+       "id": "1.3",
+       "text": "تعزيز الالتزام بالسياسات واللوائح الحضرية بما يتوافق مع الهوية العمرانية الأحسائية"
+      }
+     ]
+    },
+    {
+     "id": "02",
+     "title": "الإنسان والمجتمع",
+     "objectives": [
+      {
+       "id": "2.1",
+       "text": "تعزيز المشاركة المجتمعية والوعي باستراتيجية التنمية"
+      },
+      {
+       "id": "2.2",
+       "text": "دعم الجهات في رفع جودة الحياة والارتقاء بالخدمات المقدمة للمجتمع"
+      }
+     ]
+    },
+    {
+     "id": "03",
+     "title": "التمكين والنمو",
+     "objectives": [
+      {
+       "id": "3.1",
+       "text": "تهيئة بيئة استثمارية محفّزة للنمو والتنوع الاقتصادي"
+      },
+      {
+       "id": "3.2",
+       "text": "ترسيخ مكانة الأحساء كوجهة سياحية جاذبة"
+      },
+      {
+       "id": "3.3",
+       "text": "تمكين العلاقات الاستراتيجية مع الجهات ذات العلاقة"
+      }
+     ]
+    }
+   ],
+   "enablers": [
+    {
+     "id": "04",
+     "title": "الابتكار والحلول الرقمية",
+     "objectives": [
+      {
+       "id": "4.1",
+       "text": "قيادة التحول والتكامل الرقمي للهيئة وتعزيز الامتثال السيبراني"
+      },
+      {
+       "id": "4.2",
+       "text": "تعزيز تبني الابتكار والتقنيات الذكية"
+      }
+     ]
+    },
+    {
+     "id": "05",
+     "title": "التميز المؤسسي",
+     "objectives": [
+      {
+       "id": "5.1",
+       "text": "رفع مستوى النضج المؤسسي والحوكمة"
+      },
+      {
+       "id": "5.2",
+       "text": "تعزيز منظومة إدارة الجودة والمخاطر والامتثال"
+      }
+     ]
+    },
+    {
+     "id": "06",
+     "title": "موارد البنية المؤسسية",
+     "objectives": [
+      {
+       "id": "6.1",
+       "text": "تطوير قدرات الموارد البشرية وتحسين بيئة العمل"
+      },
+      {
+       "id": "6.2",
+       "text": "تعزيز الكفاءة المالية والإنفاق"
+      }
+     ]
+    }
+   ]
+  },
+  "alahsa": {
+   "name": "البيت الاستراتيجي للأحساء",
+   "vision": "الواحة الأكبر في العالم — تاريخها العريق راسخٌ في نخيلها، وثقافتها الفريدة نابعةٌ من سكانها، وزراعتها مزدهرة في أرضها",
+   "pillars": [
+    {
+     "id": "tourism",
+     "title": "السياحة الترفيهية",
+     "description": ""
+    },
+    {
+     "id": "agriculture",
+     "title": "البيئة الزراعية المزدهرة",
+     "description": ""
+    },
+    {
+     "id": "culture",
+     "title": "الوجهة الثقافية",
+     "description": ""
+    },
+    {
+     "id": "oasis-city",
+     "title": "مدينة الواحة",
+     "description": ""
+    }
+   ],
+   "enablers": [
+    {
+     "id": "business",
+     "title": "تمكين الأعمال",
+     "description": "الخدمات اللوجستية وقطاعات التصنيع"
+    },
+    {
+     "id": "governance",
+     "title": "نموذج الحوكمة القائم على الخدمات",
+     "description": ""
+    },
+    {
+     "id": "infrastructure",
+     "title": "البنية التحتية الفعالة",
+     "description": ""
+    },
+    {
+     "id": "sustainability",
+     "title": "الاستدامة",
+     "description": ""
+    }
+   ]
+  }
+ },
+ "mapping": {
+  "version": 1,
+  "rows": [
+   {
+    "match_key": "tourism",
+    "sector_id": "sector:tourism",
+    "sector_label": "السياحة",
+    "alahsa_item": "tourism",
+    "ahda_objective": "3.2"
+   },
+   {
+    "match_key": "agriculture",
+    "sector_id": "sector:agriculture",
+    "sector_label": "الزراعة",
+    "alahsa_item": "agriculture",
+    "ahda_objective": "3.1"
+   },
+   {
+    "match_key": "culture",
+    "sector_id": "sector:culture",
+    "sector_label": "الثقافة",
+    "alahsa_item": "culture",
+    "ahda_objective": "3.2"
+   },
+   {
+    "match_key": "commercial",
+    "sector_id": "sector:commercial",
+    "sector_label": "تجاري",
+    "alahsa_item": "oasis-city",
+    "ahda_objective": "3.1"
+   },
+   {
+    "match_key": "real_estate",
+    "sector_id": "sector:real_estate",
+    "sector_label": "عقاري",
+    "alahsa_item": "oasis-city",
+    "ahda_objective": "3.1"
+   },
+   {
+    "match_key": "logistics",
+    "sector_id": "sector:logistics",
+    "sector_label": "الخدمات اللوجستية",
+    "alahsa_item": "business",
+    "ahda_objective": "3.1"
+   },
+   {
+    "match_key": "industrial",
+    "sector_id": "sector:industrial",
+    "sector_label": "صناعي",
+    "alahsa_item": "business",
+    "ahda_objective": "3.1"
+   },
+   {
+    "match_key": "environment",
+    "sector_id": "sector:environment",
+    "sector_label": "البيئة",
+    "alahsa_item": "sustainability",
+    "ahda_objective": "3.1"
+   },
+   {
+    "match_key": "education",
+    "sector_id": "sector:education",
+    "sector_label": "التعليم",
+    "alahsa_item": null,
+    "ahda_objective": "2.2"
+   },
+   {
+    "match_key": "healthcare",
+    "sector_id": "sector:healthcare",
+    "sector_label": "الرعاية الصحية",
+    "alahsa_item": null,
+    "ahda_objective": "2.2"
+   },
+   {
+    "match_key": "sports",
+    "sector_id": "sector:sports",
+    "sector_label": "الرياضة",
+    "alahsa_item": "tourism",
+    "ahda_objective": "3.2"
+   }
+  ]
+ },
+ "approval": {
+  "approved": false
+ }
+}

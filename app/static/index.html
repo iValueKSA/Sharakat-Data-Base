@@ -73,6 +73,7 @@
     <nav class="nav-list">
       <button class="nav-item active" data-view="overview"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-home"/></svg></span><span>نظرة عامة</span></button>
       <button class="nav-item" data-view="opportunities"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-briefcase"/></svg></span><span>الفرص الاستثمارية</span><span class="nav-count" id="navCount">—</span></button>
+      <button class="nav-item" data-view="strategy" data-perm="strategy_view"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-home"/></svg></span><span>الاستراتيجية</span></button>
       <button class="nav-item" data-view="investors" data-perm="investors_aggregate,investors_personal,investors_approve"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-users"/></svg></span><span>المستثمرون</span></button>
       <button class="nav-item" data-view="sources"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-database"/></svg></span><span>المصادر</span></button>
       <button class="nav-item" data-view="review" data-perm="review_decide"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-clipboard-check"/></svg></span><span>المراجعة</span><span class="nav-count" id="reviewCount">—</span></button>
@@ -287,6 +288,22 @@
             
       <section class="page-view" id="view-alerts"><div class="page-heading compact"><div><div class="eyebrow">متابعة النظام</div><h1>التنبيهات</h1><p>حالات تتطلب الاطلاع أو الإقرار من المسؤول.</p></div><div class="heading-actions"><select id="alertStatus"><option value="OPEN">مفتوحة</option><option value="ACKNOWLEDGED">تم الاطلاع</option><option value="RESOLVED">تمت المعالجة</option></select></div></div><div id="alertsList" class="alerts-list"></div><div id="emptyAlerts" class="panel table-empty show">لا توجد تنبيهات بهذه الحالة.</div></section>
 
+<section class="page-view" id="view-strategy" aria-labelledby="strategyTitle" data-perm="strategy_view">
+  <div class="page-heading compact"><div><div class="eyebrow">الاستراتيجية</div><h1 id="strategyTitle">البيتان الاستراتيجيان</h1><p id="strategyStatus"></p></div></div>
+  <div class="st-page" id="strategyBody"></div>
+  <section class="st-editor" id="strategyEditor" data-perm="strategy_manage" hidden aria-label="تحرير الاستراتيجية">
+    <h2>تحرير الاستراتيجية (للمسؤولين فقط)</h2>
+    <label class="st-check"><input type="checkbox" id="strategyApproved"> معتمد من الهيئة</label>
+    <button type="button" class="button button-dark" id="strategyApprovalSave">حفظ حالة الاعتماد</button>
+    <h3>ربط القطاعات بالركائز والأهداف</h3>
+    <div class="st-table-wrap"><table class="st-table"><thead><tr><th>القطاع</th><th>المعرّف</th><th>ركيزة الأحساء</th><th>هدف البيت الاستراتيجي</th></tr></thead><tbody id="strategyEditorMapping"></tbody></table></div>
+    <button type="button" class="button button-dark" id="strategyMappingSave">حفظ الربط</button>
+    <h3>المحتوى</h3>
+    <p class="st-note">يمكن تعديل النصوص فقط، ولا تُضاف ركائز أو أهداف ولا تُحذف. الحفظ يتحقق من الطول ومن النص العادي.</p>
+    <div id="strategyContentForm" class="st-form"></div>
+    <button type="button" class="button button-dark" id="strategyContentSave">حفظ المحتوى</button>
+  </section>
+</section>
       <section class="page-view" id="view-investors">
 <nav class="page-tabs" role="tablist" aria-label="أقسام المستثمرين" data-tab-bar="investors"><button type="button" role="tab" class="page-tab" data-tab-link="investors" data-tab-name="database" aria-selected="false" data-perm="investors_personal">قاعدة بيانات المستثمرين</button><button type="button" role="tab" class="page-tab" data-tab-link="investors" data-tab-name="pending" aria-selected="false" data-perm="investors_approve">بانتظار الموافقة <span class="tab-badge" id="invPendingBadge" hidden></span></button><button type="button" role="tab" class="page-tab" data-tab-link="investors" data-tab-name="demand" aria-selected="false" data-perm="investors_aggregate">طلب المستثمرين</button><button type="button" role="tab" class="page-tab" data-tab-link="investors" data-tab-name="questions" aria-selected="false" data-perm="investors_config">الأسئلة</button><button type="button" role="tab" class="page-tab" data-tab-link="investors" data-tab-name="settings" aria-selected="false" data-perm="investors_config">إعدادات المطابقة وسياسة الخصوصية</button></nav>
 <div class="tab-panel" data-tab-group="investors" data-tab-name="database" id="panel-investors-database">
@@ -475,6 +492,7 @@
 <script src="/static/investor-map.js?v=investor-map-5" defer></script>
 <script src="/static/investor.js?v=investor-17" defer></script>
 <script src="/static/investor-admin.js?v=investor-admin-5" defer></script>
+<script src="/static/strategy-houses.js?v=strategy-1" defer></script>
 <script src="/static/data-dashboard.js?v=ui-fix-8" defer></script>
 <script src="/static/ui-interactions.js?v=platform-dark-bento-v2" defer></script>
 <script src="/static/document-review.js?v=doc-review-v1" defer></script>

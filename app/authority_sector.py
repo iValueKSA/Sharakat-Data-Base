@@ -148,7 +148,8 @@ def authority_label_for(opportunity) -> str:
     if session is not None and opportunity.id is not None:
         stored = session.scalar(select(OpportunityAuthoritySector.sector).where(
             OpportunityAuthoritySector.opportunity_id == opportunity.id))
-    return stored or canonical_value("sector", opportunity.sector)
+    # Always the canonical display label: a stored raw key (e.g. "real_estate") must never reach an export or list.
+    return canonical_value("sector", stored or opportunity.sector)
 
 
 def classify_all(db, *, now: datetime | None = None, actor: str = ACTOR) -> dict:

@@ -43,6 +43,8 @@ PERMISSIONS = [
     ("users_manage", "المستخدمون والأدوار — حسابات الموظفين", "الإدارة"),
     ("settings_manage", "إعدادات المنصة", "الإدارة"),
     ("permissions_manage", "الصلاحيات", "الإدارة"),
+    ("strategy_view", "الاستراتيجية — عرض البيتين الاستراتيجيين", "الاستراتيجية"),
+    ("strategy_manage", "الاستراتيجية — تحرير المحتوى والربط والاعتماد", "الاستراتيجية"),
 ]
 PERMISSION_KEYS = tuple(key for key, _label, _group in PERMISSIONS)
 ALL_PERMISSIONS = frozenset(PERMISSION_KEYS)
@@ -71,6 +73,8 @@ PERMISSION_HELP = {
     "publication_control": "إلغاء نشر الفرص واعتماد المصادر الجديدة للنشر",
     "sync_log_view": "عرض سجل تحديث المصادر والأخطاء",
     "data_geo_detail": "عرض التفاصيل الجغرافية في لوحة البيانات",
+    "strategy_view": "عرض صفحة الاستراتيجية: البيتان الاستراتيجيان وعدد الفرص في كل ركيزة",
+    "strategy_manage": "تحرير نصوص البيتين الاستراتيجيين وربط القطاعات بالركائز واعتماد المحتوى",
 }
 
 DEFAULT_ROLES = {
@@ -122,6 +126,8 @@ PERMISSION_RULES = [
     (None, r"^/api/staff/area-review$", "view_opportunities"),
     (None, r"^/api/data-dashboard$", "view_opportunities"),
     (None, r"^/api/data-dashboard/geography$", "data_geo_detail"),
+    (("GET",), r"^/api/strategy$", "strategy_view"),
+    (("PUT",), r"^/api/strategy/(content|mapping|approval)$", "strategy_manage"),
     (None, r"^/api/export\.(csv|xlsx)$", "export_excel"),
     (None, r"^/api/export/(dashboard|data-appendix)\.xlsx$", "export_excel"),
     (None, r"^/api/export/(executive\.pdf|executive-print\.html)$", "export_executive_pdf"),

@@ -258,6 +258,7 @@ function applyRoleVisibility() {
     element.hidden = element.dataset.tabGroup ? (!allowed || !tabPanelOpen(element)) : !allowed;
   });
   if ((state.view === "admin" && !anyPerm(ADMIN_VIEW_PERMS)) || (state.view === "alerts" && !anyPerm(PAGE_PERMS.alerts)) || (state.view === "review" && !anyPerm(PAGE_PERMS.review)) || (state.view === "investors" && !anyPerm(INVESTOR_PERMS))) view("overview");
+  if (state.view === "strategy" && !hasPerm("strategy_view")) view("overview");
   if (state.view === "opportunities" && state.tab === "analysis" && !hasPerm("view_opportunities")) view("opportunities", "list");
   syncVisitorCta();
 }
@@ -522,7 +523,7 @@ const PAGE_TABS = { opportunities: ["list", "analysis"], investors: ["database",
 // Permissions come from the server (/api/auth/me). The server enforces them on every request; these only decide what the page shows.
 const ADMIN_VIEW_PERMS = ["view_overview", "users_manage", "settings_manage", "permissions_manage", "system_health", "sources_manage", "sync_log_view", "alerts_business"];
 const INVESTOR_PERMS = ["investors_aggregate", "investors_personal", "investors_approve"];
-const PAGE_PERMS = { review: ["review_decide"], alerts: ["alerts_business", "alerts_technical"], admin: ADMIN_VIEW_PERMS, investors: INVESTOR_PERMS };
+const PAGE_PERMS = { review: ["review_decide"], alerts: ["alerts_business", "alerts_technical"], admin: ADMIN_VIEW_PERMS, investors: INVESTOR_PERMS, strategy: ["strategy_view"] };
 async function loadPermissions() {
   try { const response = await fetch("/api/auth/me", { credentials: "same-origin" }); const body = response.ok ? await response.json() : {}; state.permissions = new Set(body.permissions || []); if (state.user) state.user.role_label = body.role_label; }
   catch { state.permissions = new Set(); }
@@ -560,6 +561,7 @@ function view(name, tab) {
   if (name === "review") { window.loadNewSourceReview?.(); if (active === "documents") window.loadDocumentReview?.(); else loadReview(); }
   if (name === "alerts") loadAlerts();
   if (name === "investors") window.loadInvestorsPage?.(active);
+  if (name === "strategy") window.loadStrategyPage?.();
   if (name === "overview") loadDashboard();   // opening ?view=overview directly (or via an old link) must load the panels too
   if (name === "admin") {
     if (anyPerm(["users_manage", "system_health", "sources_manage"])) loadAdmin();
