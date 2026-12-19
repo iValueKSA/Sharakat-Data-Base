@@ -12,5 +12,16 @@
    "key": "strategy_manage",
    "default_roles": []
   }
- ]
+ ],
+ "role_themes": {
+  "defaults": {
+   "admin": "rasd",
+   "exec-vp": "luxury",
+   "general-director": "command",
+   "analyst": "analysis",
+   "it": "tech",
+   "viewer": "rasd",
+   "general-staff": "analysis"
+  }
+ }
 }

@@ -224,6 +224,8 @@ async function promptLogin() {
 const AUTH_NOTE = "متاح بعد تسجيل الدخول";
 async function api(url, options = {}) {
   const headers = { ...(options.headers || {}) };
+  // Tags every request from this page as the editor's (audit origin "editor"); other callers are tagged "script".
+  if (!headers["X-Sharakat-Client"]) headers["X-Sharakat-Client"] = "editor";
   const method = String(options.method || "GET").toUpperCase();
   let response = await fetch(url, { ...options, headers, credentials: "same-origin" });
   if (response.status === 401 && !url.startsWith("/api/auth/")) {
@@ -314,7 +316,7 @@ function voBarWidth(count, max) {
 function voBars(rows, hrefFor) {
   const max = Math.max(0, ...rows.map(row => row.count));
   return `<ul class="vo-bars">${rows.map(row => {
-    const body = `<span class="vo-bar-name">${safe(row.name)}</span><span class="vo-bar-track" aria-hidden="true"><span class="vo-bar-fill" style="width:${voBarWidth(row.count, max)}%"></span></span><b class="vo-bar-value">${voInt(row.count)}</b>`;
+    const body = `<span class="vo-bar-name">${safe(row.name)}</span><span class="vo-bar-track rtl-bar" aria-hidden="true"><span class="vo-bar-fill rtl-bar-fill" style="width:${voBarWidth(row.count, max)}%"></span></span><b class="vo-bar-value">${voInt(row.count)}</b>`;
     const href = hrefFor ? hrefFor(row) : "";
     return `<li>${href ? `<a href="${safe(href)}">${body}</a>` : `<span class="vo-bar-row">${body}</span>`}</li>`;
   }).join("")}</ul>`;
@@ -369,7 +371,7 @@ function renderVoTowns(stats, total) {
   const max = Math.max(1, ...rows.map(row => row.count));
   box.innerHTML = `<ul class="vo-bars vo-town-bars">${rows.map(row => {
     const pct = (row.count / total * 100).toLocaleString("ar-SA-u-nu-latn", { maximumFractionDigits: 1 });
-    const body = `<span class="vo-bar-name">${safe(row.name)}</span><span class="vo-bar-track" aria-hidden="true"><span class="vo-bar-fill" style="width:${voBarWidth(row.count, max)}%"></span></span><b class="vo-bar-value">${voInt(row.count)} <small>(${pct}%)</small></b>`;
+    const body = `<span class="vo-bar-name">${safe(row.name)}</span><span class="vo-bar-track rtl-bar" aria-hidden="true"><span class="vo-bar-fill rtl-bar-fill" style="width:${voBarWidth(row.count, max)}%"></span></span><b class="vo-bar-value">${voInt(row.count)} <small>(${pct}%)</small></b>`;
     const href = row.ids.length && row.name !== "غير محدد" ? `?view=opportunities&tab=list&map_ids=${encodeURIComponent(row.ids.join(","))}` : "";
     return `<li>${href ? `<a href="${safe(href)}" aria-label="${safe(row.name)}: ${voInt(row.count)} فرصة">${body}</a>` : `<span class="vo-bar-row">${body}</span>`}</li>`;
   }).join("")}</ul><p class="vo-town-total">المجموع ${voInt(assigned + unassigned)} من ${voInt(total)} فرصة متاحة</p>`;
@@ -519,13 +521,13 @@ async function renderVisitorSources() {
 const pageNames = { overview: "نظرة عامة", opportunities: "الفرص الاستثمارية", investors: "المستثمرون", sources: "المصادر", review: "المراجعة", alerts: "التنبيهات", admin: "إعدادات المنصة" };
 // Old views now live inside the four pages (or in the admin pages). Old links keep working through these redirects.
 const ROUTE_ALIASES = { "data-dashboard": ["opportunities", "analysis"], activity: ["sources", "log"], documents: ["review", "documents"], executive: ["overview"] };
-const PAGE_TABS = { opportunities: ["list", "analysis"], investors: ["database", "pending", "demand", "questions", "settings"], sources: ["sources", "log"], review: ["data", "documents"], admin: ["general", "permissions"] };
+const PAGE_TABS = { strategy: ["alahsa", "ahda"], opportunities: ["list", "analysis"], investors: ["database", "pending", "demand", "questions", "settings"], sources: ["sources", "log"], review: ["data", "documents"], admin: ["general", "permissions", "role-themes"] };
 // Permissions come from the server (/api/auth/me). The server enforces them on every request; these only decide what the page shows.
 const ADMIN_VIEW_PERMS = ["view_overview", "users_manage", "settings_manage", "permissions_manage", "system_health", "sources_manage", "sync_log_view", "alerts_business"];
 const INVESTOR_PERMS = ["investors_aggregate", "investors_personal", "investors_approve"];
 const PAGE_PERMS = { review: ["review_decide"], alerts: ["alerts_business", "alerts_technical"], admin: ADMIN_VIEW_PERMS, investors: INVESTOR_PERMS, strategy: ["strategy_view"] };
 async function loadPermissions() {
-  try { const response = await fetch("/api/auth/me", { credentials: "same-origin" }); const body = response.ok ? await response.json() : {}; state.permissions = new Set(body.permissions || []); if (state.user) state.user.role_label = body.role_label; }
+  try { const response = await fetch("/api/auth/me", { credentials: "same-origin" }); const body = response.ok ? await response.json() : {}; document.documentElement.dataset.theme = body.theme || "rasd"; state.permissions = new Set(body.permissions || []); if (state.user) state.user.role_label = body.role_label; }
   catch { state.permissions = new Set(); }
 }
 async function loadCurrentUser() {
@@ -567,6 +569,7 @@ function view(name, tab) {
     if (anyPerm(["users_manage", "system_health", "sources_manage"])) loadAdmin();
     window.loadRoleOptions?.();
     if (active === "permissions") window.loadPermissionsTab?.();
+    if (active === "role-themes") window.loadRoleThemes?.();
     window.renderAlertSoundSettings?.();
   }
 }
@@ -733,7 +736,7 @@ function renderMapTypeCounts(data) {
 function renderOverviewAssets(exec) {
   const max = Math.max(1, ...exec.assets.top.map(row => row.count), exec.assets.other.count);
   // Proportional width; the 4px floor is a pixel minimum, so a count of 1 is not drawn as a large bar.
-  const bar = count => `<span class="ov-bar"><i style="width:${count && max ? count / max * 100 : 0}%;min-width:${count ? 4 : 0}px"></i></span>`;
+  const bar = count => `<span class="ov-bar rtl-bar"><i class="rtl-bar-fill" style="width:${count && max ? count / max * 100 : 0}%;min-width:${count ? 4 : 0}px"></i></span>`;
   const rows = exec.assets.top.map(row => {
     const inner = `<span class="ov-row-name">${safe(row.name)}</span>${bar(row.count)}<b class="ov-row-value">${ovNum(row.count)}</b>`;
     // The "غير محدد" bucket is not a filter target: a click would open the list with that value selected.
@@ -766,7 +769,7 @@ function renderSectorChart(sectors, available) {
     const share = total ? count / total * 100 : 0;
     const width = count ? share : 0;
     const badge = (priority ? ' <small class="ov-priority">أولوية</small>' : "") + (gap ? ' <small class="ov-gap">فجوة</small>' : "");
-    return `<div class="sector-item${priority ? " is-priority" : ""}"><span>${safe(label)}${badge}</span><b>${ovNum(count)} · ${ovPct(count, total)}</b><div class="sector-line"><span style="width:${width}%;min-width:${count ? 4 : 0}px"></span></div></div>`;
+    return `<div class="sector-item${priority ? " is-priority" : ""}"><span>${safe(label)}${badge}</span><b>${ovNum(count)} · ${ovPct(count, total)}</b><div class="sector-line rtl-bar"><span class="rtl-bar-fill" style="width:${width}%;min-width:${count ? 4 : 0}px"></span></div></div>`;
   }).join("") : '<div class="loading">ستظهر بيانات القطاعات عند توفر فرص مصنفة.</div>';
 }
 // Six calendar months from the current Riyadh month (zero months included), then the undated count.
@@ -786,7 +789,7 @@ function renderDeadlineMonths(months, undated) {
     const [year, month] = key.split("-");
     const count = counts.get(key) || 0;
     // Years are plain digits: no thousands separator (2026, never 2,026).
-    return `<div class="sector-item"><span>${OVERVIEW_MONTHS[Number(month) - 1]} ${year}</span><b>${ovNum(count)}</b><div class="sector-line"><span style="width:${count && max ? count / max * 100 : 0}%;min-width:${count ? 4 : 0}px"></span></div></div>`;
+    return `<div class="sector-item"><span>${OVERVIEW_MONTHS[Number(month) - 1]} ${year}</span><b>${ovNum(count)}</b><div class="sector-line rtl-bar"><span class="rtl-bar-fill" style="width:${count && max ? count / max * 100 : 0}%;min-width:${count ? 4 : 0}px"></span></div></div>`;
   }).join("");
   const later = months.filter(row => !keys.includes(row.month)).reduce((sum, row) => sum + Number(row.count || 0), 0);
   $("deadlineMonths").innerHTML = rows + (later ? `<p class="ov-note">${ovNum(later)} فرصة موعدها بعد هذه الفترة</p>` : "") + `<p class="ov-note">${ovNum(undated)} فرصة متاحة موعدها غير محدد</p>`;
@@ -1448,7 +1451,14 @@ async function loadAdmin() {
     const dqFailures = [...(dq.failed_gates || []), ...(dq.warning_gates || [])];
     $("dqFailureDetails").innerHTML = dqFailures.length ? `<details><summary>تفاصيل الحالات (${dqFailures.length.toLocaleString("en-US-u-nu-latn")})</summary>${dqFailures.map(gate => `<div class="dq-failure ${gate.status === "FAIL" ? "is-fail" : "is-warning"}"><b>${safe(gate.gate_key)}</b><span>${safe(gate.domain)} · ${safe(gate.status)}</span><small>${safe(gate.message || "")}</small>${gate.sample_ids?.length ? `<small>معرّفات: ${safe(gate.sample_ids.join("، "))}</small>` : ""}</div>`).join("")}</details>` : '<p class="dq-clear">لا توجد إخفاقات أو تحذيرات في آخر تشغيل.</p>';
     $("scheduleList").innerHTML = (schedules.sources || []).map(item => `<div class="schedule-row"><b>${safe(state.sources.find(source => source.key === item.source_key)?.name || item.source_key)}</b><span>${item.enabled ? "مفعّل" : "متوقف"}</span><span>كل ${Number(item.interval_minutes).toLocaleString("en-US-u-nu-latn")} دقيقة</span><span>آخر تشغيل: ${date(item.last_run)}</span><span>الحالة: ${safe(statusLabel(item.health))}</span></div>`).join("") || '<div class="loading">لا توجد جداول مصادر.</div>';
-    $("userList").innerHTML = users.map(user => `<div class="user-row"><b>${safe(user.display_name)}</b><span>${safe(user.email)}</span><span>${roleLabel(user.role, window.roleLabels?.[user.role])} · ${user.is_active ? "نشط" : "معطّل"}</span>${user.kind === "investor" ? `<a class="button button-quiet" href="?view=investors&tab=database">عرض في صفحة المستثمرين</a>${hasPerm("investors_approve") && user.status !== "DELETED" ? investorControlsMarkup(user) : ""}` : user.id === state.user?.id ? "<small>الحساب الحالي</small>" : `${user.is_active ? `<button class="button button-quiet" data-disable-user="${user.id}">تعطيل الحساب</button>` : `<button class="button button-quiet" data-enable-user="${user.id}">إعادة التفعيل</button>`}<button class="button button-quiet" data-delete-user="${user.id}" data-email="${safe(user.email)}">حذف نهائي</button>`}</div>`).join("") || '<div class="loading">لا يوجد مستخدمون.</div>';
+    $("userList").innerHTML = users.map(user => `<div class="user-row"><b>${safe(user.display_name)}</b><span>${safe(user.email)}</span><span>${roleLabel(user.role, window.roleLabels?.[user.role])} · ${user.is_active ? "نشط" : "معطّل"}</span>${user.kind === "investor" ? "" : `<button class="button button-quiet" data-rename-user="${user.id}" data-name="${safe(user.display_name)}">تعديل الاسم</button>`}${user.kind === "investor" ? `<a class="button button-quiet" href="?view=investors&tab=database">عرض في صفحة المستثمرين</a>${hasPerm("investors_approve") && user.status !== "DELETED" ? investorControlsMarkup(user) : ""}` : user.id === state.user?.id ? "<small>الحساب الحالي</small>" : `${user.is_active ? `<button class="button button-quiet" data-disable-user="${user.id}">تعطيل الحساب</button>` : `<button class="button button-quiet" data-enable-user="${user.id}">إعادة التفعيل</button>`}<button class="button button-quiet" data-delete-user="${user.id}" data-email="${safe(user.email)}">حذف نهائي</button>`}</div>`).join("") || '<div class="loading">لا يوجد مستخدمون.</div>';
+    document.querySelectorAll("[data-rename-user]").forEach(button => button.onclick = async () => {
+      const id = button.dataset.renameUser;
+      const name = await appPrompt("اكتب الاسم الظاهر للحساب كما سيظهر في المنصة.", button.dataset.name || "", { title: "الاسم الظاهر", label: "الاسم الظاهر", confirmText: "حفظ" });
+      if (name === null) return;
+      if (!name.trim()) { toast("اكتب الاسم الظاهر ولا يُترك فارغاً."); return; }
+      try { await api(`/api/admin/users/${id}/display-name`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ display_name: name.trim() }) }); toast("تم حفظ الاسم الظاهر"); loadAdmin(); } catch (error) { toast(error.message); }
+    });
     document.querySelectorAll("[data-investor-delete]").forEach(button => button.onclick = () => investorDeletionRequest(button.dataset.investorDelete));
     document.querySelectorAll("[data-investor-cancel-deletion]").forEach(button => button.onclick = () => investorDeletionCancel(button.dataset.investorCancelDeletion));
     document.querySelectorAll("[data-investor-active]").forEach(button => button.onclick = async () => { const active = button.dataset.nextActive === "true"; if (!await appConfirm(active ? "سيُفعّل هذا الحساب الاستثماري. هل تريد المتابعة؟" : "سيُعطّل هذا الحساب الاستثماري وتُنهى جلساته. هل تريد المتابعة؟")) return; try { await api(`/api/admin/investors/${button.dataset.investorActive}/status`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ active }) }); toast(active ? "تم تفعيل الحساب" : "تم تعطيل الحساب"); loadAdmin(); } catch (error) { toast(error.message); } });

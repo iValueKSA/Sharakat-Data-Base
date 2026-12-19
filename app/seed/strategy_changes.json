@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "changes": [
+    {
+      "id": "alahsa-business-description-2026-12-19",
+      "target": "content",
+      "house": "alahsa",
+      "block": "enablers",
+      "item": "business",
+      "field": "description",
+      "old": "الخدمات اللوجستية وقطاعات التصنيع",
+      "new": "توفير بيئة فاعلة للأعمال وقطاعات النمو الحيوية: بما يشمل الخدمات اللوجستية وقطاعات التصنيع"
+    },
+    {
+      "id": "mapping-real-estate-label-2026-12-19",
+      "target": "mapping",
+      "sector_id": "sector:real_estate",
+      "field": "sector_label",
+      "old": "عقاري",
+      "new": "العقارات والإنشاءات"
+    }
+  ]
+}

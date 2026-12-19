@@ -18,15 +18,17 @@ from pathlib import Path
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
+from .audit_origin import SEED_ORIGIN, current_origin, origin_set
 from .authority_sector import AUTHORITY_SECTOR
 from .models import Opportunity, SyncJob, SystemSetting
 from .security import audit
-from .standardization import canonical_id
+from .standardization import canonical_id, canonical_value
 
 SEED_DIR = Path(__file__).resolve().parent / "seed"
 CONTENT_KEY = "strategy.content"
 MAPPING_KEY = "strategy.mapping"
 APPROVAL_KEY = "strategy.approval"
+EDITS_KEY = "strategy.content_edits"  # paths of content fields an admin has saved: the seed never fills these
 SEED_MARK_KEY = "seed.role_features"
 UNSPECIFIED = "sector:unspecified"
 ACTIVE_SYNC_STATES = ("RUNNING", "RETRYING")
@@ -57,7 +59,7 @@ def _digest(value) -> str:
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
-def write_envelope(db, key: str, data, *, actor_id: int | None, event: str, now: datetime | None = None) -> dict:
+def write_envelope(db, key: str, data, *, actor_id: int | None, event: str, now: datetime | None = None, extra: dict | None = None) -> dict:
     """Stores `data` under `key`, bumping the version, and writes one audit event. Caller commits."""
     now = now or datetime.now(timezone.utc)
     current = read_envelope(db, key)
@@ -71,7 +73,7 @@ def write_envelope(db, key: str, data, *, actor_id: int | None, event: str, now:
         row.value = text
     audit(db, event, actor_id, "strategy_setting", key,
           before={"version": before_version, "hash": _digest((current or {}).get("data"))},
-          after={"version": envelope["version"], "hash": _digest(data)})
+          after={"version": envelope["version"], "hash": _digest(data)}, metadata={**current_origin(), **(extra or {})})
     return envelope
 
 
@@ -89,7 +91,11 @@ def seed_plan(db, matrix_load) -> dict:
     items = []
     for key, source in ((CONTENT_KEY, strategy["content"]), (MAPPING_KEY, strategy["mapping"]), (APPROVAL_KEY, {"approved": strategy["approval"]["approved"]})):
         exists = read_envelope(db, key) is not None
-        items.append({"target": key, "action": "skip" if exists else "add", "reason": "exists: admin edits kept" if exists else "missing: seeded"})
+        items.append({"target": key, "action": "skip" if exists else "add", "reason": "exists: kept as is, not rewritten" if exists else "missing: seeded"})
+    items.extend(seed_description_plan(db))
+    items.extend(seed_change_plan(db))
+    from . import themes
+    items.extend({**item, "target": item["target"]} for item in themes.seed_theme_plan(db))
     mark = read_envelope(db, SEED_MARK_KEY) or {}
     applied = dict((mark.get("data") or {}).get("applied") or {})
     matrix = matrix_load(db)
@@ -116,7 +122,13 @@ def seed_plan(db, matrix_load) -> dict:
 
 
 def seed_apply(db, *, actor_id: int | None = None, now: datetime | None = None) -> dict:
-    """Applies the plan. Idempotent: a second run finds everything present and changes nothing. Caller commits."""
+    """Applies the plan. Idempotent: a second run finds everything present and changes nothing. Caller commits.
+    Every audit event it writes is tagged client "seed"."""
+    with origin_set(SEED_ORIGIN):
+        return _seed_apply(db, actor_id=actor_id, now=now)
+
+
+def _seed_apply(db, *, actor_id: int | None = None, now: datetime | None = None) -> dict:
     from . import permissions
     now = now or datetime.now(timezone.utc)
     plan = seed_plan(db, permissions.load_matrix)
@@ -124,6 +136,11 @@ def seed_apply(db, *, actor_id: int | None = None, now: datetime | None = None) 
     written = []
     if read_envelope(db, CONTENT_KEY) is None:
         write_envelope(db, CONTENT_KEY, strategy["content"], actor_id=actor_id, event="SEED_STRATEGY_CONTENT", now=now); written.append(CONTENT_KEY)
+    if read_envelope(db, CONTENT_KEY) is not None and apply_seed_descriptions(db, actor_id=actor_id, now=now):
+        written.append(CONTENT_KEY)
+    written.extend(apply_seed_changes(db, actor_id=actor_id, now=now))
+    from . import themes
+    written.extend(themes.apply_seed_themes(db, actor_id=actor_id, now=now))
     if read_envelope(db, MAPPING_KEY) is None:
         write_envelope(db, MAPPING_KEY, strategy["mapping"], actor_id=actor_id, event="SEED_STRATEGY_MAPPING", now=now); written.append(MAPPING_KEY)
     if read_envelope(db, APPROVAL_KEY) is None:
@@ -142,7 +159,7 @@ def seed_apply(db, *, actor_id: int | None = None, now: datetime | None = None) 
         else:
             row.value = text
         audit(db, "SEED_ROLE_GRANTS", actor_id, "permissions_matrix", permissions.MATRIX_KEY,
-              after={"version": new_version}, metadata={"grants": plan["grants"]})
+              after={"version": new_version}, metadata={"grants": plan["grants"], **current_origin()})
         written.append(permissions.MATRIX_KEY)
     if plan["features_pending"]:
         mark = read_envelope(db, SEED_MARK_KEY) or {}
@@ -167,6 +184,231 @@ def _plain(value, limit: int, label: str) -> str:
     return text
 
 
+def _template() -> dict:
+    return load_seed("strategy.json")["content"]
+
+
+def normalize_content(data: dict) -> dict:
+    """Fills keys that an older stored content does not have (optional mission, values, objective slots, descriptions)
+    from the seed structure, with empty text. Never changes an existing value, and never adds or removes an id."""
+    out = json.loads(json.dumps(data))
+    template = _template()
+    for house, spec in template.items():
+        target = out.setdefault(house, {})
+        for key in ("mission", "values"):
+            if key in spec and key not in target:
+                target[key] = [""] * len(spec[key]) if key == "values" else ""
+        for block in ("pillars", "enablers"):
+            current_items = {str(i.get("id")): i for i in target.get(block, [])}
+            for item in spec[block]:
+                entry = current_items.get(str(item["id"]))
+                if entry is None:
+                    continue
+                if "description" in item and "description" not in entry:
+                    entry["description"] = ""
+                if "objectives" in item and "objectives" not in entry:
+                    entry["objectives"] = [{"id": o["id"], "text": ""} for o in item["objectives"]]
+    return out
+
+
+def flatten_paths(node, prefix: str = "") -> dict:
+    """Leaf values by dotted path, with list indices as numbers: the same paths the editor form uses."""
+    if isinstance(node, dict):
+        out = {}
+        for key, value in node.items():
+            out.update(flatten_paths(value, f"{prefix}.{key}" if prefix else str(key)))
+        return out
+    if isinstance(node, list):
+        out = {}
+        for index, value in enumerate(node):
+            out.update(flatten_paths(value, f"{prefix}.{index}" if prefix else str(index)))
+        return out
+    return {prefix: node}
+
+
+def changed_paths(old: dict, new: dict) -> list[str]:
+    before, after = flatten_paths(old), flatten_paths(new)
+    return sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
+
+
+def read_edited_paths(db) -> set[str]:
+    envelope = read_envelope(db, EDITS_KEY) or {}
+    return set((envelope.get("data") or {}).get("paths") or [])
+
+
+RESTORABLE = re.compile(r"^(alahsa|ahda)\.(vision|mission|values\.\d+|(pillars|enablers)\.\d+\.(title|description)|(pillars|enablers)\.\d+\.objectives\.\d+\.text)$")
+
+
+def _clip(value, limit: int = 1000) -> str:
+    text = "" if value is None else str(value)
+    return text if len(text) <= limit else text[:limit]
+
+
+def _walk(node, path: str, *, set_to=None):
+    keys = path.split(".")
+    for key in keys[:-1]:
+        node = node[int(key)] if key.isdigit() else node[key]
+    last = keys[-1]
+    last = int(last) if last.isdigit() else last
+    if set_to is None:
+        return node[last]
+    node[last] = set_to
+    return None
+
+
+def restore_field(db, path, *, actor_id: int | None, now: datetime | None = None) -> dict:
+    """Restores one text field to its seed value and removes it from the admin-edit record, so a later seed can reach it.
+    Raises ValueError for a field that cannot be restored, LookupError when nothing is seeded yet."""
+    if not isinstance(path, str) or not RESTORABLE.match(path):
+        raise ValueError("هذا الحقل لا يُسترجع")
+    stored = read_envelope(db, CONTENT_KEY)
+    if stored is None:
+        raise LookupError("غير متاح بعد: لم تُزرع بيانات البيتين الاستراتيجيين.")
+    seed_value = _walk(load_seed("strategy.json")["content"], path)
+    if not isinstance(seed_value, str):
+        raise ValueError("هذا الحقل لا يُسترجع")
+    data = normalize_content(stored["data"])
+    before = _walk(data, path)
+    _walk(data, path, set_to=seed_value)
+    envelope = write_envelope(db, CONTENT_KEY, data, actor_id=actor_id, event="STRATEGY_FIELD_RESTORED", now=now,
+                              extra={"field": path, "previous": _clip(before), "new": _clip(seed_value)})
+    edited = read_edited_paths(db)
+    if path in edited:
+        write_envelope(db, EDITS_KEY, {"paths": sorted(edited - {path})}, actor_id=actor_id,
+                       event="STRATEGY_FIELD_RESTORE_RECORD_UPDATED", now=now)
+    return {"envelope": envelope, "path": path, "value": seed_value, "replaced": before}
+
+
+def save_content(db, payload, current_data: dict, *, actor_id: int | None, now: datetime | None = None) -> dict:
+    """Validates and stores an admin's content save, and records which fields it changed so the seed never refills them."""
+    before = normalize_content(current_data)
+    data = validate_content(payload, before)
+    changed = changed_paths(before, data)
+    changes = [{"field": path, "previous": _clip(_walk(before, path)), "new": _clip(_walk(data, path))} for path in changed[:50]]
+    envelope = write_envelope(db, CONTENT_KEY, data, actor_id=actor_id, event="STRATEGY_CONTENT_UPDATED", now=now, extra={"changes": changes})
+    if changed:
+        paths = sorted(read_edited_paths(db) | set(changed))
+        write_envelope(db, EDITS_KEY, {"paths": paths}, actor_id=actor_id, event="STRATEGY_CONTENT_EDITS_RECORDED", now=now)
+    return {"envelope": envelope, "changed": changed}
+
+
+def seed_description_plan(db) -> list[dict]:
+    """The seed texts for empty description and objective fields. Fills only empty fields that no admin has edited."""
+    stored = read_envelope(db, CONTENT_KEY)
+    if stored is None:
+        return []
+    current = flatten_paths(normalize_content(stored["data"]))
+    edited = read_edited_paths(db)
+    items = []
+    changes = load_seed(CHANGES_FILE)["changes"]
+    for path, seed_text in flatten_paths(_template()).items():
+        if not (path.startswith("alahsa.") and path.endswith(".description")):
+            continue  # the seed fills Al-Ahsa descriptions only; objective texts are never refilled
+        if not isinstance(seed_text, str) or not seed_text.strip():
+            continue
+        if path in edited:
+            items.append({"target": f"strategy.content:{path}", "action": "skip", "reason": "admin-edited: kept"})
+        elif current.get(path, "") == "":
+            items.append({"target": f"strategy.content:{path}", "action": "fill", "reason": "empty: seed text", "value": seed_text})
+        elif any(c.get("target") == "content" and c.get("old") == current.get(path, "") for c in changes):
+            continue  # the text is an old seed text: reported once, by seed_change_plan
+        else:
+            items.append({"target": f"strategy.content:{path}", "action": "skip", "reason": "already has text: kept"})
+    return items
+
+
+CHANGES_FILE = "strategy_changes.json"
+
+
+def _content_index(data: dict, house: str, block: str, item: str) -> int | None:
+    for index, entry in enumerate(data[house][block]):
+        if entry.get("id") == item:
+            return index
+    return None
+
+
+def seed_change_plan(db) -> list[dict]:
+    """Changes to seed text that already exists on DEV. Rule: a field changes ONLY when its current value equals the
+    previous seed text exactly AND no admin has edited it. Anything else is kept and reported."""
+    items = []
+    edited = read_edited_paths(db)
+    for change in load_seed(CHANGES_FILE)["changes"]:
+        if change["target"] == "content":
+            stored = read_envelope(db, CONTENT_KEY)
+            if stored is None:
+                continue
+            data = normalize_content(stored["data"])
+            index = _content_index(data, change["house"], change["block"], change["item"])
+            if index is None:
+                continue
+            path = f'{change["house"]}.{change["block"]}.{index}.{change["field"]}'
+            current = data[change["house"]][change["block"]][index][change["field"]]
+        else:
+            stored = read_envelope(db, MAPPING_KEY)
+            if stored is None:
+                continue
+            path = f'{change["sector_id"]}:{change["field"]}'
+            row = next((r for r in stored["data"]["rows"] if r["sector_id"] == change["sector_id"]), None)
+            if row is None:
+                continue
+            current = row[change["field"]]
+        target = f'strategy.{change["target"]}:{path}'
+        if path in edited:
+            action, reason = "skip", "admin-edited: kept"
+        elif current == change["new"]:
+            action, reason = "skip", "already the new seed text"
+        elif current == change["old"]:
+            action, reason = "change", f'matches the previous seed text ({change["id"]})'
+        else:
+            action, reason = "skip", "current text differs from the previous seed text: kept"
+        items.append({"target": target, "action": action, "reason": reason, "change_id": change["id"],
+                      "value": change["new"] if action == "change" else None})
+    return items
+
+
+def apply_seed_changes(db, *, actor_id: int | None = None, now: datetime | None = None) -> list[str]:
+    """Applies the changes that match. Idempotent: an applied value no longer matches the previous seed text."""
+    pending = [item for item in seed_change_plan(db) if item["action"] == "change"]
+    if not pending:
+        return []
+    changes = {c["id"]: c for c in load_seed(CHANGES_FILE)["changes"]}
+    written = []
+    for item in pending:
+        change = changes[item["change_id"]]
+        if change["target"] == "content":
+            stored = read_envelope(db, CONTENT_KEY)
+            data = normalize_content(stored["data"])
+            index = _content_index(data, change["house"], change["block"], change["item"])
+            data[change["house"]][change["block"]][index][change["field"]] = change["new"]
+            write_envelope(db, CONTENT_KEY, data, actor_id=actor_id, event="SEED_STRATEGY_CHANGE", now=now)
+            written.append(CONTENT_KEY)
+        else:
+            stored = read_envelope(db, MAPPING_KEY)
+            for row in stored["data"]["rows"]:
+                if row["sector_id"] == change["sector_id"]:
+                    row[change["field"]] = change["new"]
+            write_envelope(db, MAPPING_KEY, stored["data"], actor_id=actor_id, event="SEED_STRATEGY_CHANGE", now=now)
+            written.append(MAPPING_KEY)
+    return written
+
+
+def apply_seed_descriptions(db, *, actor_id: int | None = None, now: datetime | None = None) -> list[str]:
+    """Writes the seed text into the empty fields only. Idempotent: a second run has nothing empty to fill."""
+    fills = [item for item in seed_description_plan(db) if item["action"] == "fill"]
+    if not fills:
+        return []
+    stored = read_envelope(db, CONTENT_KEY)
+    data = normalize_content(stored["data"])
+    for item in fills:
+        keys = item["target"].split(":", 1)[1].split(".")
+        node = data
+        for key in keys[:-1]:
+            node = node[int(key)] if key.isdigit() else node[key]
+        node[keys[-1]] = item["value"]
+    write_envelope(db, CONTENT_KEY, data, actor_id=actor_id, event="SEED_STRATEGY_DESCRIPTIONS", now=now)
+    return [item["target"] for item in fills]
+
+
 def validate_content(payload, current: dict) -> dict:
     """Texts may change; the structure and every id must match the current content exactly (no add or remove)."""
     if not isinstance(payload, dict):
@@ -178,12 +420,13 @@ def validate_content(payload, current: dict) -> dict:
             raise HTTPException(422, f"البيت {house} مفقود")
         result = {"name": _plain(new.get("name"), LIMITS["name"], "الاسم"),
                   "vision": _plain(new.get("vision"), LIMITS["vision"], "الرؤية")}
-        if house == "ahda":
-            result["mission"] = _plain(new.get("mission"), LIMITS["mission"], "الرسالة")
+        if "mission" in spec:
+            result["mission"] = _plain(new.get("mission") or "", LIMITS["mission"], "الرسالة")
+        if "values" in spec:
             values = new.get("values")
             if not isinstance(values, list) or len(values) != len(spec["values"]):
                 raise HTTPException(422, "عدد القيم لا يتغير")
-            result["values"] = [_plain(v, LIMITS["value"], "قيمة") for v in values]
+            result["values"] = [_plain(v or "", LIMITS["value"], "قيمة") for v in values]
         for block in ("pillars", "enablers"):
             items_new = {str(i.get("id")): i for i in (new.get(block) or []) if isinstance(i, dict)}
             if set(items_new) != {str(i["id"]) for i in spec[block]} or len(new.get(block) or []) != len(spec[block]):
@@ -196,14 +439,18 @@ def validate_content(payload, current: dict) -> dict:
                     obj_new = {str(o.get("id")): o for o in (src.get("objectives") or []) if isinstance(o, dict)}
                     if set(obj_new) != {o["id"] for o in item["objectives"]} or len(src.get("objectives") or []) != len(item["objectives"]):
                         raise HTTPException(422, "لا يمكن إضافة أهداف أو حذفها من هنا")
-                    entry["objectives"] = [{"id": o["id"], "text": _plain(obj_new[o["id"]].get("text"), LIMITS["text"], "نص الهدف")}
+                    entry["objectives"] = [{"id": o["id"], "text": _plain(obj_new[o["id"]].get("text") or "", LIMITS["text"], "نص الهدف")}
                                            for o in item["objectives"]]
-                else:
+                if "description" in item:
                     entry["description"] = _plain(src.get("description") or "", LIMITS["description"], "الوصف")
                 rebuilt.append(entry)
             result[block] = rebuilt
         out[house] = result
     return out
+
+
+def _canonical_label(sector_id: str) -> str:
+    return sector_names([sector_id])[sector_id]
 
 
 def validate_mapping(payload, content: dict) -> dict:
@@ -225,8 +472,8 @@ def validate_mapping(payload, content: dict) -> dict:
             raise HTTPException(422, "ركيزة الأحساء غير معروفة")
         if objective is not None and objective not in objectives:
             raise HTTPException(422, "هدف البيت الاستراتيجي غير معروف")
-        rows.append({"sector_label": _plain(row.get("sector_label") or sid, LIMITS["label"], "اسم القطاع"),
-                     "sector_id": sid, "alahsa_item": item, "ahda_objective": objective})
+        # The label is never taken from the client or kept from storage: it is the canonical label of the id.
+        rows.append({"sector_label": _canonical_label(sid), "sector_id": sid, "alahsa_item": item, "ahda_objective": objective})
     return {"version": int(payload.get("version") or 1), "rows": rows}
 
 
@@ -266,16 +513,27 @@ def compute_counts(db, conditions, content: dict, mapping: dict) -> dict:
                         for sid, n in sorted(sectors.items(), key=lambda pair: (-pair[1], pair[0]))]}
 
 
+def sector_names(sector_ids) -> dict:
+    """Canonical Arabic labels (the same labels the lists use), by sector id."""
+    names = {}
+    for sid in sector_ids:
+        key = sid.split(":", 1)[1] if sid.startswith("sector:") else sid
+        names[sid] = canonical_value("sector", key)
+    return names
+
+
 def page_state(db, conditions) -> dict:
     content = read_envelope(db, CONTENT_KEY)
     mapping = read_envelope(db, MAPPING_KEY)
     approval = read_envelope(db, APPROVAL_KEY)
     if content is None or mapping is None:
         return {"seeded": False, "message": "غير متاح بعد: لم تُزرع بيانات البيتين الاستراتيجيين بعد."}
-    counts = compute_counts(db, conditions, content["data"], mapping["data"])
-    return {"seeded": True,
+    data = normalize_content(content["data"])
+    counts = compute_counts(db, conditions, data, mapping["data"])
+    return {"seeded": True, "edited_paths": sorted(read_edited_paths(db)),
             "approved": bool((approval or {}).get("data", {}).get("approved")),
             "approval_version": int((approval or {}).get("version") or 0),
-            "content": content["data"], "content_version": content["version"],
+            "content": data, "content_version": content["version"],
             "mapping": mapping["data"], "mapping_version": mapping["version"],
-            "counts": counts}
+            "counts": counts,
+            "sector_names": sector_names({row["sector_id"] for row in mapping["data"]["rows"]} | {s["sector_id"] for s in counts["sectors"]})}

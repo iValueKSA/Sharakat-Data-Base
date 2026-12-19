@@ -292,7 +292,7 @@ def test_display_labels_are_arabic_and_match_keys_resolve_to_their_ids():
         assert canonical_id("sector", row["match_key"]) == row["sector_id"], row
         assert not re.search(r"[A-Za-z]", row["sector_label"]), row
     by_id = {row["sector_id"]: row for row in rows}
-    assert by_id["sector:real_estate"]["sector_label"] == "عقاري" and by_id["sector:real_estate"]["match_key"] == "real_estate"
+    assert by_id["sector:real_estate"]["sector_label"] == "العقارات والإنشاءات" and by_id["sector:real_estate"]["match_key"] == "real_estate"
     assert by_id["sector:sports"]["alahsa_item"] == "tourism" and by_id["sector:sports"]["ahda_objective"] == "3.2"
 
 
@@ -370,3 +370,765 @@ def test_reproducibility_on_a_fresh_temporary_database_via_alembic(tmp_path, mon
     seed_role_features.run(apply=True, session_factory=factory)
     assert client.get("/api/strategy", cookies={security.SESSION_COOKIE: cookie}).json()["content"]["alahsa"]["vision"] == "تعديل المشرف على الرؤية"
     engine.dispose()
+
+
+# ---- design round 2026-12-19: tabs, optional mission/values/objectives, description fill, admin-edit tracking, layout
+
+def _content_payload(client, people, key):
+    return client.get("/api/strategy", cookies=as_(people, key)).json()["content"]
+
+
+def test_admin_save_with_optional_alahsa_fields_round_trips_and_validates(env):
+    client, people, factory = env
+    seed(factory)
+    content = _content_payload(client, people, "admin")
+    content["alahsa"]["mission"] = "رسالة تجريبية للبيت"
+    content["alahsa"]["values"] = ["قيمة أولى", "", "", ""]
+    content["alahsa"]["pillars"][0]["objectives"][0]["text"] = "هدف تجريبي"
+    ok = client.put("/api/strategy/content", json={"content": content}, cookies=as_(people, "admin"))
+    assert ok.status_code == 200 and ok.json()["changed_fields"] >= 3
+    stored = client.get("/api/strategy", cookies=as_(people, "admin")).json()["content"]["alahsa"]
+    assert stored["mission"] == "رسالة تجريبية للبيت" and stored["values"][0] == "قيمة أولى"
+    assert stored["pillars"][0]["objectives"][0]["text"] == "هدف تجريبي"
+    bad = _content_payload(client, people, "admin")
+    bad["alahsa"]["values"] = ["a", "b", "c", "d", "e"]
+    assert client.put("/api/strategy/content", json={"content": bad}, cookies=as_(people, "admin")).status_code == 422
+    bad = _content_payload(client, people, "admin")
+    bad["alahsa"]["pillars"][1]["objectives"].append({"id": "2.9", "text": "هدف مضاف"})
+    assert client.put("/api/strategy/content", json={"content": bad}, cookies=as_(people, "admin")).status_code == 422
+
+
+def test_old_stored_content_is_completed_from_the_seed_structure_on_read(env):
+    client, people, factory = env
+    seed(factory)
+    with factory() as db:
+        stored = strategy.read_envelope(db, strategy.CONTENT_KEY)["data"]
+        for key in ("mission",):
+            stored["alahsa"].pop(key, None)
+        stored["alahsa"].pop("values", None)
+        for pillar in stored["alahsa"]["pillars"]:
+            pillar.pop("objectives", None)
+        strategy.write_envelope(db, strategy.CONTENT_KEY, stored, actor_id=None, event="TEST_OLD_SHAPE", now=NOW)
+        db.commit()
+    state = client.get("/api/strategy", cookies=as_(people, "admin")).json()
+    alahsa = state["content"]["alahsa"]
+    assert alahsa["mission"] == "" and alahsa["values"] == ["", "", "", ""]
+    assert [len(p["objectives"]) for p in alahsa["pillars"]] == [3, 3, 3, 3]
+
+
+def test_seed_fills_only_empty_alahsa_descriptions_and_never_refills_an_admin_edit(env):
+    client, people, factory = env
+    seed(factory)
+    with factory() as db:
+        stored = strategy.read_envelope(db, strategy.CONTENT_KEY)["data"]
+        stored["alahsa"]["pillars"][0]["description"] = ""          # empty: the seed may fill it
+        stored["alahsa"]["enablers"][0]["description"] = "نص قديم"   # has text: kept
+        stored["alahsa"]["enablers"][1]["description"] = ""          # an admin cleared it: kept empty
+        strategy.write_envelope(db, strategy.CONTENT_KEY, stored, actor_id=None, event="TEST_SETUP", now=NOW)
+        strategy.write_envelope(db, strategy.EDITS_KEY, {"paths": ["alahsa.enablers.1.description"]}, actor_id=None, event="TEST_SETUP", now=NOW)
+        db.commit()
+    with factory() as db:
+        plan = {item["target"]: item for item in strategy.seed_description_plan(db)}
+        assert plan["strategy.content:alahsa.pillars.0.description"]["action"] == "fill"
+        assert plan["strategy.content:alahsa.enablers.0.description"]["action"] == "skip"
+        assert plan["strategy.content:alahsa.enablers.1.description"]["action"] == "skip"
+        assert not any(".objectives." in target for target in plan)
+    report = seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
+    assert not report.get("refused")
+    with factory() as db:
+        after = strategy.read_envelope(db, strategy.CONTENT_KEY)["data"]["alahsa"]
+    assert after["pillars"][0]["description"] == strategy.load_seed("strategy.json")["content"]["alahsa"]["pillars"][0]["description"]
+    assert after["enablers"][0]["description"] == "نص قديم"
+    assert after["enablers"][1]["description"] == ""
+    again = seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
+    assert all(item["action"] != "fill" for item in again["plan"] if item["target"].startswith("strategy.content:"))
+
+
+def test_an_admin_save_is_recorded_so_the_seed_keeps_it(env):
+    client, people, factory = env
+    seed(factory)
+    content = _content_payload(client, people, "admin")
+    content["alahsa"]["pillars"][0]["description"] = "وصف يكتبه المشرف"
+    assert client.put("/api/strategy/content", json={"content": content}, cookies=as_(people, "admin")).status_code == 200
+    with factory() as db:
+        edits = strategy.read_envelope(db, strategy.EDITS_KEY)["data"]["paths"]
+    assert "alahsa.pillars.0.description" in edits
+    seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
+    state = client.get("/api/strategy", cookies=as_(people, "admin")).json()
+    assert state["content"]["alahsa"]["pillars"][0]["description"] == "وصف يكتبه المشرف"
+
+
+def test_state_gives_canonical_sector_names_matching_the_lists(env):
+    client, people, factory = env
+    seed(factory)
+    names = client.get("/api/strategy", cookies=as_(people, "admin")).json()["sector_names"]
+    assert names["sector:tourism"] == "السياحة"
+    assert names["sector:real_estate"] == "العقارات والإنشاءات"
+
+
+def _strategy_js():
+    return (ROOT / "app/static/strategy-houses.js").read_text(encoding="utf-8")
+
+
+def _strategy_css():
+    css = (ROOT / "app/static/ui-theme.css").read_text(encoding="utf-8")
+    return css[css.index("«الاستراتيجية»"):]
+
+
+def test_tabs_default_to_alahsa_first_and_the_url_keeps_them():
+    html = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
+    assert html.index('id="stTab-alahsa"') < html.index('id="stTab-ahda"')
+    assert 'data-tab-link="strategy" data-tab-name="alahsa"' in html and 'data-tab-link="strategy" data-tab-name="ahda"' in html
+    js = _strategy_js()
+    assert 'return ST_TAB_KEYS.includes(tab) ? tab : "alahsa";' in js
+    app_js = (ROOT / "app/static/app.js").read_text(encoding="utf-8")
+    assert 'PAGE_TABS = { strategy: ["alahsa", "ahda"]' in app_js
+
+
+def test_tabs_are_keyboard_accessible():
+    html = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
+    assert 'role="tablist"' in html and html.count('role="tab"') >= 2 and '"tabpanel"' in _strategy_js()
+    js = _strategy_js()
+    for key in ("ArrowLeft", "ArrowRight", "Home", "End"):
+        assert key in js
+
+
+def test_mission_and_values_boxes_render_only_when_filled_and_the_band_only_when_both_are_empty():
+    js = _strategy_js()
+    assert 'if (house.mission && house.mission.trim()) article.append(stBox("flag", "الرسالة"' in js
+    assert "if (values.length) article.append(stValues(values));" in js
+    assert "if (!(house.mission && house.mission.trim()) && !values.length) {" in js
+
+
+def test_counts_and_chips_only_on_mapped_pillars_and_objectives_and_buttons_only_when_mapped():
+    js = _strategy_js()
+    assert "if (sectorIds.length) card.append(stChip(count, total));" in js
+    assert "if (mapped && spec.count > 0) {" in js and js.index("if (mapped && spec.count > 0) {") < js.index('"عرض الفرص ←"')
+    assert "لا ترتبط بقطاعات الفرص حالياً" in js
+    assert "stListHref(spec.sectorIds)" in js and "sector_values=${encodeURIComponent(JSON.stringify(sectorIds))}" in js
+
+
+def test_pillars_are_placed_in_source_order_and_the_grid_follows_the_screen_width():
+    js = _strategy_js()
+    assert "house.pillars.forEach((pillar, index) => {" in js and "columns.append(stColumn(" in js
+    css = _strategy_css()
+    assert "grid-template-columns: repeat(var(--cols), minmax(0, 1fr));" in css and "--cols: 1;" in css
+    assert "@media (max-width: 1199px)" in css and "@media (max-width: 767px)" in css
+
+
+def test_strategy_styles_use_size_tokens_of_at_least_14px_only():
+    css = _strategy_css()
+    tokens_css = (ROOT / "app/static/ui-theme.css").read_text(encoding="utf-8")
+    sizes = {name: int(value) for name, value in re.findall(r"--(fs-[a-z]+):\s*(\d+)px", tokens_css)}
+    assert sizes and min(sizes.values()) >= 14
+    values = [value.strip() for value in re.findall(r"font-size:\s*([^;}]+)", css)]
+    assert values and all(value.startswith("var(--fs-") for value in values), [v for v in values if not v.startswith("var(--fs-")]
+
+
+def _lum(hex_color):
+    channels = [int(hex_color.lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    channels = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+
+
+def _contrast(a, b):
+    light, dark = sorted([_lum(a), _lum(b)], reverse=True)
+    return (light + 0.05) / (dark + 0.05)
+
+
+@pytest.mark.parametrize("house", ["alahsa", "ahda"])
+def test_each_house_palette_keeps_text_contrast_at_least_4_5(house):
+    css = _strategy_css()
+    block = re.search(rf"\.st-house-{house} \{{([^}}]*)\}}", css).group(1)
+    palette = dict(re.findall(r"--h-([a-z-]+):\s*(#[0-9A-Fa-f]{6})", block))
+    surfaces = ["#0F1224", "#171A30", "#1E2238"]
+    texts = ["#F8FAFC", "#C5CDDB", "#AEB7C8"]
+    worst = min(_contrast(text, surface) for text in texts for surface in surfaces)
+    for role in ("primary", "light", "gold", "gold-light", "count"):
+        for surface in surfaces:
+            worst = min(worst, _contrast(palette[role], surface))
+    assert worst >= 4.5, (house, worst)
+    assert _contrast("#0F1224", palette["primary"]) >= 4.5
+
+
+def test_data_colours_are_unchanged_and_the_houses_never_use_the_sector_colour():
+    tokens = (ROOT / "app/static/brand-tokens.css").read_text(encoding="utf-8").lower()
+    assert "--type-investment: #4a9fd8" in tokens and "--type-temporary-rental: #e3c98a" in tokens
+    assert "--type-missing: #8a94a6" in tokens and "--sector-accent: #378aa4" in tokens
+    css = _strategy_css().lower()
+    assert "#378aa4" not in css and "#4a9fd8" not in css
+    assert "var(--sector-accent)" not in css
+
+
+def test_strategy_ui_strings_are_arabic_only():
+    js = _strategy_js()
+    literals = re.findall(r'"([^"\n]*)"|`([^`\n]*)`', js)
+    flagged = []
+    for double, template in literals:
+        text = re.sub(r"\$\{[^}]*\}", "", double or template)
+        if re.search(r"[\u0600-\u06FF]", text) and re.search(r"[A-Za-z]{2,}", text):
+            flagged.append(text)
+    assert flagged == [], flagged
+    html = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
+    section = html[html.index('<section class="page-view" id="view-strategy"'):html.index('id="strategyContentSave"')]
+    assert not re.search(r">[^<]*[A-Za-z]{3,}[^<]*<", section)
+
+
+# ---- round 2026-12-19 (second): labels, seed change rule, zero-count states, petrol text, reads never write
+
+OLD_BUSINESS = "الخدمات اللوجستية وقطاعات التصنيع"
+
+
+def _set_business_description(factory, text, *, edited=False):
+    with factory() as db:
+        stored = strategy.read_envelope(db, strategy.CONTENT_KEY)["data"]
+        index = next(i for i, e in enumerate(stored["alahsa"]["enablers"]) if e["id"] == "business")
+        stored["alahsa"]["enablers"][index]["description"] = text
+        strategy.write_envelope(db, strategy.CONTENT_KEY, stored, actor_id=None, event="TEST_SETUP", now=NOW)
+        if edited:
+            strategy.write_envelope(db, strategy.EDITS_KEY, {"paths": [f"alahsa.enablers.{index}.description"]},
+                                    actor_id=None, event="TEST_SETUP", now=NOW)
+        db.commit()
+
+
+def _business_description(factory):
+    with factory() as db:
+        data = strategy.read_envelope(db, strategy.CONTENT_KEY)["data"]
+    return next(e["description"] for e in data["alahsa"]["enablers"] if e["id"] == "business")
+
+
+def test_seed_change_replaces_the_old_text_only_on_an_exact_match(env):
+    _client, _people, factory = env
+    seed(factory)
+    new = strategy.load_seed("strategy_changes.json")["changes"][0]["new"]
+    _set_business_description(factory, OLD_BUSINESS)
+    plan = {i["change_id"]: i for i in strategy.seed_change_plan(factory().__enter__()) if "change_id" in i}
+    assert plan["alahsa-business-description-2026-12-19"]["action"] == "change"
+    report = seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
+    assert not report.get("refused")
+    assert _business_description(factory) == new
+    seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
+    assert _business_description(factory) == new  # second run changes nothing
+
+
+@pytest.mark.parametrize("current, edited", [
+    (OLD_BUSINESS + " ", False),      # one character different: not an exact match
+    ("نص يكتبه المشرف", False),       # any other text: kept
+    (OLD_BUSINESS, True),              # exact match but an admin edited the field: kept
+])
+def test_seed_change_leaves_every_other_text_alone_and_reports_it(env, current, edited):
+    _client, _people, factory = env
+    seed(factory)
+    _set_business_description(factory, current, edited=edited)
+    seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
+    assert _business_description(factory) == current
+    with factory() as db:
+        plan = [i for i in strategy.seed_change_plan(db) if i.get("change_id") == "alahsa-business-description-2026-12-19"]
+    assert plan and plan[0]["action"] == "skip" and plan[0]["reason"]
+
+
+def test_stored_real_estate_label_is_replaced_by_the_canonical_label_through_the_seed(env):
+    _client, _people, factory = env
+    seed(factory)
+    with factory() as db:
+        mapping = strategy.read_envelope(db, strategy.MAPPING_KEY)["data"]
+        for row in mapping["rows"]:
+            if row["sector_id"] == "sector:real_estate":
+                row["sector_label"] = "عقاري"
+        strategy.write_envelope(db, strategy.MAPPING_KEY, mapping, actor_id=None, event="TEST_SETUP", now=NOW)
+        db.commit()
+    seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
+    with factory() as db:
+        rows = strategy.read_envelope(db, strategy.MAPPING_KEY)["data"]["rows"]
+    assert next(r for r in rows if r["sector_id"] == "sector:real_estate")["sector_label"] == "العقارات والإنشاءات"
+
+
+def test_client_label_is_never_stored_and_every_sector_name_is_canonical(env):
+    client, people, factory = env
+    seed(factory)
+    state = client.get("/api/strategy", cookies=as_(people, "admin")).json()
+    body = {"rows": [dict(r, sector_label="عقاري") for r in state["mapping"]["rows"]], "version": state["mapping_version"]}
+    assert client.put("/api/strategy/mapping", json=body, cookies=as_(people, "admin")).status_code == 200
+    state = client.get("/api/strategy", cookies=as_(people, "admin")).json()
+    from app.standardization import canonical_value
+    for row in state["mapping"]["rows"]:
+        key = row["sector_id"].split(":", 1)[1]
+        assert row["sector_label"] == canonical_value("sector", key)
+        assert state["sector_names"][row["sector_id"]] == canonical_value("sector", key)
+    assert state["sector_names"]["sector:real_estate"] == "العقارات والإنشاءات"
+    js = _strategy_js()
+    assert 'stEl("td", "", row.sector_label)' not in js and "names[row.sector_id] || row.sector_id" in js
+
+
+def test_mapped_zero_count_says_so_without_bar_or_link_and_unmapped_keeps_its_text():
+    js = _strategy_js()
+    assert 'const ST_EMPTY_TEXT = "لا توجد فرص مطروحة حالياً";' in js
+    assert "if (mapped && spec.count > 0) {" in js and "else if (mapped) {" in js
+    assert "shaft.append(stEl(\"p\", \"st-unmapped\", ST_EMPTY_TEXT));" in js
+    assert '"لا ترتبط بقطاعات الفرص حالياً"' in js
+    assert "if (!count) return stEl(\"p\", \"st-chip st-chip-empty\", ST_EMPTY_TEXT);" in js
+
+
+def test_petrol_is_text_only_in_the_light_token_and_the_house_text_passes_contrast():
+    css = re.sub(r"\.st-motif \{[^}]*\}", "", _strategy_css())  # the motif is decoration, not text
+    assert "color: var(--h-primary)" not in css
+    block = re.search(r"\.st-house-ahda \{([^}]*)\}", css).group(1)
+    assert "--h-text: #8FD0D4" in block and "--h-primary: #3A9AA3" in block
+    surfaces = ["#0F1224", "#171A30", "#1E2238"]
+    worst = min(_contrast(text, surface) for text in ("#8FD0D4", "#F8FAFC", "#C5CDDB", "#AEB7C8", "#D4B07A") for surface in surfaces)
+    assert worst >= 4.5, worst
+
+
+def test_reading_the_strategy_page_writes_nothing_even_when_the_stored_content_is_an_old_shape(env):
+    client, people, factory = env
+    seed(factory)
+    with factory() as db:
+        stored = strategy.read_envelope(db, strategy.CONTENT_KEY)["data"]
+        stored["alahsa"].pop("values", None)
+        stored["alahsa"].pop("mission", None)
+        for pillar in stored["alahsa"]["pillars"]:
+            pillar.pop("objectives", None)
+        strategy.write_envelope(db, strategy.CONTENT_KEY, stored, actor_id=None, event="TEST_OLD_SHAPE", now=NOW)
+        db.commit()
+    before = settings_snapshot(factory)  # stored values, including each envelope's version and timestamp
+    for _ in range(2):
+        assert client.get("/api/strategy", cookies=as_(people, "admin")).status_code == 200
+        assert client.get("/api/strategy", cookies=as_(people, "exec")).status_code == 200
+    assert settings_snapshot(factory) == before
+
+
+# ---- phase 3: role themes, CI seed step, the seed command's --fail-if-pending
+
+def test_theme_defaults_seed_only_roles_without_a_stored_choice_and_an_admin_choice_survives(env):
+    client, people, factory = env
+    seed(factory)
+    from app import themes
+    with factory() as db:
+        stored = themes.role_theme_map(db)
+    defaults = strategy.load_seed("role_features.json")["role_themes"]["defaults"]
+    assert stored == defaults
+    assert client.get("/api/auth/me", cookies=as_(people, "exec")).json()["theme"] == "luxury"
+    assert client.get("/api/auth/me", cookies=as_(people, "staff")).json()["theme"] == "analysis"
+    saved = client.put("/api/admin/role-themes", json={"roles": {"general-staff": "tech"}}, cookies=as_(people, "admin"))
+    assert saved.status_code == 200
+    seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
+    with factory() as db:
+        assert themes.role_theme_map(db)["general-staff"] == "tech"
+    assert client.get("/api/auth/me", cookies=as_(people, "staff")).json()["theme"] == "tech"
+
+
+def test_role_themes_are_admin_only_and_reject_unknown_roles_or_themes(env):
+    client, people, factory = env
+    seed(factory)
+    assert client.get("/api/admin/role-themes", cookies=as_(people, "exec")).status_code == 403
+    assert client.put("/api/admin/role-themes", json={"roles": {"it": "tech"}}, cookies=as_(people, "exec")).status_code == 403
+    assert client.put("/api/admin/role-themes", json={"roles": {"nope": "tech"}}, cookies=as_(people, "admin")).status_code == 422
+    assert client.put("/api/admin/role-themes", json={"roles": {"it": "neon"}}, cookies=as_(people, "admin")).status_code == 422
+    data = client.get("/api/admin/role-themes", cookies=as_(people, "admin")).json()
+    assert {t["key"] for t in data["themes"]} == {"rasd", "luxury", "command", "analysis", "tech"}
+    assert all(row["passes"] for row in data["contrast"]) and len(data["contrast"]) == 5
+
+
+def test_every_theme_keeps_text_contrast_at_least_4_5():
+    from app import themes
+    for row in themes.contrast_report():
+        assert row["passes"], row
+
+
+def test_theme_css_changes_chrome_only_and_app_applies_the_theme():
+    css = (ROOT / "app/static/ui-theme.css").read_text(encoding="utf-8")
+    blocks = re.findall(r'html\[data-theme="(\w+)"\] \{([^}]*)\}', css)
+    assert {name for name, _ in blocks} == {"luxury", "command", "analysis", "tech"}
+    allowed = {"--ui-bg", "--ui-bg-rgb", "--ui-sidebar", "--ui-card", "--ui-raised", "--ui-text", "--ui-muted", "--ui-dim"}
+    for _name, body in blocks:
+        assert {prop for prop in re.findall(r"(--[a-z-]+):", body)} <= allowed
+    app_js = (ROOT / "app/static/app.js").read_text(encoding="utf-8")
+    assert 'document.documentElement.dataset.theme = body.theme || "rasd";' in app_js
+    index = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
+    assert 'id="roleThemeCards"' in index and 'id="roleThemesSave"' in index and "role-themes.js" in index
+
+
+def test_ci_seeds_a_clean_postgres_and_fails_if_anything_is_pending():
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert "scripts/seed_role_features.py --apply --database-from-env" in workflow
+    assert "scripts/seed_role_features.py --database-from-env --fail-if-pending" in workflow
+    assert workflow.index("alembic heads") < workflow.index("seed_role_features.py --apply")
+    runbook = (ROOT / "docs/runbooks/strategy-houses-2026-12-17.md").read_text(encoding="utf-8")
+    assert "--fail-if-pending" in runbook and "مظهر الأدوار" in runbook and "«تحرير»" in runbook
+
+
+def test_seed_command_exits_4_while_pending_and_0_once_applied(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from sqlalchemy import create_engine as make_engine
+    url = f"sqlite:///{(tmp_path / 'cli.db').as_posix()}"
+    engine = make_engine(url)
+    Base.metadata.create_all(engine)
+    engine.dispose()
+    env = {**os.environ, "DATABASE_URL": url, "ENVIRONMENT": "test", "PYTHONIOENCODING": "utf-8", "SYNC_ON_STARTUP": "false", "CI": "true"}
+    script = str(ROOT / "scripts" / "seed_role_features.py")
+    pending = subprocess.run([sys.executable, script, "--database-from-env", "--fail-if-pending"], cwd=str(ROOT), env=env,
+                             capture_output=True, text=True, timeout=300)
+    assert pending.returncode == 4, pending.stderr[-400:]
+    applied = subprocess.run([sys.executable, script, "--apply", "--database-from-env"], cwd=str(ROOT), env=env,
+                             capture_output=True, text=True, timeout=300)
+    assert applied.returncode == 0, applied.stderr[-400:]
+    clean = subprocess.run([sys.executable, script, "--database-from-env", "--fail-if-pending"], cwd=str(ROOT), env=env,
+                           capture_output=True, text=True, timeout=300)
+    assert clean.returncode == 0, clean.stderr[-400:]
+
+
+def test_database_from_env_is_refused_outside_github_actions(tmp_path):
+    import os
+    import subprocess
+    import sys
+    url = f"sqlite:///{(tmp_path / 'refuse.db').as_posix()}"
+    env = {k: v for k, v in os.environ.items() if k != "CI"}
+    env.update({"DATABASE_URL": url, "ENVIRONMENT": "test", "PYTHONIOENCODING": "utf-8", "SYNC_ON_STARTUP": "false"})
+    result = subprocess.run([sys.executable, str(ROOT / "scripts" / "seed_role_features.py"), "--database-from-env", "--apply"],
+                            cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=300)
+    assert result.returncode == 5, result.stderr[-400:]
+    assert "GitHub Actions only" in result.stderr
+    assert not (tmp_path / "refuse.db").exists() or (tmp_path / "refuse.db").stat().st_size == 0
+
+
+def test_ci_workflow_contains_no_database_password():
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert "ci-only" not in workflow and "ci:" not in workflow.replace("POSTGRES_USER: ci", "")
+    assert "POSTGRES_HOST_AUTH_METHOD: trust" in workflow
+
+
+def test_seed_plan_reports_each_enabler_once_and_names_the_old_seed_change(env):
+    client, people, factory = env
+    seed(factory)
+    with factory() as db:
+        content = strategy.read_envelope(db, strategy.CONTENT_KEY)
+        data = strategy.normalize_content(content["data"])
+        data["alahsa"]["enablers"][0]["description"] = "الخدمات اللوجستية وقطاعات التصنيع"
+        strategy.write_envelope(db, strategy.CONTENT_KEY, data, actor_id=None, event="TEST_SETUP")
+        db.commit()
+        from app import permissions
+        plan = strategy.seed_plan(db, permissions.load_matrix)
+    rows = [item for item in plan["items"] if item["target"].endswith("enablers.0.description")]
+    assert len(rows) == 1 and rows[0]["action"] == "change", rows
+
+
+# ---- restore one edited field, and the audit origin tag (editor / script / seed)
+
+EDITOR = {"X-Sharakat-Client": "editor"}
+
+
+def _admin_edit(client, people, path_key, text):
+    content = _content_payload(client, people, "admin")
+    content["alahsa"][path_key] = text
+    return client.put("/api/strategy/content", json={"content": content}, cookies=as_(people, "admin"), headers=EDITOR)
+
+
+def _edit_record(factory):
+    with factory() as db:
+        return set((strategy.read_envelope(db, strategy.EDITS_KEY) or {}).get("data", {}).get("paths", []) or [])
+
+
+def _events(factory, event_type):
+    from sqlalchemy import select
+    with factory() as db:
+        return db.scalars(select(AuditEvent).where(AuditEvent.event_type == event_type).order_by(AuditEvent.id)).all()
+
+
+def test_restore_sets_the_seed_value_and_leaves_the_edit_record(env):
+    client, people, factory = env
+    seed(factory)
+    seed_vision = strategy.load_seed("strategy.json")["content"]["alahsa"]["vision"]
+    assert _admin_edit(client, people, "vision", "نص مختلف").status_code == 200
+    assert "alahsa.vision" in _edit_record(factory)
+    response = client.post("/api/strategy/content/restore", json={"path": "alahsa.vision"}, cookies=as_(people, "admin"), headers=EDITOR)
+    assert response.status_code == 200, response.text
+    assert response.json()["value"] == seed_vision
+    assert client.get("/api/strategy", cookies=as_(people, "admin")).json()["content"]["alahsa"]["vision"] == seed_vision
+    assert "alahsa.vision" not in _edit_record(factory)
+    assert _events(factory, "STRATEGY_FIELD_RESTORED"), "restore is audited"
+
+
+def test_restoring_an_empty_seed_value_empties_the_field_and_hides_its_box(env):
+    client, people, factory = env
+    seed(factory)
+    assert _admin_edit(client, people, "mission", "رسالة من المحرر").status_code == 200
+    response = client.post("/api/strategy/content/restore", json={"path": "alahsa.mission"}, cookies=as_(people, "admin"), headers=EDITOR)
+    assert response.status_code == 200
+    state = client.get("/api/strategy", cookies=as_(people, "admin")).json()
+    assert state["content"]["alahsa"]["mission"] == ""
+    assert "alahsa.mission" not in state["edited_paths"]
+
+
+def test_restore_refuses_ids_names_and_unknown_paths_and_needs_strategy_manage(env):
+    client, people, factory = env
+    seed(factory)
+    for path in ["alahsa.pillars.0.id", "alahsa.name", "alahsa.pillars.0.objectives.0.id", "ahda.values", "../x", ""]:
+        assert client.post("/api/strategy/content/restore", json={"path": path}, cookies=as_(people, "admin")).status_code == 422, path
+    assert client.post("/api/strategy/content/restore", json={"path": "alahsa.vision"}, cookies=as_(people, "exec")).status_code == 403
+    assert client.post("/api/strategy/content/restore", json={"path": "alahsa.vision"}, cookies=as_(people, "staff")).status_code == 403
+
+
+def test_audit_tags_editor_script_and_seed_origins(env):
+    client, people, factory = env
+    seed(factory)
+    # editor: the platform page's own request
+    assert _admin_edit(client, people, "vision", "نص من المحرر").status_code == 200
+    editor_events = _events(factory, "STRATEGY_CONTENT_UPDATED")
+    assert editor_events[-1].request_metadata["client"] == "editor"
+    assert editor_events[-1].request_metadata["route"] == "/api/strategy/content"
+    assert editor_events[-1].request_metadata["method"] == "PUT"
+    # script: any caller without the header
+    content = _content_payload(client, people, "admin")
+    content["alahsa"]["vision"] = "نص من سكربت"
+    assert client.put("/api/strategy/content", json={"content": content}, cookies=as_(people, "admin")).status_code == 200
+    assert _events(factory, "STRATEGY_CONTENT_UPDATED")[-1].request_metadata["client"] == "script"
+    # seed: the seed command's writes
+    with factory() as db:
+        strategy.seed_apply(db, actor_id=None)
+        db.commit()
+    seed_events = [e for e in _events(factory, "SEED_STRATEGY_CHANGE")] + _events(factory, "SEED_ROLE_GRANTS")
+    assert seed_events, "the seed writes audited events" 
+    assert all(e.request_metadata.get("client") == "seed" for e in seed_events)
+    assert all(e.request_metadata.get("route") == "scripts/seed_role_features.py" for e in seed_events)
+
+
+def test_permissions_save_is_tagged_with_its_origin(env):
+    client, people, factory = env
+    seed(factory)
+    matrix = client.get("/api/admin/permissions", cookies=as_(people, "admin")).json()
+    roles = [{"key": r["key"], "label": r["label"], "description": r["description"],
+              "permissions": sorted(set(r["permissions"]) | {"strategy_view"}) if r["key"] == "viewer" else r["permissions"]} for r in matrix["roles"]]
+    response = client.put("/api/admin/permissions", json={"base_version": matrix["version"], "roles": roles},
+                          cookies=as_(people, "admin"), headers=EDITOR)
+    assert response.status_code == 200, response.text
+    assert _events(factory, "PERMISSIONS_MATRIX_SAVED")[-1].request_metadata["client"] == "editor"
+
+
+EXPORT_COLUMNS = ["التاريخ والوقت (بتوقيت السعودية)", "المستخدم", "الدور", "القسم", "ما الذي تغيّر",
+                  "القيمة السابقة", "القيمة الجديدة", "المصدر"]
+
+
+def _export(client, people, key="admin"):
+    return client.get("/api/admin/strategy-audit.xlsx", cookies=as_(people, key))
+
+
+def _sheet(response):
+    from io import BytesIO
+    from openpyxl import load_workbook
+    return load_workbook(BytesIO(response.content)).active
+
+
+def _export_rows(sheet):
+    return [[cell.value for cell in row] for row in sheet.iter_rows(min_row=5, max_col=8) if row[0].value]
+
+
+def test_export_is_admin_only_and_downloads_the_named_file(env):
+    import re
+    from urllib.parse import unquote
+    client, people, factory = env
+    seed(factory)
+    response = _export(client, people)
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("application/vnd.openxmlformats")
+    name = unquote(response.headers["content-disposition"])
+    assert re.search(r"سجل-التغييرات-\d{4}-\d{2}-\d{2}\.xlsx", name), name
+    assert _export(client, people, "exec").status_code == 403
+    assert _export(client, people, "staff").status_code == 403
+    assert client.get("/api/admin/strategy-audit.xlsx").status_code in (401, 403)
+
+
+def test_export_sheet_name_columns_order_and_look_match_the_opportunities_export(env):
+    from app import excel_export
+    client, people, factory = env
+    seed(factory)
+    sheet = _sheet(_export(client, people))
+    assert sheet.title == "سجل التغييرات"
+    assert [cell.value for cell in sheet[4]][:8] == EXPORT_COLUMNS
+    assert sheet.sheet_view.rightToLeft is True
+    assert sheet.freeze_panes == "A5"
+    assert sheet.auto_filter.ref and sheet.auto_filter.ref.startswith("A4:H")
+    header = sheet["A4"]
+    assert header.font.name == "Ahda Text" and header.font.bold
+    assert header.fill.fgColor.rgb.endswith(excel_export.BRAND["depth"].lstrip("#").upper())
+    assert sheet.column_dimensions["E"].width == 60
+
+
+def test_export_is_newest_first_and_a_restore_is_its_own_plain_row(env):
+    from app import themes  # noqa: F401  (imports the module used by the export)
+    client, people, factory = env
+    seed(factory)
+    first = _export(client, people)
+    assert _admin_edit(client, people, "vision", "نص للتجربة").status_code == 200
+    assert client.post("/api/strategy/content/restore", json={"path": "alahsa.vision"}, cookies=as_(people, "admin"), headers=EDITOR).status_code == 200
+    rows = _export_rows(_sheet(_export(client, people)))
+    restore = next(row for row in rows if row[4].startswith("تم استرجاع النص الافتراضي"))
+    assert restore[4] == "تم استرجاع النص الافتراضي لـرؤية الأحساء"
+    assert restore[5] == "نص للتجربة" and restore[7] == "من المنصة" and restore[3] == "الاستراتيجية"
+    stamps = [row[0] for row in rows]
+    assert stamps == sorted(stamps, reverse=True), "newest first"
+    assert len(_export_rows(_sheet(first))) < len(rows), "a fresh export shows the restore that came after an earlier one"
+
+
+def test_export_cells_are_plain_arabic_without_codes(env):
+    import re
+    client, people, factory = env
+    seed(factory)
+    assert _admin_edit(client, people, "vision", "نص عادي").status_code == 200
+    client.post("/api/strategy/content/restore", json={"path": "alahsa.vision"}, cookies=as_(people, "admin"), headers=EDITOR)
+    rows = _export_rows(_sheet(_export(client, people)))
+    assert rows
+    for row in rows:
+        for index in (2, 3, 4, 5, 6, 7):  # الدور، القسم، ما الذي تغيّر، القيمة السابقة، القيمة الجديدة، المصدر
+            text = str(row[index])
+            assert not re.search(r"[A-Za-z]", text), text
+            assert not re.search(r"[{}\[\]_/]|strategy\.|permissions\.|\d+\.\d+\.\d+\.\d+", text), text
+        assert row[3] in {"الصلاحيات", "الاستراتيجية", "مظهر الأدوار"}
+        assert row[7] in {"من المنصة", "من خارج المنصة", "تهيئة تلقائية", "غير مسجَّل"}
+
+
+def test_theme_and_permission_changes_are_plain_rows(env):
+    client, people, factory = env
+    seed(factory)
+    assert client.put("/api/admin/role-themes", json={"roles": {"it": "command"}}, cookies=as_(people, "admin")).status_code == 200
+    matrix = client.get("/api/admin/permissions", cookies=as_(people, "admin")).json()
+    roles = [{"key": r["key"], "label": r["label"], "description": r["description"],
+              "permissions": sorted(set(r["permissions"]) | {"strategy_view"}) if r["key"] == "viewer" else r["permissions"]} for r in matrix["roles"]]
+    assert client.put("/api/admin/permissions", json={"base_version": matrix["version"], "roles": roles}, cookies=as_(people, "admin")).status_code == 200
+    rows = _export_rows(_sheet(_export(client, people)))
+    texts = [row[4] for row in rows]
+    assert any(text.startswith("تم تغيير مظهر دور «") and row[5] == "تقني" and row[6] == "قيادة" for text, row in zip(texts, rows))
+    assert any(text.startswith("تم منح صلاحية «") and "لدور «" in text for text in texts), texts
+    assert any(row[3] == "مظهر الأدوار" for row in rows) and any(row[3] == "الصلاحيات" for row in rows)
+
+
+def test_permissions_tab_is_back_to_its_layout_and_the_theme_tab_holds_the_cards(env):
+    index = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
+    perm_start = index.index('id="permissionsPanel"')
+    perm_end = index.index('data-tab-name="role-themes"')
+    permissions = index[perm_start:perm_end]
+    assert "roleThemes" not in permissions and "strategyAudit" not in permissions
+    assert 'id="permAuditExport"' in index[index.index('id="permissionsPanel"'):index.index('id="permAuditExport"') + 200]
+    assert "تصدير سجل التغييرات (Excel)" in index
+    panel_at = index.index('<div class="tab-panel" data-tab-group="admin" data-tab-name="role-themes"')
+    theme_tab = index[panel_at:panel_at + 900]
+    assert 'data-perm="permissions_manage"' in theme_tab and 'id="roleThemeCards"' in theme_tab and 'id="roleThemesSave"' in theme_tab
+    assert "التباين" not in index[index.index('id="roleThemesPanel"'):index.index('id="roleThemesPanel"') + 900]
+    app_js = (ROOT / "app/static/app.js").read_text(encoding="utf-8")
+    assert '"role-themes"' in app_js and 'window.loadRoleThemes?.()' in app_js
+
+
+# ---- standing rule: bars fill from the right (RTL start); box titles sit at the right, content is centred
+
+BAR_CLASS = re.compile(r"\.(vo-bar[\w-]*|ov-bar|ov-seg[\w-]*|ov-split|vs-bar|sector-line|st-share[\w-]*|rd-hbar[\w-]*|rd-rank[\w-]*|rd-deadline[\w-]*|rd-source[\w-]*|inv-progress|rtl-bar[\w-]*|[\w-]*-(?:fill|track))\b")
+LEFT_ANCHOR = re.compile(r"inset-inline-end|float\s*:\s*left|margin-left\s*:\s*auto|(?<![-\w])left\s*:\s*0|justify-content\s*:\s*flex-end|direction\s*:\s*ltr")
+
+
+def test_the_shared_bar_class_anchors_the_fill_to_the_right_and_every_bar_uses_it():
+    css = (ROOT / "app/static/ui-theme.css").read_text(encoding="utf-8")
+    helper = re.search(r"\.rtl-bar-fill \{([^}]*)\}", css)
+    assert helper and "position: absolute" in helper.group(1) and "inset-inline-start: 0" in helper.group(1)
+    usages = {
+        "app/static/app.js": ['vo-bar-track rtl-bar', 'vo-bar-fill rtl-bar-fill', 'ov-bar rtl-bar', 'sector-line rtl-bar'],
+        "app/static/data-dashboard.js": ['rd-hbar-track rtl-bar', 'rd-rank-track rtl-bar'],
+        "app/static/strategy-houses.js": ['st-share rtl-bar', 'st-share-fill rtl-bar-fill'],
+        "app/static/index.html": ['inv-progress rtl-bar', 'id="invProgressBar" class="rtl-bar-fill"'],
+    }
+    for path, needles in usages.items():
+        text = (ROOT / path).read_text(encoding="utf-8")
+        for needle in needles:
+            assert needle in text, (path, needle)
+
+
+def test_no_bar_rule_anchors_a_fill_to_the_left():
+    offenders = []
+    for path in sorted((ROOT / "app/static").glob("*.css")):
+        css = path.read_text(encoding="utf-8")
+        for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+            if not BAR_CLASS.search(selector):
+                continue
+            if LEFT_ANCHOR.search(body):
+                offenders.append((path.name, selector.strip()[:80], body.strip()[:80]))
+    assert offenders == [], offenders
+
+
+def test_strategy_box_title_is_rightmost_and_content_is_centred():
+    js = (ROOT / "app/static/strategy-houses.js").read_text(encoding="utf-8")
+    head_line = next(line for line in js.splitlines() if 'head.append(' in line)
+    assert head_line.index('stEl("h3", "st-label", label)') < head_line.index("stIcon(iconName")
+    css = (ROOT / "app/static/ui-theme.css").read_text(encoding="utf-8")
+    assert re.search(r"\.st-box-head \{[^}]*justify-content: flex-start", css)
+    assert re.search(r"\.st-box-text \{[^}]*text-align: center", css)
+    assert re.search(r"\.st-pills \{[^}]*justify-content: center", css)
+
+
+# ---- follow-up: the export's role column is the role at the time of the change; staff display names
+
+def _add_event(factory, event_type, user_id, metadata):
+    from app.models import AuditEvent as Event
+    with factory() as db:
+        db.add(Event(user_id=user_id, event_type=event_type, entity_type="strategy", entity_id="x",
+                     request_metadata=metadata, created_at=NOW))
+        db.commit()
+
+
+def test_export_role_column_is_the_role_at_the_time_and_old_rows_say_not_recorded(env):
+    from app.permissions import load_matrix
+    client, people, factory = env
+    seed(factory)
+    assert _admin_edit(client, people, "vision", "نص بتاريخ الدور").status_code == 200
+    with factory() as db:
+        labels = {key: value.get("label") for key, value in load_matrix(db)["roles"].items()}
+        second = User(email="second-admin@example.test", display_name="second", role="admin", password_hash="", is_active=True)
+        db.add(second)
+        db.flush()
+        people["second"] = {"id": second.id, "cookie": security.new_session(db, second)}
+        db.get(User, people["admin"]["id"]).role = "it"   # the first admin's role changes AFTER the edit
+        db.commit()
+    _add_event(factory, "STRATEGY_MAPPING_UPDATED", people["admin"]["id"], {"client": "editor"})  # an old row: no stored role
+    rows = _export_rows(_sheet(_export(client, people, key="second")))
+    edit = next(row for row in rows if row[4] == "تم تعديل رؤية الأحساء")
+    assert edit[2] == labels["admin"], "the role the admin had when the edit was made, not the new one"
+    assert edit[2] != labels["it"]
+    old = next(row for row in rows if row[4] == "تم تعديل ربط القطاعات بأهداف الاستراتيجية")
+    assert old[2] == "غير مسجل"
+
+
+def test_staff_display_name_needs_users_manage_validates_is_audited_and_shows_in_export(env):
+    client, people, factory = env
+    seed(factory)
+    url = f"/api/admin/users/{people['staff']['id']}/display-name"
+    denied = client.post(url, json={"display_name": "اسم"}, cookies=as_(people, "gm"))
+    assert denied.status_code == 403
+    assert client.post(url, json={"display_name": "   "}, cookies=as_(people, "admin")).status_code == 422
+    assert client.post(url, json={"display_name": "أ" * 201}, cookies=as_(people, "admin")).status_code == 422
+    ok = client.post(url, json={"display_name": "خالد السعدي"}, cookies=as_(people, "admin"))
+    assert ok.status_code == 200, ok.text
+    with factory() as db:
+        assert db.get(User, people["staff"]["id"]).display_name == "خالد السعدي"
+    event = _events(factory, "USER_DISPLAY_NAME_CHANGED")[-1]
+    assert event.before_json == {"display_name": "staff"} and event.after_json == {"display_name": "خالد السعدي"}
+    assert event.request_metadata.get("actor_role") == "admin"
+    rows = _export_rows(_sheet(_export(client, people)))
+    change = next(row for row in rows if row[3] == "الحسابات")
+    assert change[2] == "مشرف" and change[5] == "staff" and change[6] == "خالد السعدي"
+    assert change[4] == "تم تغيير الاسم الظاهر لأحد الحسابات"
+
+
+def test_deleted_account_cannot_be_renamed(env):
+    client, people, factory = env
+    seed(factory)
+    with factory() as db:
+        user = db.get(User, people["staff"]["id"])
+        user.email = f"deleted-{user.id}@deleted.invalid"
+        db.commit()
+    response = client.post(f"/api/admin/users/{people['staff']['id']}/display-name", json={"display_name": "اسم"}, cookies=as_(people, "admin"))
+    assert response.status_code == 404
+
+
+def test_staff_rows_have_a_rename_control_and_the_dialog_saves_with_the_plain_label():
+    js = (ROOT / "app/static/app.js").read_text(encoding="utf-8")
+    assert 'data-rename-user="${user.id}"' in js and "تعديل الاسم" in js
+    assert 'confirmText: "حفظ"' in js and 'label: "الاسم الظاهر"' in js
+    assert "/api/admin/users/${id}/display-name" in js

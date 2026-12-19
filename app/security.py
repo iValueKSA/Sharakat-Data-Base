@@ -102,6 +102,12 @@ def user_for_session(token: str | None):
 def audit(db, event_type: str, user_id: int | None = None, entity_type: str | None = None,
           entity_id: str | None = None, before: dict | None = None, after: dict | None = None,
           metadata: dict | None = None) -> None:
+    meta = dict(metadata or {})
+    # The acting user's role key at the time of the change (the export shows it; old rows never get it).
+    if user_id is not None and "actor_role" not in meta:
+        actor = db.get(User, user_id)
+        if actor is not None:
+            meta["actor_role"] = actor.role
     db.add(AuditEvent(user_id=user_id, event_type=event_type, entity_type=entity_type,
                       entity_id=entity_id, before_json=before, after_json=after,
-                      request_metadata=metadata or {}, created_at=utcnow()))
+                      request_metadata=meta, created_at=utcnow()))

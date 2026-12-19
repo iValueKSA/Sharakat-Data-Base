@@ -153,7 +153,7 @@ def test_a_rejection_reaches_the_investor_with_the_reason_and_is_audited(client_
     assert refused.status_code == 403
     assert refused.json()["detail"] == f"{approval.REJECTED_LOGIN}. السبب: بيانات غير مكتملة"
     audit = _audit(factory, "INVESTOR_REJECTED")
-    assert audit and audit[0]["metadata"] == {"reason": "بيانات غير مكتملة"}
+    assert audit and audit[0]["metadata"]["reason"] == "بيانات غير مكتملة"  # the audit also records the actor's role
     assert _alerts(factory)[0]["payload"]["resolution_reason"] == "rejected"
 
 

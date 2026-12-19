@@ -942,6 +942,13 @@ def frontend_no_cache_headers(now:datetime|None=None)->dict[str,str]:
     return {"Expires":format_datetime(moment.astimezone(timezone.utc),usegmt=True),"Cache-Control":"no-cache"}
 
 @app.middleware("http")
+async def _audit_origin_middleware(request:Request,call_next):
+    """Tags every audit event written while this request runs with its route, method and client (editor or script)."""
+    from .audit_origin import origin_from_request, origin_set
+    with origin_set(origin_from_request(request)):
+        return await call_next(request)
+
+@app.middleware("http")
 async def scrub_internal_addresses(request:Request,call_next):
     """Owner rule (2026-12-17): no response shows a CMS or API address (/backend/, /wp-json/, wp-admin). Backstop for every
     JSON response; the shared link rule (app/source_links.py) already keeps them out of the link fields."""
@@ -1447,6 +1454,22 @@ def create_user(payload:UserCreatePayload,x_admin_token:str|None=Header(default=
         db.commit()
         return {"id":user.id,"email":user.email,"role":user.role}
 
+@app.post("/api/admin/users/{user_id}/display-name")
+def change_user_display_name(user_id:int,payload:dict,x_admin_token:str|None=Header(default=None)):
+    """Staff account display name («الاسم الظاهر»). Permission users_manage (path rule); audited with the old and new name."""
+    identity=admin_auth(x_admin_token)
+    name=str((payload or {}).get("display_name","")).strip()
+    if not name or len(name)>200: raise HTTPException(422,"اكتب الاسم الظاهر (حتى 200 حرف)")
+    with SessionLocal() as db:
+        user=db.get(User,user_id)
+        if user is None or _is_deleted_user(user): raise HTTPException(404,"User not found")
+        if user.role==ADMIN_ROLE and (identity or {}).get("role")!=ADMIN_ROLE: raise HTTPException(403,"لا يملك إلا المشرف صلاحية تعديل حساب مشرف")
+        before={"display_name":user.display_name}
+        user.display_name=name
+        audit(db,"USER_DISPLAY_NAME_CHANGED",(identity or {}).get("id"),"user",str(user.id),before=before,after={"display_name":name})
+        db.commit()
+        return {"ok":True,"display_name":name}
+
 @app.post("/api/admin/users/{user_id}/role")
 def change_user_role(user_id:int,payload:dict,x_admin_token:str|None=Header(default=None)):
     identity=admin_auth(x_admin_token)
@@ -1699,7 +1722,31 @@ def auth_me():
     if not identity:raise HTTPException(401,"Authentication required")
     matrix=_current_matrix(); role=identity.get("role")
     label=(matrix.get("roles",{}).get(role) or {}).get("label") or ("مستثمر" if role=="investor" else role)
-    return {"user":identity,"role_label":label,"permissions":sorted(role_permissions(role,matrix))}
+    from . import themes
+    with SessionLocal() as db: theme=themes.theme_for_role(db, role)
+    return {"user":identity,"role_label":label,"permissions":sorted(role_permissions(role,matrix)),"theme":theme}
+
+@app.get("/api/admin/role-themes")
+def role_themes_get(x_admin_token:str|None=Header(default=None)):
+    admin_auth(x_admin_token)
+    from . import themes
+    matrix=_current_matrix()
+    with SessionLocal() as db: chosen=themes.role_theme_map(db)
+    roles=[{"key":key,"label":value["label"],"theme":chosen.get(key) if chosen.get(key) in themes.THEMES else themes.DEFAULT_THEME}
+           for key,value in matrix["roles"].items() if key!=ADMIN_ROLE]
+    return {"roles":roles,"themes":[{"key":k,"label":v["label"],"bg":v["bg"],"card":v["card"],"text":v["text"]} for k,v in themes.THEMES.items()],"contrast":themes.contrast_report()}
+
+@app.put("/api/admin/role-themes")
+async def role_themes_put(payload:dict,x_admin_token:str|None=Header(default=None)):
+    identity=admin_auth(x_admin_token)
+    from . import themes
+    matrix=_current_matrix()
+    valid={key for key in matrix["roles"] if key!=ADMIN_ROLE}
+    with SessionLocal() as db:
+        try: themes.save_role_themes(db, (payload or {}).get("roles") or {}, valid, actor_id=identity.get("id") if isinstance(identity,dict) else None)
+        except ValueError as error: raise HTTPException(422,str(error))
+        db.commit()
+    return {"ok":True}
 
 @app.get("/")
 def home(): return FileResponse(INDEX_HTML)
@@ -3098,10 +3145,37 @@ async def set_strategy_content(request: Request):
     with SessionLocal() as db:
         current = strat.read_envelope(db, strat.CONTENT_KEY)
         if current is None: raise HTTPException(409, "غير متاح بعد: لم تُزرع بيانات البيتين الاستراتيجيين.")
-        data = strat.validate_content((body or {}).get("content") if isinstance(body, dict) else None, current["data"])
-        envelope = strat.write_envelope(db, strat.CONTENT_KEY, data, actor_id=identity.get("id"), event="STRATEGY_CONTENT_UPDATED")
+        result = strat.save_content(db, (body or {}).get("content") if isinstance(body, dict) else None, current["data"], actor_id=identity.get("id"))
         db.commit()
-        return {"ok": True, "content_version": envelope["version"]}
+        return {"ok": True, "content_version": result["envelope"]["version"], "changed_fields": len(result["changed"])}
+
+@app.post("/api/strategy/content/restore")
+async def restore_strategy_field(request: Request):
+    """Restores one text field to its seed value (strategy_manage). The field leaves the admin-edit record."""
+    from . import strategy as strat
+    identity = _strategy_identity(request, "strategy_manage")
+    try: body = await request.json()
+    except ValueError: raise HTTPException(422, "الطلب غير صالح")
+    path = (body or {}).get("path") if isinstance(body, dict) else None
+    with SessionLocal() as db:
+        try: result = strat.restore_field(db, path, actor_id=identity.get("id"))
+        except ValueError as error: raise HTTPException(422, str(error))
+        except LookupError as error: raise HTTPException(409, str(error))
+        db.commit()
+        return {"ok": True, "content_version": result["envelope"]["version"], "restored_path": path, "value": result["value"]}
+
+@app.get("/api/admin/strategy-audit.xlsx")
+def strategy_audit_export(x_admin_token:str|None=Header(default=None)):
+    """«سجل التغييرات» (Excel): strategy, permission and role-theme changes in plain Arabic. Admin only; read-only."""
+    from fastapi.responses import Response
+    from urllib.parse import quote
+    from . import audit_export
+    identity=admin_auth(x_admin_token)
+    if (identity or {}).get("role")!=ADMIN_ROLE: raise HTTPException(403,"هذا التصدير للمشرف فقط")
+    with SessionLocal() as db:
+        content,filename=audit_export.export_bytes(db, safe=spreadsheet_safe)
+    return Response(content=content, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename=\"audit-log.xlsx\"; filename*=UTF-8''{quote(filename)}"})
 
 @app.put("/api/strategy/mapping")
 async def set_strategy_mapping(request: Request):
@@ -3125,7 +3199,7 @@ async def set_strategy_approval(request: Request):
     except ValueError: raise HTTPException(422, "الطلب غير صالح")
     if not isinstance(body, dict) or not isinstance(body.get("approved"), bool): raise HTTPException(422, "قيمة الاعتماد يجب أن تكون صحيحًا أو خطأ")
     with SessionLocal() as db:
-        envelope = strat.write_envelope(db, strat.APPROVAL_KEY, {"approved": body["approved"]}, actor_id=identity.get("id"), event="STRATEGY_APPROVAL_CHANGED")
+        envelope = strat.write_envelope(db, strat.APPROVAL_KEY, {"approved": body["approved"]}, actor_id=identity.get("id"), event="STRATEGY_APPROVAL_CHANGED", extra={"approved": body["approved"]})
         db.commit()
         return {"ok": True, "approved": body["approved"], "approval_version": envelope["version"]}
 

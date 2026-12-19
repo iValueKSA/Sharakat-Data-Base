@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select
 
+from .audit_origin import current_origin
+
 MATRIX_KEY = "permissions.matrix"
 ADMIN_ROLE = "admin"
 RESERVED_ROLE_KEYS = frozenset({"admin", "investor", "admin_token", "system"})
@@ -110,6 +112,7 @@ PERMISSION_RULES = [
     (None, r"^/api/admin/users(/|$)", "users_manage"),
     (None, r"^/api/admin/roles$", "users_manage"),
     (None, r"^/api/admin/permissions(/|$)", "permissions_manage"),
+    (None, r"^/api/admin/role-themes$", "permissions_manage"),
     (None, r"^/api/admin/visitor-why$", "edit_why_text"),
     (("GET",), r"^/api/admin/alerts/stream$", "view_overview"),
     (("GET",), r"^/api/admin/alerts/sound-settings$", "view_overview"),
@@ -128,6 +131,8 @@ PERMISSION_RULES = [
     (None, r"^/api/data-dashboard/geography$", "data_geo_detail"),
     (("GET",), r"^/api/strategy$", "strategy_view"),
     (("PUT",), r"^/api/strategy/(content|mapping|approval)$", "strategy_manage"),
+    (("POST",), r"^/api/strategy/content/restore$", "strategy_manage"),
+    (None, r"^/api/admin/strategy-audit\.xlsx$", "permissions_manage"),
     (None, r"^/api/export\.(csv|xlsx)$", "export_excel"),
     (None, r"^/api/export/(dashboard|data-appendix)\.xlsx$", "export_excel"),
     (None, r"^/api/export/(executive\.pdf|executive-print\.html)$", "export_executive_pdf"),
@@ -288,5 +293,5 @@ def save_matrix(db, actor: dict | None, base_version: int, roles: list[dict], us
     else:
         row.value = json.dumps(stored, ensure_ascii=False)
     audit(db, "PERMISSIONS_MATRIX_SAVED", (actor or {}).get("id"), "permissions", str(new_version),
-          before={"version": current["version"]}, after={"version": new_version, "changes": changes})
+          before={"version": current["version"]}, after={"version": new_version, "changes": changes}, metadata=current_origin())
     return load_matrix(db)

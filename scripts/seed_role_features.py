@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -18,6 +19,13 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 EXIT_REFUSED_SYNC = 3
+EXIT_PENDING = 4
+EXIT_REFUSED_CI = 5
+
+
+def _canonical(sector_id: str) -> str:
+    from app.standardization import canonical_value
+    return canonical_value("sector", sector_id.split(":", 1)[1])
 
 
 def mapping_table(content: dict, mapping: dict, counts: dict | None) -> list[dict]:
@@ -27,7 +35,8 @@ def mapping_table(content: dict, mapping: dict, counts: dict | None) -> list[dic
     counted = {s["sector_id"]: s["count"] for s in counts["sectors"]} if counts else {}
     rows = []
     for row in mapping["rows"]:
-        rows.append({"sector_id": row["sector_id"], "sector_label": row["sector_label"],
+        # The label shown is always the canonical label of the id, never the stored text.
+        rows.append({"sector_id": row["sector_id"], "sector_label": _canonical(row["sector_id"]),
                      "alahsa": items.get(row["alahsa_item"], "غير مرتبط") if row["alahsa_item"] else "لا ركيزة مباشرة",
                      "ahda": objectives.get(row["ahda_objective"], "غير مرتبط") if row["ahda_objective"] else "غير مرتبط",
                      "available": counted.get(row["sector_id"], 0) if counts else None})
@@ -70,19 +79,32 @@ def run(*, apply: bool, session_factory=None, actor_id: int | None = None) -> di
 
 
 def main_cli(argv=None) -> dict:
-    scripts_dir = str(Path(__file__).resolve().parent)
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    import _session  # noqa: F401  (sets DATABASE_URL from the runtime configuration; prints no values)
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="report only (default)")
     mode.add_argument("--apply", action="store_true")
+    parser.add_argument("--fail-if-pending", action="store_true",
+                        help="exit 4 when the run still has something to add, fill or change (use after --apply)")
+    parser.add_argument("--database-from-env", action="store_true",
+                        help="CI only: use DATABASE_URL from the environment; the default reads the runtime configuration")
     args = parser.parse_args(argv)
+    if args.database_from_env and os.environ.get("CI") != "true":
+        print("REFUSED: --database-from-env is for GitHub Actions only (it needs CI=true in the environment). "
+              "On DEV and on any machine that runs the platform, run without this flag.", file=sys.stderr)
+        sys.exit(EXIT_REFUSED_CI)
+    if not args.database_from_env:
+        scripts_dir = str(Path(__file__).resolve().parent)
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import _session  # noqa: F401  (sets DATABASE_URL from the runtime configuration; prints no values)
     result = run(apply=args.apply)
     print(json.dumps(result, ensure_ascii=False, indent=1))
     if result.get("refused"):
         sys.exit(result["exit_code"])
+    pending = [item for item in result.get("plan", []) if item["action"] in {"add", "fill", "change", "error"}]
+    if args.fail_if_pending and pending:
+        print(f"PENDING: {len(pending)} item(s) still to add, fill, change or fix", file=sys.stderr)
+        sys.exit(EXIT_PENDING)
     return result
 
 

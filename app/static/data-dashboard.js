@@ -158,7 +158,7 @@
       const attrs = sectorGroup
         ? `role="button" tabindex="0" data-dash-filter="sector_values" data-dash-values="${esc(JSON.stringify(row.member_values))}" aria-label="تصفية حسب ${esc(display)}: ${n(value)} فرصة" data-tip-label="${esc(display)}" data-tip-value="${esc(`${n(value)} فرصة`)}" data-tip-share="يشمل أخرى والقطاعات الأقل عددًا"`
         : row.aggregate ? `data-tip-label="${esc(display)}" data-tip-value="${esc(`${n(value)} فرصة`)}" data-tip-share="مجموع بقية الفئات"` : attr(row, dimension, denominator);
-      return `<div class="rd-hbar${row.gap ? " is-gap" : ""}${row.aggregate ? " is-aggregate" : ""}" ${attrs}><span class="rd-hbar-label">${esc(display)}</span><span class="rd-hbar-track"><b style="width:${RasdBar.percent(value, maximum).toFixed(2)}%;background:${fill}"></b></span><strong class="rd-hbar-value">${n(value)}</strong>${row.gap ? '<small class="rd-hbar-gap">فجوة</small>' : ""}</div>`;
+      return `<div class="rd-hbar${row.gap ? " is-gap" : ""}${row.aggregate ? " is-aggregate" : ""}" ${attrs}><span class="rd-hbar-label">${esc(display)}</span><span class="rd-hbar-track rtl-bar"><b class="rtl-bar-fill" style="width:${RasdBar.percent(value, maximum).toFixed(2)}%;background:${fill}"></b></span><strong class="rd-hbar-value">${n(value)}</strong>${row.gap ? '<small class="rd-hbar-gap">فجوة</small>' : ""}</div>`;
     }).join("");
     const aggregate = rows.find((row) => row.aggregate && (dimension === "sector" || dimension === "asset_type"));
     const canSeeDetail = Boolean(window.hasPerm && window.hasPerm("data_geo_detail"));
@@ -200,7 +200,7 @@
   function renderRank(containerId, rows, dimension, emptyMessage) {
     const host = $(containerId), data = rows || [], max = Math.max(1, ...data.map((row) => Number(row.count || 0)));
     if (!data.length) { showEmpty(host, emptyMessage); return; }
-    host.innerHTML = data.slice(0, 10).map((row, index) => `<div class="rd-rank-row" ${attr(row, dimension, sum(data))}><span class="rd-rank-index">${n(index + 1)}</span><span class="rd-rank-label">${esc(label(dimension, row.name || row.key))}</span><i class="rd-rank-track"><b style="width:${RasdBar.percent(row.count, max)}%"></b></i><strong>${n(row.count)}</strong></div>`).join("") + chartTooltipMarkup();
+    host.innerHTML = data.slice(0, 10).map((row, index) => `<div class="rd-rank-row" ${attr(row, dimension, sum(data))}><span class="rd-rank-index">${n(index + 1)}</span><span class="rd-rank-label">${esc(label(dimension, row.name || row.key))}</span><i class="rd-rank-track rtl-bar"><b class="rtl-bar-fill" style="width:${RasdBar.percent(row.count, max)}%"></b></i><strong>${n(row.count)}</strong></div>`).join("") + chartTooltipMarkup();
     setBusy(containerId, false);
   }
 

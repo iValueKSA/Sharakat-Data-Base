@@ -13,7 +13,8 @@ jobs:
         env:
           POSTGRES_DB: alahsa_ci
           POSTGRES_USER: ci
-          POSTGRES_PASSWORD: ci-only
+          # Throwaway service container: local trust authentication, no password anywhere in the repository.
+          POSTGRES_HOST_AUTH_METHOD: trust
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U ci -d alahsa_ci"
@@ -39,10 +40,18 @@ jobs:
         run: pip-audit
       - name: Clean PostgreSQL migration and single-head check
         env:
-          DATABASE_URL: postgresql+psycopg://ci:ci-only@localhost:5432/alahsa_ci
+          DATABASE_URL: &ci_database_url postgresql+psycopg://ci@localhost:5432/alahsa_ci
         run: |
           alembic upgrade head
           test "$(alembic heads | wc -l)" -eq 1
+      # Seed on the clean database: the apply must succeed, and a dry-run afterwards must have nothing left to add,
+      # fill, change or fix (scripts/seed_role_features.py --fail-if-pending exits 4 otherwise).
+      - name: Seed on clean PostgreSQL, then nothing may be left to add
+        env:
+          DATABASE_URL: *ci_database_url
+        run: |
+          python scripts/seed_role_features.py --apply --database-from-env
+          python scripts/seed_role_features.py --database-from-env --fail-if-pending
       - name: Native runtime lint
         run: ruff check sharakat_runtime scripts/native --select E9,F63,F7,F82,F401
       - name: Validate systemd units
