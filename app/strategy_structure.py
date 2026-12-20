@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 
 from . import strategy as S
+from .arabic_count import counted
 from .models import AuditEvent
 
 ICON_KEYS = ("eye", "flag", "gem", "wave", "leaf", "landmark", "city", "briefcase", "shield", "network", "recycle", "spark")
@@ -178,7 +179,7 @@ def _resolve_mapping(house: str, rows: list, removed: set[str], house_data_after
         for row in rows:
             if row.get(field) in removed:
                 row[field] = None
-        return f"؛ بقيت {len(affected)} قطاعات غير مرتبطة"
+        return f"؛ {counted(len(affected), 'قطاع')} بلا ربط"
     raise HTTPException(422, "اختر ما يحدث للقطاعات المرتبطة")
 
 

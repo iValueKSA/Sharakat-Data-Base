@@ -27,8 +27,8 @@ def env(monkeypatch):
     people = {}
     with factory() as db:
         for key, role, email in (("admin", "admin", "admin@example.test"), ("admin2", "admin", "admin2@example.test"),
-                                 ("it", "it", "it@example.test"), ("staff", "general-staff", "staff@example.test"),
-                                 ("target", "general-staff", "target@example.test")):
+                                 ("it", "it", "it@example.test"), ("staff", "analyst", "staff@example.test"),
+                                 ("target", "analyst", "target@example.test")):
             db.add(User(email=email, display_name=key, role=role, password_hash="", is_active=True))
         db.commit()
         for key, *_ in (("admin",), ("admin2",), ("it",), ("staff",), ("target",)):

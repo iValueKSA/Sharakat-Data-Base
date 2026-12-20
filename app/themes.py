@@ -100,9 +100,10 @@ def save_role_themes(db, choices: dict, valid_roles: set[str], *, actor_id: int 
     if any(theme not in THEMES for theme in choices.values()):
         raise ValueError("مظهر غير معروف")
     stored = role_theme_map(db)
+    # Only the roles this save sends change. Every other stored role (the locked admin, a role that is not in the
+    # saved role list, or a role the page did not show) keeps its stored value exactly as it is.
     merged = {**stored, **{k: v for k, v in choices.items()}}
-    merged = {role: theme for role, theme in merged.items() if role in valid_roles}
-    changes = [{"role": role, "previous": stored.get(role, DEFAULT_THEME), "new": merged.get(role, DEFAULT_THEME)}
-               for role in sorted(valid_roles) if stored.get(role, DEFAULT_THEME) != merged.get(role, DEFAULT_THEME)]
+    changes = [{"role": role, "previous": stored.get(role, DEFAULT_THEME), "new": choices[role]}
+               for role in sorted(choices) if stored.get(role, DEFAULT_THEME) != choices[role]]
     envelope = write_envelope(db, THEME_KEY, {"roles": merged}, actor_id=actor_id, event="ROLE_THEMES_UPDATED", extra={"changes": changes})
     return envelope

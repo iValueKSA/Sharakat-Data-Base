@@ -213,7 +213,7 @@ def _nav_views():
 
 
 def test_only_four_pages_in_the_menu_plus_admin_pages():
-    assert _nav_views() == ["overview", "opportunities", "strategy", "investors", "sources", "review", "alerts", "admin"]
+    assert _nav_views() == ["overview", "opportunities", "exec", "ops", "system", "strategy", "investors", "sources", "review", "alerts", "admin"]
     assert "مراجعة البيانات" not in HTML and "سجل المزامنة" not in HTML and "لوحة عرض البيانات" not in HTML
 
 
@@ -221,7 +221,7 @@ def test_role_gates_match_the_menu():
     review_nav = re.search(r'<button class="nav-item" data-view="review"[^>]*>', HTML).group(0)
     assert 'data-perm="review_decide"' in review_nav
     # Analysts open إعدادات المنصة for the alert-sound section only (2026-12-10); the other admin panels are hidden.
-    assert 'const PAGE_PERMS = { review: ["review_decide"], alerts: ["alerts_business", "alerts_technical"], admin: ADMIN_VIEW_PERMS, investors: INVESTOR_PERMS, strategy: ["strategy_view"] }' in APP_JS
+    assert 'const PAGE_PERMS = { review: ["review_decide"], alerts: ["alerts_business", "alerts_technical"], admin: ADMIN_VIEW_PERMS, investors: INVESTOR_PERMS, strategy: ["strategy_view"], exec: ["exec_view"], ops: ["ops_view"], system: ["system_monitor_view"] }' in APP_JS
     admin_nav = re.search(r'<button class="nav-item" data-view="admin"[^>]*>', HTML).group(0)
     assert 'data-perm="view_overview,' in admin_nav
     assert '"sources/log": ["sync_log_view"]' in APP_JS and '"investors/database": ["investors_personal"]' in APP_JS

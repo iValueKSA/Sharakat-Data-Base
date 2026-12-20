@@ -73,8 +73,11 @@
     <nav class="nav-list">
       <button class="nav-item active" data-view="overview"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-home"/></svg></span><span>نظرة عامة</span></button>
       <button class="nav-item" data-view="opportunities"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-briefcase"/></svg></span><span>الفرص الاستثمارية</span><span class="nav-count" id="navCount">—</span></button>
+      <button class="nav-item" data-view="exec" data-perm="exec_view"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-home"/></svg></span><span>الإحاطة التنفيذية</span></button>
+      <button class="nav-item" data-view="ops" data-perm="ops_view"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-home"/></svg></span><span>المتابعة التشغيلية</span></button>
+      <button class="nav-item" data-view="system" data-perm="system_monitor_view"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-home"/></svg></span><span>مراقبة النظام</span></button>
       <button class="nav-item" data-view="strategy" data-perm="strategy_view"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-home"/></svg></span><span>الاستراتيجية</span></button>
-      <button class="nav-item" data-view="investors" data-perm="investors_aggregate,investors_personal,investors_approve"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-users"/></svg></span><span>المستثمرون</span></button>
+      <button class="nav-item" data-view="investors" data-perm="investors_aggregate,investors_personal,investors_approve"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-users"/></svg></span><span>المستثمرون</span><span class="nav-count ops-nav-badge" id="investorsCount" hidden></span></button>
       <button class="nav-item" data-view="sources" data-perm="sources_view"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-database"/></svg></span><span>المصادر</span></button>
       <button class="nav-item" data-view="review" data-perm="review_decide"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-clipboard-check"/></svg></span><span>المراجعة</span><span class="nav-count" id="reviewCount">—</span></button>
       <button class="nav-item" data-view="alerts" data-perm="alerts_business,alerts_technical"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-bell"/></svg></span><span>التنبيهات</span><span class="nav-count" id="alertCount">—</span></button>
@@ -288,6 +291,15 @@
             
       <section class="page-view" id="view-alerts"><div class="page-heading compact"><div><div class="eyebrow">متابعة النظام</div><h1>التنبيهات</h1><p>حالات تتطلب الاطلاع أو الإقرار من المسؤول.</p></div><div class="heading-actions"><select id="alertStatus"><option value="OPEN">مفتوحة</option><option value="ACKNOWLEDGED">تم الاطلاع</option><option value="RESOLVED">تمت المعالجة</option></select></div></div><div id="alertsList" class="alerts-list"></div><div id="emptyAlerts" class="panel table-empty show">لا توجد تنبيهات بهذه الحالة.</div></section>
 
+<section class="page-view" id="view-exec" aria-label="الإحاطة التنفيذية" data-perm="exec_view">
+  <div class="exec-page" id="execBody"><p class="exec-note" id="execStatus">جارٍ تحميل الإحاطة…</p></div>
+</section>
+<section class="page-view" id="view-ops" aria-label="المتابعة التشغيلية" data-perm="ops_view">
+  <div class="ops-page" id="opsBody"><p class="ops-empty" id="opsStatus">جارٍ تحميل المتابعة…</p></div>
+</section>
+<section class="page-view" id="view-system" aria-label="مراقبة النظام" data-perm="system_monitor_view">
+  <div class="sys-page" id="systemBody"><p class="sys-empty">جارٍ تحميل مراقبة النظام…</p></div>
+</section>
 <section class="page-view" id="view-strategy" aria-labelledby="strategyTitle" data-perm="strategy_view">
    <div class="page-heading compact"><div><div class="eyebrow">الاستراتيجية</div><h1 id="strategyTitle">البيتان الاستراتيجيان</h1><p id="strategyStatus"></p></div></div>
    <div class="st-tabs" role="tablist" aria-label="البيتان الاستراتيجيان">
@@ -503,6 +515,7 @@
 <script src="/static/geo-map.js?v=geo-map-19" defer></script>
 <script src="/static/app-dialog.js?v=app-dialog-1" defer></script>
 <script src="/static/bar-helper.js?v=bar-helper-1" defer></script>
+<script src="/static/arabic-count.js?v=count-1" defer></script>
 <script src="/static/app.js?v=app-visitor-11" defer></script>
 <script src="/static/permissions-tab.js?v=perm-tab-1" defer></script>
 <script src="/static/role-themes.js?v=role-themes-2" defer></script>
@@ -510,6 +523,9 @@
 <script src="/static/investor.js?v=investor-17" defer></script>
 <script src="/static/investor-admin.js?v=investor-admin-5" defer></script>
 <script src="/static/strategy-houses.js?v=strategy-5" defer></script>
+<script src="/static/executive-briefing.js?v=exec-1" defer></script>
+<script src="/static/operations-page.js?v=ops-1" defer></script>
+<script src="/static/system-monitor-page.js?v=system-1" defer></script>
 <script src="/static/data-dashboard.js?v=ui-fix-8" defer></script>
 <script src="/static/ui-interactions.js?v=platform-dark-bento-v2" defer></script>
 <script src="/static/document-review.js?v=doc-review-v1" defer></script>

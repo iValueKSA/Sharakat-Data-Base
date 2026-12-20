@@ -25,9 +25,9 @@ PAGES = [
     {"key": "alerts", "label": "التنبيهات", "perms": ["alerts_business", "alerts_technical"], "built": True},
     {"key": "admin", "label": "إعدادات المنصة", "perms": ADMIN_VIEW_PERMS, "built": True},
     # Planned landing pages (phases B to D). Not offered until built.
-    {"key": "exec", "label": "الإحاطة التنفيذية", "perms": None, "built": False},
-    {"key": "ops", "label": "المتابعة التشغيلية", "perms": None, "built": False},
-    {"key": "system", "label": "مراقبة النظام", "perms": None, "built": False},
+    {"key": "exec", "label": "الإحاطة التنفيذية", "perms": ["exec_view"], "built": True},
+    {"key": "ops", "label": "المتابعة التشغيلية", "perms": ["ops_view"], "built": True},
+    {"key": "system", "label": "مراقبة النظام", "perms": ["system_monitor_view"], "built": True},
 ]
 PAGE_KEYS = {page["key"] for page in PAGES}
 
@@ -63,6 +63,12 @@ def resolve_landing(db, role: str | None, perms: set[str] | None, is_admin: bool
     return pick_landing(landing_map(db).get(role or ""), perms, is_admin)
 
 
+# Start pages moved by a release. A move applies ONLY while the stored page is still the one it moves from (never over a
+# choice someone made afterwards). `from` is the interim page the role was given before its own page was built.
+LANDING_MOVES = [{"role": "exec-vp", "from": "strategy", "to": "exec"},
+                 {"role": "general-director", "from": "review", "to": "ops"}]
+
+
 def seed_landing_plan(db) -> list[dict]:
     defaults = load_seed("role_features.json")["role_themes"]["landing"]
     current = landing_map(db)
@@ -72,18 +78,33 @@ def seed_landing_plan(db) -> list[dict]:
         if entry["page"] not in PAGE_KEYS or (entry.get("until_built") and entry["until_built"] not in PAGE_KEYS):
             items.append({"target": target, "action": "error", "reason": f"unknown page {entry['page']}"})
         elif role in current:
-            items.append({"target": target, "action": "skip", "reason": "stored choice kept"})
+            if role not in {move["role"] for move in LANDING_MOVES}:  # a role with a move is reported by the move below
+                items.append({"target": target, "action": "skip", "reason": "stored choice kept"})
         else:
             value = {"page": entry["page"], "fallback": entry.get("until_built")}
             items.append({"target": target, "action": "add", "reason": f"landing {entry['page']}", "value": value})
+    for move in LANDING_MOVES:
+        if move["role"] not in current:
+            continue  # a role with no stored choice gets its default above
+        target = f"role_landing:{move['role']}"
+        stored = current[move["role"]] or {}
+        if move["to"] not in PAGE_KEYS:
+            items.append({"target": target, "action": "error", "reason": f"unknown page {move['to']}"})
+        elif stored.get("page") == move["from"]:
+            items.append({"target": target, "action": "change", "reason": f"start page {move['from']} → {move['to']}",
+                          "value": {"page": move["to"], "fallback": None}})
+        else:
+            items.append({"target": target, "action": "skip", "reason": "stored choice is not the interim page: kept"})
     return items
 
 
 def apply_seed_landing(db, *, actor_id: int | None = None, now=None) -> list[str]:
-    adds = {item["target"].split(":", 1)[1]: item["value"] for item in seed_landing_plan(db) if item["action"] == "add"}
-    if not adds:
+    plan = seed_landing_plan(db)
+    adds = {item["target"].split(":", 1)[1]: item["value"] for item in plan if item["action"] == "add"}
+    changes = {item["target"].split(":", 1)[1]: item["value"] for item in plan if item["action"] == "change"}
+    if not adds and not changes:
         return []
-    merged = {**adds, **landing_map(db)}  # stored choices win over the defaults
+    merged = {**adds, **landing_map(db), **changes}  # stored choices win over the defaults; a move replaces only its own page
     write_envelope(db, LANDING_KEY, {"roles": merged}, actor_id=actor_id, event="SEED_ROLE_LANDING", now=now)
     return [LANDING_KEY]
 

@@ -11,6 +11,24 @@
     {
       "key": "strategy_manage",
       "default_roles": []
+    },
+    {
+      "key": "exec_view",
+      "default_roles": [
+        "exec-vp"
+      ]
+    },
+    {
+      "key": "ops_view",
+      "default_roles": [
+        "general-director"
+      ]
+    },
+    {
+      "key": "system_monitor_view",
+      "default_roles": [
+        "it"
+      ]
     }
   ],
   "role_themes": {
@@ -20,25 +38,35 @@
       "general-director": "command",
       "analyst": "analysis",
       "it": "tech",
-      "viewer": "rasd",
-      "general-staff": "analysis"
+      "viewer": "rasd"
     },
     "landing": {
       "exec-vp": {
-        "page": "strategy"
+        "page": "exec"
       },
       "general-director": {
-        "page": "review"
-      },
-      "general-staff": {
-        "page": "opportunities"
+        "page": "ops"
       },
       "analyst": {
         "page": "opportunities"
       },
       "it": {
-        "page": "sources"
+        "page": "system"
       }
     }
+  },
+  "visitor_texts": {
+    "visitor.why_alahsa": "تُعد الأحساء من أكبر الواحات الطبيعية في العالم، وتجمع بين إرث حضاري مُدرج على قائمة التراث العالمي لليونسكو، وموقع استراتيجي في المنطقة الشرقية يربطها بأسواق المملكة ودول الخليج، وقاعدة زراعية وصناعية راسخة. وتتيح المحافظة فرص استثمارية متنوعة في السياحة والثقافة، والزراعة والصناعات الغذائية، والخدمات اللوجستية، والتعليم والصحة، والصناعة، في ظل مستهدفات رؤية المملكة 2030 وجهود هيئة تطوير الأحساء والجهات الشريكة لتهيئة بيئة استثمارية جاذبة. وتجمع منصة «رصد» الفرص الاستثمارية المعلنة في الأحساء من مصادرها الرسمية في مكان واحد، لتستكشفها حسب القطاع والموقع ونوع الفرصة، وتصل مباشرة إلى المصدر الرسمي للتقديم عليها.",
+    "visitor.why_alahsa_title": "الأحساء... واحة الفرص",
+    "visitor.why_alahsa_tiles": [
+      "تراث عالمي — اليونسكو",
+      "أكبر واحة في العالم",
+      "موقع استراتيجي في المنطقة الشرقية",
+      "قطاعات استثمارية متنوعة"
+    ]
+  },
+  "source_auto_publish": {
+    "nhc": false,
+    "zatca-elan": false
   }
 }

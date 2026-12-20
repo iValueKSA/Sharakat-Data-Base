@@ -18,7 +18,7 @@ STATIC = Path(__file__).resolve().parents[1] / "app" / "static"
 HTML = (STATIC / "index.html").read_text(encoding="utf-8")
 SOUP = BeautifulSoup(HTML, "html.parser")
 MATRIX = default_matrix()["roles"]
-NEW_ROLES = ["exec-vp", "general-director", "general-staff", "it"]
+NEW_ROLES = ["exec-vp", "general-director", "it"]
 
 
 def perms_of(role: str) -> set[str]:
@@ -64,12 +64,11 @@ def test_the_executive_vp_sees_only_aggregate_investor_demand():
     assert "review" not in nav_views("exec-vp")
 
 
-def test_general_staff_gets_investor_data_but_not_approval_actions():
-    assert {"database", "demand"} <= tabs("general-staff", "investors")
-    assert "pending" not in tabs("general-staff", "investors")
+def test_analyst_has_no_investor_approval_tab():
+    assert "pending" not in tabs("analyst", "investors")
 
 
-@pytest.mark.parametrize("role", ["analyst", "viewer", "it", "exec-vp", "general-staff", "general-director"])
+@pytest.mark.parametrize("role", ["analyst", "viewer", "it", "exec-vp", "general-director"])
 def test_nav_matches_the_role_permissions(role):
     views = nav_views(role)
     assert ("review" in views) == bool(perms_of(role) & {"review_decide"})
@@ -104,7 +103,7 @@ def test_the_investor_screen_script_checks_permissions_not_role_names():
     assert "isAdmin" not in script and "dataset.userRole" not in script
 
 
-ROLE_NAME_PATTERN = re.compile(r"""["'](admin|analyst|viewer|exec-vp|general-director|general-staff|it)["']""")
+ROLE_NAME_PATTERN = re.compile(r"""["'](admin|analyst|viewer|exec-vp|general-director|it)["']""")
 # The only places a role name may appear in the browser code: the locked admin's implicit permissions, the
 # investor-versus-staff split, and the display fallback for the two built-in labels.
 ALLOWED_LINES = (

@@ -185,7 +185,7 @@ async function loadSourceOpportunities(sourceKey, panel, reset = true) {
     cache.total = Number(result.total || 0); cache.items.push(...(result.items || [])); cache.offset += (result.items || []).length;
     list.innerHTML = cache.items.length ? cache.items.map(item => renderSourceOpportunity(sourceKey, item)).join("") : '<div class="loading">لا توجد فرص أحساء موحدة مرتبطة بهذا المصدر حاليًا.</div>';
     bindDetailButtons();
-    summary.querySelector(".source-opportunity-count").textContent = `${cache.total.toLocaleString("en-US-u-nu-latn")} فرصة`;
+    summary.querySelector(".source-opportunity-count").textContent = countedNoun(cache.total, "فرصة", null, cache.total.toLocaleString("en-US-u-nu-latn"));
     more.hidden = cache.offset >= cache.total;
   } catch (error) {
     sourceOpportunityCache.delete(sourceKey);
@@ -263,6 +263,9 @@ function applyRoleVisibility() {
   // The sidebar lists only the pages the server says this user may open (the same rules guard each request).
   if (Array.isArray(state.pages)) document.querySelectorAll(".nav-item[data-view]").forEach(element => { element.hidden = !state.pages.includes(element.dataset.view); });
   if (state.view === "strategy" && !hasPerm("strategy_view")) view("overview");
+  if (state.view === "exec" && !hasPerm("exec_view")) view("overview");
+  if (state.view === "ops" && !hasPerm("ops_view")) view("overview");
+  if (state.view === "system" && !hasPerm("system_monitor_view")) view("overview");
   if (state.view === "opportunities" && state.tab === "analysis" && !hasPerm("view_opportunities")) view("opportunities", "list");
   syncVisitorCta();
 }
@@ -375,11 +378,11 @@ function renderVoTowns(stats, total) {
     const pct = (row.count / total * 100).toLocaleString("ar-SA-u-nu-latn", { maximumFractionDigits: 1 });
     const body = `<span class="vo-bar-name">${safe(row.name)}</span><span class="vo-bar-track rtl-bar" aria-hidden="true"><span class="vo-bar-fill rtl-bar-fill" style="width:${voBarWidth(row.count, max)}%"></span></span><b class="vo-bar-value">${voInt(row.count)} <small>(${pct}%)</small></b>`;
     const href = row.ids.length && row.name !== "غير محدد" ? `?view=opportunities&tab=list&map_ids=${encodeURIComponent(row.ids.join(","))}` : "";
-    return `<li>${href ? `<a href="${safe(href)}" aria-label="${safe(row.name)}: ${voInt(row.count)} فرصة">${body}</a>` : `<span class="vo-bar-row">${body}</span>`}</li>`;
-  }).join("")}</ul><p class="vo-town-total">المجموع ${voInt(assigned + unassigned)} من ${voInt(total)} فرصة متاحة</p>`;
+    return `<li>${href ? `<a href="${safe(href)}" aria-label="${safe(row.name)}: ${countedNoun(row.count, "فرصة", null, voInt(row.count))}">${body}</a>` : `<span class="vo-bar-row">${body}</span>`}</li>`;
+  }).join("")}</ul><p class="vo-town-total">المجموع ${voInt(assigned + unassigned)} · إجمالي الفرص المتاحة ${voInt(total)}</p>`;
 }
 function renderVoClosing(items) {
-  $("voClosingList").innerHTML = items.length ? items.map(item => `<button type="button" class="vo-card" data-detail="${safe(item.id)}"><span class="vo-card-sector">${safe(sectorLabel(item.sector))}</span><b class="vo-card-title">${safe(item.title)}</b><span class="vo-countdown">${item.days_left === null ? "" : `يتبقى ${voInt(item.days_left)} يومًا`}</span><small>${safe(item.deadline || "")}</small></button>`).join("") : '<p class="vo-empty">لا توجد مواعيد خلال 30 يومًا.</p>';
+  $("voClosingList").innerHTML = items.length ? items.map(item => `<button type="button" class="vo-card" data-detail="${safe(item.id)}"><span class="vo-card-sector">${safe(sectorLabel(item.sector))}</span><b class="vo-card-title">${safe(item.title)}</b><span class="vo-countdown">${item.days_left === null ? "" : `يتبقى ${countedNoun(item.days_left, "يوم", null, voInt(item.days_left))}`}</span><small>${safe(item.deadline || "")}</small></button>`).join("") : '<p class="vo-empty">لا توجد مواعيد خلال 30 يومًا.</p>';
   bindDetailButtons();
 }
 function renderVoNew(items) {
@@ -449,7 +452,7 @@ async function loadVisitorOverview() {
   const pctText = Number(data.area.share_pct || 0).toLocaleString("en-US-u-nu-latn", { maximumFractionDigits: 1 });
   voCountUp($("voAvailable"), data.available, voInt);
   voCountUp($("voArea"), data.area.total_sqm / 1e6, value => value.toLocaleString("en-US-u-nu-latn", { maximumFractionDigits: 2 }));
-  $("voAreaNote").textContent = `مليون م² من ${voInt(data.area.known_count)} فرصة لها مساحة معلومة (${pctText}%)`;
+  $("voAreaNote").textContent = `مليون م² · ${countedNoun(data.area.known_count, "فرصة", null, voInt(data.area.known_count))} بمساحة معلومة (${pctText}%)`;
   voCountUp($("voSources"), data.sources.official_total, voInt);
   voCountUp($("voClosing"), data.closing_30, voInt);
   renderVoPriority([...data.priority_sectors, ...data.other_sectors]);
@@ -520,16 +523,36 @@ async function renderVisitorSources() {
   $("vsZeroChips").closest("section").hidden = !zero.length;
 }
 
-const pageNames = { overview: "نظرة عامة", opportunities: "الفرص الاستثمارية", investors: "المستثمرون", sources: "المصادر", review: "المراجعة", alerts: "التنبيهات", admin: "إعدادات المنصة" };
+const pageNames = { overview: "نظرة عامة", opportunities: "الفرص الاستثمارية", investors: "المستثمرون", sources: "المصادر", review: "المراجعة", alerts: "التنبيهات", admin: "إعدادات المنصة", exec: "الإحاطة التنفيذية", ops: "المتابعة التشغيلية", system: "مراقبة النظام" };
 // Old views now live inside the four pages (or in the admin pages). Old links keep working through these redirects.
 const ROUTE_ALIASES = { "data-dashboard": ["opportunities", "analysis"], activity: ["sources", "log"], documents: ["review", "documents"], executive: ["overview"] };
 const PAGE_TABS = { strategy: ["alahsa", "ahda"], opportunities: ["list", "analysis"], investors: ["database", "pending", "demand", "questions", "settings"], sources: ["sources", "log"], review: ["data", "documents"], admin: ["general", "permissions", "role-themes"] };
 // Permissions come from the server (/api/auth/me). The server enforces them on every request; these only decide what the page shows.
 const ADMIN_VIEW_PERMS = ["view_overview", "users_manage", "settings_manage", "permissions_manage", "system_health", "sources_manage", "sync_log_view", "alerts_business"];
 const INVESTOR_PERMS = ["investors_aggregate", "investors_personal", "investors_approve"];
-const PAGE_PERMS = { review: ["review_decide"], alerts: ["alerts_business", "alerts_technical"], admin: ADMIN_VIEW_PERMS, investors: INVESTOR_PERMS, strategy: ["strategy_view"] };
+const PAGE_PERMS = { review: ["review_decide"], alerts: ["alerts_business", "alerts_technical"], admin: ADMIN_VIEW_PERMS, investors: INVESTOR_PERMS, strategy: ["strategy_view"], exec: ["exec_view"], ops: ["ops_view"], system: ["system_monitor_view"] };
+// Sidebar badges: the open review items and the pending investor registrations. A count the user may not see is null,
+// and a badge at 0 is hidden (muted amber pill otherwise).
+function setNavBadge(id, count) {
+  const node = $(id);
+  if (!node) return;
+  const shown = count !== null && count !== undefined && Number(count) > 0;
+  node.hidden = !shown;
+  node.textContent = shown ? formatIntegerLatin(Number(count)) : "";
+}
+async function refreshNavBadges() {
+  if (!state.user) return;
+  try {
+    const response = await fetch("/api/nav-badges", { credentials: "same-origin" });
+    if (!response.ok) return;
+    const counts = await response.json();
+    setNavBadge("reviewCount", counts.review);
+    setNavBadge("investorsCount", counts.investors);
+  } catch { setNavBadge("reviewCount", null); setNavBadge("investorsCount", null); }
+}
+
 async function loadPermissions() {
-  try { const response = await fetch("/api/auth/me", { credentials: "same-origin" }); const body = response.ok ? await response.json() : {}; applyExperience(body); state.permissions = new Set(body.permissions || []); if (state.user) state.user.role_label = body.role_label; }
+  try { const response = await fetch("/api/auth/me", { credentials: "same-origin" }); const body = response.ok ? await response.json() : {}; applyExperience(body); state.permissions = new Set(body.permissions || []); if (state.user) state.user.role_label = body.role_label; refreshNavBadges(); }
   catch { state.permissions = new Set(); }
 }
 // The role's experience (page palette and layout) goes on <html data-theme> and <body data-experience>; the start page and
@@ -576,6 +599,10 @@ function view(name, tab) {
   if (name === "alerts") loadAlerts();
   if (name === "investors") window.loadInvestorsPage?.(active);
   if (name === "strategy") window.loadStrategyPage?.();
+  if (name === "exec") window.loadExecutiveBriefing?.();
+  if (name === "ops") window.loadOperationsPage?.();
+  if (name === "system") window.loadSystemMonitor?.(); else window.stopSystemMonitor?.();
+  refreshNavBadges();
   if (name === "overview") loadDashboard();   // opening ?view=overview directly (or via an old link) must load the panels too
   if (name === "admin") {
     if (anyPerm(["users_manage", "system_health", "sources_manage"])) loadAdmin();
@@ -756,11 +783,11 @@ function renderOverviewAssets(exec) {
     return row.count && row.values?.length && !unspecified ? ovClickable(`${OV_BASE}&asset_facility_type=${encodeURIComponent(row.values[0])}`, inner, "ov-row") : ovStatic(inner, "ov-row");
   });
   if (exec.assets.other.count) rows.push(ovStatic(`<span class="ov-row-name">أنواع أخرى</span>${bar(exec.assets.other.count)}<b class="ov-row-value">${ovNum(exec.assets.other.count)}</b>`, "ov-row ov-row-group"));
-  $("ovAssets").innerHTML = (rows.join("") || '<p class="ov-empty">لا توجد أنواع أصول ضمن المرشّحات الحالية.</p>') + `<p class="ov-note">لا يشمل ${ovNum(exec.no_asset)} فرصة بدون نوع أصل محدد</p>`;
+  $("ovAssets").innerHTML = (rows.join("") || '<p class="ov-empty">لا توجد أنواع أصول ضمن المرشّحات الحالية.</p>') + `<p class="ov-note">لا يشمل ${countedNoun(exec.no_asset, "فرصة", null, ovNum(exec.no_asset))} بدون نوع أصل محدد</p>`;
 }
 function renderOverviewNearest(exec) {
   const today = saudiDateKey(), thirty = addDaysKey(today, 30);
-  const rows = exec.nearest.map(item => `<button type="button" class="ov-click ov-row ov-row-button" data-detail="${safe(item.id)}"><span class="ov-row-name">${safe(item.title)}</span><b class="ov-row-value">${ovNum(item.days)} يوم</b><span class="ov-meta">${safe(item.owner)} · ${safe(item.deadline)}</span><span class="ov-arrow" aria-hidden="true">←</span><span class="ov-hint">اضغط للتفاصيل</span></button>`);
+  const rows = exec.nearest.map(item => `<button type="button" class="ov-click ov-row ov-row-button" data-detail="${safe(item.id)}"><span class="ov-row-name">${safe(item.title)}</span><b class="ov-row-value">${countedNoun(item.days, "يوم", null, ovNum(item.days))}</b><span class="ov-meta">${safe(item.owner)} · ${safe(item.deadline)}</span><span class="ov-arrow" aria-hidden="true">←</span><span class="ov-hint">اضغط للتفاصيل</span></button>`);
   const all = ovClickable(`${OV_BASE}&deadline_after=${today}&deadline_before=${thirty}`, "عرض كل الفرص التي تنتهي خلال 30 يومًا", "ov-more");
   $("ovNearest").innerHTML = (rows.join("") || '<p class="ov-empty">لا توجد مواعيد خلال 30 يومًا.</p>') + all;
   bindDetailButtons();
@@ -804,7 +831,7 @@ function renderDeadlineMonths(months, undated) {
     return `<div class="sector-item"><span>${OVERVIEW_MONTHS[Number(month) - 1]} ${year}</span><b>${ovNum(count)}</b><div class="sector-line rtl-bar"><span class="rtl-bar-fill" style="width:${count && max ? count / max * 100 : 0}%;min-width:${count ? 4 : 0}px"></span></div></div>`;
   }).join("");
   const later = months.filter(row => !keys.includes(row.month)).reduce((sum, row) => sum + Number(row.count || 0), 0);
-  $("deadlineMonths").innerHTML = rows + (later ? `<p class="ov-note">${ovNum(later)} فرصة موعدها بعد هذه الفترة</p>` : "") + `<p class="ov-note">${ovNum(undated)} فرصة متاحة موعدها غير محدد</p>`;
+  $("deadlineMonths").innerHTML = rows + (later ? `<p class="ov-note">${countedNoun(later, "فرصة", null, ovNum(later))} · الموعد بعد هذه الفترة</p>` : "") + `<p class="ov-note">${countedNoun(undated, "فرصة", ["متاحة", "متاحتان", "متاحة"], ovNum(undated))} · الموعد غير محدد</p>`;
 }
 // Stale sources: enabled, in scope, and no successful sync for more than 7 days (or never).
 function renderStaleSourceNote(sources) {
@@ -816,7 +843,7 @@ function renderStaleSourceNote(sources) {
   if (!stale.length) { note.hidden = true; note.textContent = ""; return; }
   const oldest = Math.max(...stale.filter(age => Number.isFinite(age)), 0);
   note.hidden = false;
-  note.innerHTML = `<a href="?view=sources">بعض المصادر غير محدّثة منذ ${ovNum(Math.floor(oldest))} يوماً</a>`;
+  note.innerHTML = `<a href="?view=sources">بعض المصادر غير محدّثة · أقدمها: ${countedNoun(Math.floor(oldest), "يوم", null, ovNum(Math.floor(oldest)))}</a>`;
 }
 let heroMap = null;
 async function renderOverviewMap() {
@@ -831,7 +858,7 @@ async function renderOverviewMap() {
     heroMap.setData(payload);
     renderVoTowns(heroMap.localities(), Number((payload.counts || {}).total) || 0);
     const counts = payload.counts || {};
-    $("mhUnmapped").textContent = `${ovNum(counts.unmapped || 0)} فرصة بدون موقع على الخريطة`;
+    $("mhUnmapped").textContent = `${countedNoun(counts.unmapped || 0, "فرصة", null, ovNum(counts.unmapped || 0))} بدون موقع على الخريطة`;
     $("mhAttr").textContent = window.GeoMap.entity.alahsa.attribution;
   } catch (error) {
     mount.innerHTML = `<p class="ov-empty">تعذّر تحميل الخريطة الآن.</p>`;
@@ -872,7 +899,6 @@ async function loadDashboard() {
   try {
     const dashboard = await api("/api/dashboard");
     $("navCount").textContent = Number(dashboard.total || 0).toLocaleString("en-US-u-nu-latn");
-    if ("pending_review_total" in dashboard) $("reviewCount").textContent = Number(dashboard.pending_review_total).toLocaleString("en-US-u-nu-latn");
     // Visitors get the visitor overview only: public aggregates, no staff panels, no staff requests.
     if (!state.user) { await loadVisitorOverview(); renderOverviewMap(); return; }
     loadWhyEditor().catch(() => {});
@@ -1113,7 +1139,7 @@ async function loadOpportunities() {
     const result = await api("/api/opportunities?" + query); state.items = result.items || [];
     const total = Number(result.total || 0), pageCount = Math.max(1, Math.ceil(total / pageSize));
     const basis = result.count_basis || "الفرص المتاحة";
-    $("tableCount").textContent = total ? `${basis}: عرض ${(state.opportunityPage * pageSize + 1).toLocaleString("en-US-u-nu-latn")}–${Math.min((state.opportunityPage + 1) * pageSize, total).toLocaleString("en-US-u-nu-latn")} من ${total.toLocaleString("en-US-u-nu-latn")} فرصة` : `${basis}: لا توجد فرص مطابقة`;
+    $("tableCount").textContent = total ? `${basis}: عرض ${(state.opportunityPage * pageSize + 1).toLocaleString("en-US-u-nu-latn")}–${Math.min((state.opportunityPage + 1) * pageSize, total).toLocaleString("en-US-u-nu-latn")} · المجموع ${countedNoun(total, "فرصة", null, total.toLocaleString("en-US-u-nu-latn"))}` : `${basis}: لا توجد فرص مطابقة`;
     $("previousPage").disabled = state.opportunityPage === 0;
     $("nextPage").disabled = state.opportunityPage >= pageCount - 1;
     $("pageSummary").textContent = `صفحة ${(state.opportunityPage + 1).toLocaleString("en-US-u-nu-latn")} من ${pageCount.toLocaleString("en-US-u-nu-latn")}`;
@@ -1136,7 +1162,7 @@ async function loadOpportunities() {
             ${field("area","المساحة",area)}
             ${field("deadline", item.kind === "open" && !item.deadline ? "الموعد" : "آخر موعد", safe(item.deadline || item.deadline_label || "الموعد غير محدد"))}
             <div class="opportunity-field" data-column="status"><span>الحالة</span><b><span class="tag opportunity-status${statusTone}">${safe(status)}</span></b></div>
-            <div class="opportunity-field" data-column="sources"><span>المصادر</span><b><span class="source-pill">${Number(item.source_count || 0).toLocaleString("en-US-u-nu-latn")} مصادر</span></b></div>
+            <div class="opportunity-field" data-column="sources"><span>المصادر</span><b><span class="source-pill">${countedNoun(Number(item.source_count || 0), "مصدر", null, Number(item.source_count || 0).toLocaleString("en-US-u-nu-latn"))}</span></b></div>
             ${(() => { const first = (item.sources || []).find(source => source.url); return first ? `<div class="opportunity-field" data-column="source_link"><span>الجهة الناشرة</span><b><a href="${safe(first.url)}" target="_blank" rel="noopener noreferrer">${safe(first.publication_platform || first.name || "مصدر")} · ${safe(first.link_label || "رابط الفرصة")} ↗</a></b></div>` : ""; })()}
           </div>
         </div>
@@ -1311,7 +1337,7 @@ function renderReviewQueue() {
   const ordered = [...queue].sort((a, b) => REVIEW_TYPE_ORDER.indexOf(a.domain) - REVIEW_TYPE_ORDER.indexOf(b.domain));
   const typeCount = type => queue.filter(row => row.domain === type).length;
   $("reviewQueueShown").textContent = formatIntegerLatin(queue.length);
-  list.innerHTML = queue.length ? ordered.map((item, index) => `${index === 0 || ordered[index - 1].domain !== item.domain ? `<header class="review-group-head"><h3>${safe(reviewDomainLabel(item.domain))} <span>${formatIntegerLatin(typeCount(item.domain))}</span></h3><p>${safe(REVIEW_TYPE_HELP[item.domain] || "")}</p></header>` : ""}<article class="review-queue-row">${!reviewWorkbench.pilotMode && item.domain === "field_conflict" && item.status === "OPEN" && item.disposition !== "SOURCE_RECHECK_REQUIRED" ? `<label class="review-batch-select"><input type="checkbox" data-batch-review="${safe(reviewItemKey(item))}" ${reviewWorkbench.batchSelection.has(reviewItemKey(item)) ? "checked" : ""}>تحديد لدفعة</label>` : ""}<button type="button" class="review-queue-item ${reviewWorkbench.selected === reviewItemKey(item) ? "is-selected" : ""}" data-review-key="${safe(reviewItemKey(item))}"><span class="review-queue-top"><b>${safe(item.priority || "P4")}</b><small>${safe(reviewDomainLabel(item.domain))} · ${formatIntegerLatin(item.age_days || 0)} يوم</small></span><strong>${safe(item.title || "مراجعة بدون عنوان")}</strong><span class="review-queue-meta">${safe(item.source || "عدة مصادر")} · ${safe(reviewStateLabel(item.disposition))}${item.pilot_completed ? " · اكتملت في التجربة" : ""}</span><span class="review-queue-master">${(item.master_ids || []).map(id => `Master ${formatIntegerLatin(id)}`).join(" · ") || "لا يوجد Master مرتبط"}</span></button></article>`).join("") : '<div class="review-empty-state">لا توجد حالات تحتاج قرارًا بهذه المرشحات.</div>';
+  list.innerHTML = queue.length ? ordered.map((item, index) => `${index === 0 || ordered[index - 1].domain !== item.domain ? `<header class="review-group-head"><h3>${safe(reviewDomainLabel(item.domain))} <span>${formatIntegerLatin(typeCount(item.domain))}</span></h3><p>${safe(REVIEW_TYPE_HELP[item.domain] || "")}</p></header>` : ""}<article class="review-queue-row">${!reviewWorkbench.pilotMode && item.domain === "field_conflict" && item.status === "OPEN" && item.disposition !== "SOURCE_RECHECK_REQUIRED" ? `<label class="review-batch-select"><input type="checkbox" data-batch-review="${safe(reviewItemKey(item))}" ${reviewWorkbench.batchSelection.has(reviewItemKey(item)) ? "checked" : ""}>تحديد لدفعة</label>` : ""}<button type="button" class="review-queue-item ${reviewWorkbench.selected === reviewItemKey(item) ? "is-selected" : ""}" data-review-key="${safe(reviewItemKey(item))}"><span class="review-queue-top"><b>${safe(item.priority || "P4")}</b><small>${safe(reviewDomainLabel(item.domain))} · ${countedNoun(item.age_days || 0, "يوم", null, formatIntegerLatin(item.age_days || 0))}</small></span><strong>${safe(item.title || "مراجعة بدون عنوان")}</strong><span class="review-queue-meta">${safe(item.source || "عدة مصادر")} · ${safe(reviewStateLabel(item.disposition))}${item.pilot_completed ? " · اكتملت في التجربة" : ""}</span><span class="review-queue-master">${(item.master_ids || []).map(id => `Master ${formatIntegerLatin(id)}`).join(" · ") || "لا يوجد Master مرتبط"}</span></button></article>`).join("") : '<div class="review-empty-state">لا توجد حالات تحتاج قرارًا بهذه المرشحات.</div>';
   list.querySelectorAll("[data-review-key]").forEach(button => button.onclick = async () => { if (reviewWorkbench.dirty && !await appConfirm("لديك قرار غير محفوظ. هل تريد تركه؟")) return; reviewWorkbench.dirty = false; loadReviewDetail(button.dataset.reviewKey); });
   list.querySelectorAll("[data-batch-review]").forEach(box => box.onchange = () => { if (box.checked) reviewWorkbench.batchSelection.add(box.dataset.batchReview); else reviewWorkbench.batchSelection.delete(box.dataset.batchReview); renderReviewQueue(); });
   const batchPanel = $("reviewBatchPanel"); batchPanel.hidden = reviewWorkbench.batchSelection.size < 2;
@@ -1360,7 +1386,7 @@ function renderWorkbenchDetail(detail) {
   const recommendation = detail.recommendation || {};
   if(reviewWorkbench.pilotMode){const metrics=reviewWorkbench.pilotMetrics||pilotCaseMetrics(reviewWorkbench.selected);metrics.recommendation_available=Boolean(recommendation.action);metrics.recommendation_confidence=recommendation.confidence||"NONE";savePilotCaseMetrics(reviewWorkbench.selected,metrics);}
   const reopenHtml = detail.reopen_allowed ? `<section class="review-reopen-panel"><h3>إعادة فتح المراجعة</h3><p class="review-muted">ستظهر بيانات القرار السابق وأدلته هنا بعد معاينة إعادة الفتح.</p><label for="reviewReopenReason">سبب إعادة الفتح</label><select id="reviewReopenReason"><option value="">اختر سببًا</option><option>ظهور دليل جديد</option><option>تغير بيانات المصدر</option><option>إعادة تقييم القرار السابق</option><option>تعارض جديد</option><option>سبب آخر</option></select><textarea id="reviewReopenNote" rows="2" maxlength="1800" placeholder="ملاحظة اختيارية"></textarea><button type="button" class="button button-quiet" id="reviewReopenPreviewButton">معاينة إعادة الفتح</button><div id="reviewReopenPreview" class="review-preview" hidden></div><button type="button" class="button button-dark" id="reviewReopenSubmit" hidden>تأكيد إعادة الفتح</button></section>` : "";
-  decision.innerHTML = `<header class="review-detail-header"><div><span class="section-kicker">${safe(domainLabel)} · ${safe(reviewStateLabel(detail.disposition))}</span><h2>${safe(title)}</h2><p>مفتوحة منذ ${formatIntegerLatin(detail.age_days || 0)} يوم · الأولوية ${safe(detail.priority)}</p></div><span class="review-status-pill">${safe(reviewStateLabel(detail.disposition))}</span></header><section class="review-question"><small>ما المطلوب منك؟</small><b>${safe(detail.reason_label || "راجع الأدلة واختر الإجراء المناسب.")}</b></section><div class="review-header-meta"><span>نوع المراجعة <b>${safe(domainLabel)}</b></span><span>الحقل <b>${safe(detail.field || "—")}</b></span><span>المصادر المرتبطة <b>${formatIntegerLatin(detail.linked_source_count || 0)}</b></span></div>${masters}${duplicateCompareHtml}${compareHtml}<section class="review-recommendation"><div><span class="section-kicker">توصية النظام</span><b>${recommendation.action ? safe(recommendation.label || recommendation.action) : "لا توصية آلية لهذه الحالة؛ القرار لك"}</b></div><p>${safe(recommendation.reason || "لا توجد قاعدة واضحة تحسم هذه الحالة.")}</p>${recommendation.confidence ? `<small>الثقة: ${safe(recommendation.confidence)}</small>` : ""}${recommendation.rule ? `<small>القاعدة: ${safe(recommendation.rule)}</small>` : ""}${recommendation.supporting_evidence?.length ? `<small>أدلة مؤيدة: ${recommendation.supporting_evidence.map(row => `سجل ${formatIntegerLatin(row.source_record_id)}`).join("، ")}</small>` : ""}</section><section class="review-decision-form"><h3>ما قرارك؟</h3><div class="review-action-list">${actionHtml}${unresolvedHtml}${!actionHtml && detail.domain !== "duplicate" ? '<p class="review-muted">لا يمكنك حسم هذه الحالة بدورك الحالي.</p>' : ""}</div><label for="reviewDecisionReason">لماذا تختار هذا القرار؟ <span>مطلوب</span></label><select id="reviewDecisionReason"><option value="">اختر سببًا</option><option>مصدر رسمي أكثر موثوقية</option><option>القيمة الحالية مدعومة من عدة مصادر</option><option>القيمة الأخرى تمثل منصة النشر وليست المالك</option><option>تعارض غير محسوم</option><option>تم التحقق يدويًا</option></select><label for="recommendationOverrideReason">لماذا تخالف توصية النظام؟ <span>مطلوب عند المخالفة</span></label><select id="recommendationOverrideReason"><option value="">اختر إذا خالفت التوصية</option><option>مصدر أحدث وأكثر موثوقية</option><option>السياق لا تدعمه التوصية</option><option>تحقق يدوي إضافي</option><option>تعارض في الأدلة</option><option>سبب آخر</option></select><label for="reviewDecisionNote">ملاحظة <small>(اختيارية)</small></label><textarea id="reviewDecisionNote" rows="2" maxlength="1800" placeholder="أضف توضيحًا عند الحاجة"></textarea><div id="reviewDecisionPreview" class="review-preview" hidden></div><div class="review-decision-controls"><button type="button" class="button button-quiet" id="reviewPreviewButton">اطلع على أثر القرار قبل الحفظ</button><button type="button" class="button button-dark" id="reviewSubmitButton" disabled>حفظ القرار</button></div></section>${reopenHtml}<footer class="review-next-controls"><button type="button" id="reviewPrevious">السابق</button><button type="button" id="reviewNext">التالي</button><button type="button" id="reviewBackToQueue">العودة للطابور</button></footer>`;
+  decision.innerHTML = `<header class="review-detail-header"><div><span class="section-kicker">${safe(domainLabel)} · ${safe(reviewStateLabel(detail.disposition))}</span><h2>${safe(title)}</h2><p>عمر المراجعة: ${countedNoun(detail.age_days || 0, "يوم", null, formatIntegerLatin(detail.age_days || 0))} · الأولوية ${safe(detail.priority)}</p></div><span class="review-status-pill">${safe(reviewStateLabel(detail.disposition))}</span></header><section class="review-question"><small>ما المطلوب منك؟</small><b>${safe(detail.reason_label || "راجع الأدلة واختر الإجراء المناسب.")}</b></section><div class="review-header-meta"><span>نوع المراجعة <b>${safe(domainLabel)}</b></span><span>الحقل <b>${safe(detail.field || "—")}</b></span><span>المصادر المرتبطة <b>${formatIntegerLatin(detail.linked_source_count || 0)}</b></span></div>${masters}${duplicateCompareHtml}${compareHtml}<section class="review-recommendation"><div><span class="section-kicker">توصية النظام</span><b>${recommendation.action ? safe(recommendation.label || recommendation.action) : "لا توصية آلية لهذه الحالة؛ القرار لك"}</b></div><p>${safe(recommendation.reason || "لا توجد قاعدة واضحة تحسم هذه الحالة.")}</p>${recommendation.confidence ? `<small>الثقة: ${safe(recommendation.confidence)}</small>` : ""}${recommendation.rule ? `<small>القاعدة: ${safe(recommendation.rule)}</small>` : ""}${recommendation.supporting_evidence?.length ? `<small>أدلة مؤيدة: ${recommendation.supporting_evidence.map(row => `سجل ${formatIntegerLatin(row.source_record_id)}`).join("، ")}</small>` : ""}</section><section class="review-decision-form"><h3>ما قرارك؟</h3><div class="review-action-list">${actionHtml}${unresolvedHtml}${!actionHtml && detail.domain !== "duplicate" ? '<p class="review-muted">لا يمكنك حسم هذه الحالة بدورك الحالي.</p>' : ""}</div><label for="reviewDecisionReason">لماذا تختار هذا القرار؟ <span>مطلوب</span></label><select id="reviewDecisionReason"><option value="">اختر سببًا</option><option>مصدر رسمي أكثر موثوقية</option><option>القيمة الحالية مدعومة من عدة مصادر</option><option>القيمة الأخرى تمثل منصة النشر وليست المالك</option><option>تعارض غير محسوم</option><option>تم التحقق يدويًا</option></select><label for="recommendationOverrideReason">لماذا تخالف توصية النظام؟ <span>مطلوب عند المخالفة</span></label><select id="recommendationOverrideReason"><option value="">اختر إذا خالفت التوصية</option><option>مصدر أحدث وأكثر موثوقية</option><option>السياق لا تدعمه التوصية</option><option>تحقق يدوي إضافي</option><option>تعارض في الأدلة</option><option>سبب آخر</option></select><label for="reviewDecisionNote">ملاحظة <small>(اختيارية)</small></label><textarea id="reviewDecisionNote" rows="2" maxlength="1800" placeholder="أضف توضيحًا عند الحاجة"></textarea><div id="reviewDecisionPreview" class="review-preview" hidden></div><div class="review-decision-controls"><button type="button" class="button button-quiet" id="reviewPreviewButton">اطلع على أثر القرار قبل الحفظ</button><button type="button" class="button button-dark" id="reviewSubmitButton" disabled>حفظ القرار</button></div></section>${reopenHtml}<footer class="review-next-controls"><button type="button" id="reviewPrevious">السابق</button><button type="button" id="reviewNext">التالي</button><button type="button" id="reviewBackToQueue">العودة للطابور</button></footer>`;
   const sourceCards = (detail.sources || []).map(source => `<article class="review-source-card" data-source-record-id="${formatIntegerLatin(source.source_record_id)}"><header><div><b>${safe(source.source)}</b><small>${formatDateTimeLatin(source.observed_at)}</small></div><span>${safe(statusLabel(source.source_state))}</span></header><p><b>العنوان الخام:</b> ${safe(source.raw_title || "غير محدد")}</p><p><b>القيمة الخام:</b> ${valueText(source.raw_field_value)} · <b>القيمة المعيارية:</b> ${valueText(source.normalized_value)}</p>${source.source_url ? `<p><a href="${safe(source.source_url)}" target="_blank" rel="noopener noreferrer">فتح المصدر الأصلي ↗</a></p>` : `<p class="review-muted">لا يتوفر رابط تفاصيل آمن لهذا السجل.</p>`}${(source.evidence_note || []).length ? `<small>ملاحظات الدليل: ${safe(source.evidence_note.join("، "))}</small>` : ""}<details class="review-tech"><summary>تفاصيل تقنية</summary><small>معرّف سجل المصدر ${safe(source.source_opportunity_id)} · المعرّف الداخلي ${formatIntegerLatin(source.source_record_id)} · النوع ${safe(source.mapping_rule || "دليل مباشر")}</small><pre>${safe(JSON.stringify(source.raw_payload || source.raw_excerpt || {}, null, 2))}</pre></details></article>`).join("");
   const historyHtml = (detail.history || []).length ? `<ol class="review-timeline">${detail.history.map(row => `<li><time>${safe(formatDateTimeLatin(row.observed_at))}</time><b>${valueText(row.value)}</b><small>${row.historical ? "قيمة من سجل تاريخي" : row.current ? "القيمة الحالية" : "تغيير مسجل"}</small></li>`).join("")}</ol>` : '<p class="review-muted">لا يوجد سجل ملاحظات سابق لهذا الحقل.</p>';
   const timelineRows = detail.timeline || [], knownTimeline = timelineRows.filter(row => !row.historical_unknown_time), unknownTimeline = timelineRows.filter(row => row.historical_unknown_time);
@@ -1449,7 +1475,7 @@ async function loadAdmin() {
       if (value === null || value === undefined) return "غير متاح";
       if (key === "last_backup" && typeof value === "object") return `${statusLabel(value.status)}${value.completed_at ? ` · ${date(value.completed_at)}` : ""}`;
       if (key === "pool") return "سليم";
-      if (typeof value === "object") return Array.isArray(value) ? `${value.length.toLocaleString("en-US-u-nu-latn")} عناصر` : "متاح";
+      if (typeof value === "object") return Array.isArray(value) ? `${countedNoun(value.length, "عنصر", null, value.length.toLocaleString("en-US-u-nu-latn"))}` : "متاح";
       if (typeof value === "boolean") return value ? "نعم" : "لا";
       if (typeof value === "string" && ["ok", "ready", "healthy", "connected"].includes(value.toLowerCase())) return "سليم";
       if (key.endsWith("_bytes") && Number.isFinite(Number(value))) return `${(Number(value) / 1048576).toFixed(1)} ميغابايت`;
@@ -1490,7 +1516,7 @@ async function loadAdmin() {
 async function syncOne(key, button) {
   if (button) { button.disabled = true; button.textContent = "جارٍ التحديث…"; }
   toast("بدأت مزامنة المصدر؛ قد تستغرق لحظات.");
-  try { const result = await api(`/api/admin/sources/${encodeURIComponent(key)}/sync`, { method: "POST" }); if (result.status === "QUEUED") { toast("أُضيفت المزامنة إلى قائمة الانتظار"); if (state.view === "activity") await loadJobs(); return; } toast(`اكتملت المزامنة: ${result.ahsa_count ?? 0} فرصة أحسائية · ${result.new_count ?? 0} جديدة${result.error ? " · " + result.error : ""}`); await loadDashboard(); if (state.view === "sources") await loadSources(); if (state.view === "activity") await loadJobs(); }
+  try { const result = await api(`/api/admin/sources/${encodeURIComponent(key)}/sync`, { method: "POST" }); if (result.status === "QUEUED") { toast("أُضيفت المزامنة إلى قائمة الانتظار"); if (state.view === "activity") await loadJobs(); return; } toast(`اكتملت المزامنة · من الأحساء: ${countedNoun(result.ahsa_count ?? 0, "فرصة")} · الجديدة: ${countedNoun(result.new_count ?? 0, "فرصة")}${result.error ? " · " + result.error : ""}`); await loadDashboard(); if (state.view === "sources") await loadSources(); if (state.view === "activity") await loadJobs(); }
   catch (error) { toast(error.message); }
   finally { if (button) { button.disabled = false; button.textContent = "مزامنة الآن"; } }
 }

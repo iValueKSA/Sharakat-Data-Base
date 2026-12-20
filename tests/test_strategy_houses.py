@@ -40,7 +40,7 @@ def env(monkeypatch):
     people = {}
     with factory() as db:
         for key, role in (("admin", "admin"), ("exec", "exec-vp"), ("gm", "general-director"),
-                          ("staff", "general-staff"), ("it", "it")):
+                          ("staff", "analyst"), ("it", "it")):
             user = User(email=f"{key}@example.test", display_name=key, role=role, password_hash="", is_active=True)
             db.add(user)
             db.flush()
@@ -131,7 +131,7 @@ def test_seed_grants_the_two_strategy_permissions_to_their_default_roles_only(en
         matrix = permissions.load_matrix(db)
     assert "strategy_view" in matrix["roles"]["exec-vp"]["permissions"]
     assert "strategy_view" in matrix["roles"]["general-director"]["permissions"]
-    assert "strategy_view" not in matrix["roles"]["general-staff"]["permissions"]
+    assert "strategy_view" not in matrix["roles"]["analyst"]["permissions"]
     assert "strategy_manage" not in matrix["roles"]["general-director"]["permissions"]
     assert "strategy_manage" in permissions.role_permissions("admin", matrix)  # the locked admin holds every permission
 
@@ -710,11 +710,11 @@ def test_theme_defaults_seed_only_roles_without_a_stored_choice_and_an_admin_cho
     assert stored == defaults
     assert client.get("/api/auth/me", cookies=as_(people, "exec")).json()["theme"] == "luxury"
     assert client.get("/api/auth/me", cookies=as_(people, "staff")).json()["theme"] == "analysis"
-    saved = client.put("/api/admin/role-themes", json={"roles": {"general-staff": "tech"}}, cookies=as_(people, "admin"))
+    saved = client.put("/api/admin/role-themes", json={"roles": {"analyst": "tech"}}, cookies=as_(people, "admin"))
     assert saved.status_code == 200
     seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
     with factory() as db:
-        assert themes.role_theme_map(db)["general-staff"] == "tech"
+        assert themes.role_theme_map(db)["analyst"] == "tech"
     assert client.get("/api/auth/me", cookies=as_(people, "staff")).json()["theme"] == "tech"
 
 

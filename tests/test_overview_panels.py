@@ -37,7 +37,7 @@ def test_no_asset_count_is_live_and_the_note_is_under_the_chart():
     rows = [_row(1, assets="الحدائق"), _row(2, assets=""), _row(3, assets="")]
     s = summarize(rows)
     assert s["no_asset"] == 2
-    assert "لا يشمل" in APP_JS and "فرصة بدون نوع أصل محدد" in APP_JS
+    assert "لا يشمل" in APP_JS and "بدون نوع أصل محدد" in APP_JS and "countedNoun(exec.no_asset" in APP_JS
 
 
 def test_asset_rows_carry_the_stored_labels_for_the_list_filter():

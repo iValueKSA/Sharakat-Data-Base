@@ -23,7 +23,7 @@ from app.permissions import ALL_PERMISSIONS, DEFAULT_ROLES, PERMISSION_RULES, pe
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / "app" / "static"
-NEW_ROLES = ["exec-vp", "general-director", "general-staff", "it"]
+NEW_ROLES = ["exec-vp", "general-director", "it"]
 ALL_ROLES = ["admin", "analyst", "viewer", *NEW_ROLES]
 GUARDS = ("admin_auth(", "review_write_auth(", "require_staff_session(")
 
@@ -130,14 +130,13 @@ def test_unknown_admin_route_is_denied_by_default():
 
 def test_the_four_new_roles_have_the_owner_defaults():
     expected = {
-        "exec-vp": {"view_overview", "view_opportunities", "investors_aggregate", "export_executive_pdf"},
+        "exec-vp": {"view_overview", "view_opportunities", "investors_aggregate", "export_executive_pdf", "exec_view",
+                    "sources_view"},
         "general-director": {"view_overview", "view_opportunities", "review_decide", "investors_aggregate",
                              "investors_personal", "investors_approve", "export_excel", "export_executive_pdf",
-                             "edit_why_text", "alerts_business", "sources_view"},
-        "general-staff": {"view_overview", "view_opportunities", "review_decide", "investors_aggregate",
-                          "investors_personal", "export_excel", "export_executive_pdf", "alerts_business", "sources_view"},
-        "it": {"alerts_technical", "sources_view", "sources_manage", "sync_log_view", "system_health", "users_manage",
-               "settings_manage"},
+                             "sources_view", "ops_view"},
+        "it": {"view_overview", "alerts_technical", "sources_view", "sources_manage", "sync_log_view", "system_health",
+               "users_manage", "settings_manage", "system_monitor_view"},
     }
     for role, perms in expected.items():
         assert set(DEFAULT_ROLES[role]["permissions"]) == perms, role
@@ -149,8 +148,8 @@ def test_it_never_holds_investor_data_permissions():
 
 
 def test_analyst_and_viewer_keep_exactly_their_current_access():
-    # Today: analysts decide reviews, export, and see the sources list (no log, no users, no investors);
-    # viewers have no staff permission at all.
+    # Analysts decide reviews, export, and see the sources list (no log, no users, no investors).
+    # Viewers have no staff permission at all (owner decision, 2026-12-20: a viewer sees no staff screen).
     assert set(DEFAULT_ROLES["analyst"]["permissions"]) == {
         "view_overview", "view_opportunities", "review_decide", "export_excel", "export_executive_pdf", "sources_view"}
     assert DEFAULT_ROLES["viewer"]["permissions"] == []

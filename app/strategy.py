@@ -103,6 +103,9 @@ def seed_plan(db, matrix_load) -> dict:
     items.extend(seed_numbering_plan(db))
     items.extend(seed_description_plan(db))
     items.extend(seed_change_plan(db))
+    from . import role_retirement, seed_settings
+    items.extend(role_retirement.retirement_plan(db))
+    items.extend(seed_settings.plan_items(db, features))
     from . import themes
     items.extend({**item, "target": item["target"]} for item in themes.seed_theme_plan(db))
     items.extend(seed_baseline_plan(db))
@@ -149,7 +152,10 @@ def _seed_apply(db, *, actor_id: int | None = None, now: datetime | None = None)
     if read_envelope(db, CONTENT_KEY) is not None and apply_seed_descriptions(db, actor_id=actor_id, now=now):
         written.append(CONTENT_KEY)
     written.extend(apply_seed_changes(db, actor_id=actor_id, now=now))
-    from . import themes
+    from . import role_retirement, themes
+    written.extend(role_retirement.apply_retirement(db, actor_id=actor_id, now=now))
+    from . import seed_settings
+    written.extend(seed_settings.apply(db, load_seed("role_features.json"), actor_id=actor_id, now=now))
     written.extend(themes.apply_seed_themes(db, actor_id=actor_id, now=now))
     if read_envelope(db, MAPPING_KEY) is None:
         write_envelope(db, MAPPING_KEY, strategy["mapping"], actor_id=actor_id, event="SEED_STRATEGY_MAPPING", now=now); written.append(MAPPING_KEY)

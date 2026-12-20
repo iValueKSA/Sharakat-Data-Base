@@ -27,7 +27,7 @@ def env(monkeypatch):
     people = {}
     with factory() as db:
         for key, role, email in (("admin", "admin", "admin@example.test"), ("it", "it", "it@example.test"),
-                                 ("staff", "general-staff", "staff@example.test")):
+                                 ("staff", "analyst", "staff@example.test")):
             user = User(email=email, display_name=key, role=role, password_hash="", is_active=True)
             db.add(user); db.flush()
             people[key] = {"id": user.id, "cookie": security.new_session(db, user)}

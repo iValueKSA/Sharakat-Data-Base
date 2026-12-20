@@ -70,7 +70,7 @@
     box.textContent = text; box.hidden = false; box.classList.toggle("is-error", !!isError);
     clearTimeout(notify.timer); notify.timer = setTimeout(() => { box.hidden = true; }, 9000);
   }
-  const pluralDays = days => days === 1 ? "يوم واحد" : days === 2 ? "يومان" : days <= 10 ? `${days} أيام` : `${days} يوماً`;
+  const pluralDays = days => countedNoun(days, "يوم");
   const deadlineLabel = deadline => {
     if (!deadline || !deadline.date) return "الموعد غير محدد";
     if (deadline.days_left < 0) return "انتهى الموعد";
@@ -199,7 +199,7 @@
     const count = state.data.kpis.new_since_visit;
     if (!state.data.last_visit_at || count === 0) { banner.hidden = true; return; }
     banner.hidden = false;
-    banner.textContent = `${count} فرصة جديدة منذ زيارتك السابقة. أُبرزت بشارة «جديد» على بطاقاتها.`;
+    banner.textContent = `${countedNoun(count, "فرصة", ["جديدة", "جديدتان", "جديدة"], count)} منذ زيارتك السابقة. أُبرزت بشارة «جديد» على بطاقاتها.`;
   }
 
   function renderCards() {
@@ -222,7 +222,7 @@
       return;
     }
     empty.hidden = true;
-    $("invCountLine").textContent = `عرض ${data.items.length} من ${data.total} فرصة مناسبة`;
+    $("invCountLine").textContent = `عرض ${data.items.length} من المجموع: ${countedNoun(data.total, "فرصة", ["مناسبة", "مناسبتان", "مناسبة"], data.total)}`;
     grid.innerHTML = data.items.map(cardHTML).join("");
     renderOther();
   }
@@ -232,7 +232,7 @@
     const data = state.data, wrap = $("invOtherWrap"), grid = $("invOther");
     const others = data.other_items || [];
     wrap.hidden = !others.length || state.view === "map";
-    $("invOtherCount").textContent = `${data.other_total || 0} فرصة من خارج اهتماماتك، مرتبة حسب التوافق مع بقية إجاباتك.`;
+    $("invOtherCount").textContent = `${countedNoun(data.other_total || 0, "فرصة")} من خارج اهتماماتك، مرتبة حسب التوافق مع بقية إجاباتك.`;
     grid.innerHTML = others.map(cardHTML).join("");
   }
 
@@ -329,7 +329,7 @@
 
   function toggleCompare(id, checked) {
     if (checked && state.selected.size >= MAX_COMPARE && !state.selected.has(id)) {
-      notify(`يمكن مقارنة ${MAX_COMPARE} فرص كحد أقصى. أزل فرصة لإضافة أخرى.`, true);
+      notify(`يمكن مقارنة ${countedNoun(MAX_COMPARE, "فرصة")} كحد أقصى. أزل فرصة لإضافة أخرى.`, true);
       renderCards();
       return;
     }
@@ -402,7 +402,7 @@
     try {
       const data = await call("/api/investor/favourites");
       state.favIds = new Set(data.items.map(item => item.id));
-      $("invSavedCount").textContent = data.items.length ? `${data.items.length} فرصة محفوظة` : "";
+      $("invSavedCount").textContent = data.items.length ? `${countedNoun(data.items.length, "فرصة", ["محفوظة", "محفوظتان", "محفوظة"], data.items.length)}` : "";
       if (!data.items.length) {
         host.innerHTML = `<p class="investor-status">لم تحفظ أي فرصة بعد. استخدم زر «احفظ» على بطاقة الفرصة.</p>`;
         return;
@@ -483,7 +483,7 @@
         ["الموقع", i => esc(i.location || "غير محدد")],
         ["المصدر الرسمي", i => i.source_page ? `<a href="${esc(i.source_page)}" target="_blank" rel="noopener noreferrer">فتح الرابط</a>` : "لا يتوفر رابط صالح"],
       ];
-      host.innerHTML = `<div class="inv-compare-head"><h3>مقارنة ${data.items.length} فرص</h3><button type="button" class="button button-quiet" id="invCompareClose">إغلاق المقارنة</button></div>
+      host.innerHTML = `<div class="inv-compare-head"><h3>مقارنة: ${countedNoun(data.items.length, "فرصة")}</h3><button type="button" class="button button-quiet" id="invCompareClose">إغلاق المقارنة</button></div>
         <div class="inv-compare-wrap"><table class="investor-table inv-compare-table"><thead><tr><th scope="col">البند</th>${data.items.map(i => `<th scope="col">${esc(i.title)}</th>`).join("")}</tr></thead>
         <tbody>${rows.map(([label, cell]) => `<tr><th scope="row">${esc(label)}</th>${data.items.map(i => `<td>${cell(i)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
         <p class="investor-disclaimer">${esc(data.disclaimer)}</p>`;
@@ -765,7 +765,7 @@
       const result = await call("/api/investor/matches/preview", { method: "POST", body: { answers: payload } });
       if (!state.wiz) return;
       state.wiz.count = result.count;
-      live.textContent = result.complete ? `وجدنا لك ${result.count} فرصة حتى الآن` : "أجب على الميزانية ونوع الفرصة لنبدأ البحث";
+      live.textContent = result.complete ? `وجدنا حتى الآن: ${countedNoun(result.count, "فرصة")}` : "أجب على الميزانية ونوع الفرصة لنبدأ البحث";
     } catch (error) { live.textContent = error.message; }
   }
 

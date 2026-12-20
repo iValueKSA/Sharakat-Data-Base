@@ -29,6 +29,7 @@ import time
 from datetime import date
 from pathlib import Path
 
+from .arabic_count import counted
 from .executive_summary import PRIORITY, summarize
 from .opportunity_kind import KIND_LABELS
 
@@ -187,7 +188,7 @@ def _kpis(s) -> str:
             + _kpi("تنتهي خلال 30 يوماً", _num(s["closing_30"]), f"أقربها {_e(closing)}", href="#closing-30", tone="red")
             + _kpi("لها كراسة منشورة", _num(s["booklets"]), f"{_pct(s['booklet_share'])} من الفرص المتاحة", href="#booklets", tone="oasis")
             + _kpi("في القطاعات ذات الأولوية", _num(s["priority_total"]), f"{_pct(s['priority_share'])} من الفرص المتاحة", tone="bisht")
-            + _kpi("الجهة الأكثر طرحًا", _e(top["name"] or "لا توجد"), f"{_num(top['count'])} فرصة · {_pct(top['share'])}", tone="depth", small=True)
+            + _kpi("الجهة الأكثر طرحًا", _e(top["name"] or "لا توجد"), f"{counted(top['count'], 'فرصة', numeral=_num(top['count']))} · {_pct(top['share'])}", tone="depth", small=True)
             + '</section>')
 
 
@@ -222,7 +223,7 @@ def _assets(s) -> str:
                     f'<span class="bar"><i style="width:{other["count"] / max_value * 100:.1f}%"></i></span>'
                     f'<b>{_num(other["count"])}</b></div>')
     body = "".join(rows) or '<p class="empty">لا توجد أنواع أصول.</p>'
-    note = f'<p class="asset-note">لا يشمل {_num(s["no_asset"])} فرصة بدون نوع أصل محدد</p>'
+    note = f'<p class="asset-note">لا يشمل {_e(counted(s["no_asset"], "فرصة", numeral=_num(s["no_asset"])))} بدون نوع أصل محدد</p>'
     return f'<div class="card panel"><h2>حسب نوع الأصل</h2><div class="bars">{body}</div>{note}</div>'
 
 
@@ -236,7 +237,7 @@ def _closings(s) -> str:
     near = []
     for r in s["nearest"]:
         inner = (f'<span class="near-title">{_e(r["title"])}</span>'
-                 f'<span class="near-days">{_num(r["days"])} يوم</span>')
+                 f'<span class="near-days">{_e(counted(r["days"], "يوم", numeral=_num(r["days"])))}</span>')
         if r["days"] <= 30:
             near.append(f'<a class="near clickable" href="#closing-30-opp-{r["id"]}">{inner}'
                         f'<span class="arrow near-arrow" aria-hidden="true">←</span></a>')

@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select, func, or_, and_, case, exists, text, cast, String, inspect as sa_inspect
 from sqlalchemy.orm import selectinload
 from .database import SessionLocal, engine
+from .arabic_count import counted
 from .schema_guard import verify_schema_revision
 from .permissions import ADMIN_ROLE, ALL_PERMISSIONS, load_matrix, permission_for, role_keys, role_permissions, PERMISSIONS as PERMISSION_CATALOG, PERMISSION_HELP, save_matrix
 from .models import Source, Opportunity, OpportunityDocument, SourceOpportunity, SourceObservation, OpportunityLocation, QualificationReview, ChangeHistory, SyncJob, SourceError, DuplicateCandidate, OpportunityConflict, FieldProvenance, SystemEvent, MergeAudit, LocationReview, TaxonomyMapping, SourceContentItem, SourceLimitation, ModonLocation, NcpProjectEvent, User, UserSession, AlertEvent, SystemSetting, AuditEvent, AssetFacilityType, OpportunityAssetFacilityType, SourceOpportunityDatasetMembership, GeographicReferenceDataset, GeographicReferenceUnit, SourceGeographicCoverage
@@ -909,6 +910,14 @@ async def lifespan(app:FastAPI):
         await asyncio.to_thread(mark_stale_jobs)
     except Exception as error:  # noqa: BLE001 - startup must not fail on the sweep
         print(f'stale-job sweep at startup failed: {type(error).__name__}', flush=True)
+    # The deployed version is recorded once, here at start (checkout files + Alembic revision). Never per request.
+    from . import build_info, system_monitor
+    try:
+        with SessionLocal() as db:
+            revisions = system_monitor._alembic_revisions(db)
+        build_info.record_at_start(alembic_revisions=revisions)
+    except Exception:  # noqa: BLE001 - startup must not fail on the version record; the page shows «غير معروف»
+        build_info.record_at_start()
     yield
     if task: task.cancel()
 
@@ -1742,7 +1751,6 @@ def role_themes_get(x_admin_token:str|None=Header(default=None)):
     with SessionLocal() as db: starts=landing.landing_map(db)
     roles=[]
     for key,value in matrix["roles"].items():
-        if key==ADMIN_ROLE: continue
         perms=role_permissions(key,matrix)
         page=landing.pick_landing(starts.get(key), perms)
         roles.append({"key":key,"label":value["label"],"theme":chosen.get(key) if chosen.get(key) in themes.THEMES else themes.DEFAULT_THEME,
@@ -1754,7 +1762,7 @@ async def role_themes_put(payload:dict,x_admin_token:str|None=Header(default=Non
     identity=admin_auth(x_admin_token)
     from . import themes
     matrix=_current_matrix()
-    valid={key for key in matrix["roles"] if key!=ADMIN_ROLE}
+    valid=set(matrix["roles"])  # every role in the matrix, admin included (its experience and start page are editable)
     with SessionLocal() as db:
         actor=identity.get("id") if isinstance(identity,dict) else None
         try:
@@ -2476,7 +2484,7 @@ def data_dashboard_geography(q:str="",period:str="all",status:str="",sector:str=
                 "latitude":latitude,"longitude":longitude,"count":len(items),
                 "active_count":sum(1 for item in items if is_available(item.status,expired=False)),
                 "ids":[item.id for item in items],
-                "title":items[0].title_ar if len(items)==1 else f"{len(items)} فرص في الموقع نفسه",
+                "title":items[0].title_ar if len(items)==1 else f"{counted(len(items), 'فرصة')} في الموقع نفسه",
                 "location":canonical_value("location",items[0].district or items[0].city),
                 "sector":authority_label_for(items[0]),
                 "kinds":sorted(set(item_kinds)),
@@ -2641,7 +2649,7 @@ def _national_map_payload(db,conditions,readiness):
         ids=sorted({item.id for item in items})
         points.append({"latitude":latitude,"longitude":longitude,"count":len(ids),
             "active_count":sum(1 for item in items if item.id in ids and is_available(item.status,expired=False)),
-            "ids":ids,"title":items[0].title_ar if len(ids)==1 else f"{len(ids)} فرص في الموقع نفسه",
+            "ids":ids,"title":items[0].title_ar if len(ids)==1 else f"{counted(len(ids), 'فرصة')} في الموقع نفسه",
             "location":canonical_value("location",items[0].district or items[0].city),
             "sector":authority_label_for(items[0])})
     total=len(rows);mapped=len(mapped_masters)
@@ -2952,22 +2960,25 @@ def _visitor_day(value):
     try: return datetime.strptime(str(value)[:10], "%Y-%m-%d").date()
     except (TypeError, ValueError): return None
 
-def visitor_slices(items, *, max_big=5, min_pct=3.0, other_label="أخرى"):
+def visitor_slices(items, *, max_big=5, min_pct=3.0, other_label="أخرى", always=()):
     """Chart slices for visitors. At most max_big named slices plus one combined slice, so never more than max_big + 1
     (at most 6 with max_big=5). A named slice under min_pct percent, or beyond the top max_big, is merged into the
-    combined slice. The slices add up to the total the chart belongs to."""
-    rows = [dict(item) for item in items if int(item.get("count") or 0) > 0]
+    combined slice. The slices add up to the total the chart belongs to. Keys in `always` stay as named slices even
+    when their count is 0, so a legend keeps every kind with «0» on an empty database (never a missing entry)."""
+    rows = [dict(item) for item in items if int(item.get("count") or 0) > 0 or item.get("key") in always]
     total = sum(int(row["count"]) for row in rows)
     rows.sort(key=lambda row: (-int(row["count"]), str(row["label"])))
     named, merged = [], []
     for index, row in enumerate(rows):
         share = row["count"] / total * 100 if total else 0
-        (named if index < max_big and share >= min_pct else merged).append(row)
+        keep = row.get("key") in always or (index < max_big and share >= min_pct)
+        (named if keep else merged).append(row)
+    pct_of = lambda count: round(count / total * 100, 1) if total else 0.0
     slices = [{"key": row["key"], "label": row["label"], "count": int(row["count"]),
-               "pct": round(row["count"] / total * 100, 1), "href_key": row.get("href_key", row["key"])} for row in named]
+               "pct": pct_of(int(row["count"])), "href_key": row.get("href_key", row["key"])} for row in named]
     if merged:
         count = sum(int(row["count"]) for row in merged)
-        slices.append({"key": "other", "label": other_label, "count": count, "pct": round(count / total * 100, 1),
+        slices.append({"key": "other", "label": other_label, "count": count, "pct": pct_of(count),
                        "href_key": "", "members": [{"label": row["label"], "count": int(row["count"])} for row in merged]})
     return {"total": total, "slices": slices}
 
@@ -3097,7 +3108,7 @@ def visitor_overview():
         "other_sectors": other,
         "types": type_split,
         "sector_slices": visitor_slices(sector_items, max_big=5),
-        "type_slices": visitor_slices(type_items, max_big=3),
+        "type_slices": visitor_slices(type_items, max_big=3, always=("investment", "temporary_rental", "missing")),
         "deadline_slices": visitor_slices(deadline_items, max_big=3),
         "platform_slices": visitor_slices(platform_items, max_big=2, other_label="مصادر أخرى"),
         "closing_soon": [closing_item(item) for item in closing_rows[:5]],
@@ -3153,6 +3164,61 @@ def get_strategy(request: Request):
         state = strat.page_state(db, _visitor_visible_conditions())
     state["can_manage"] = role_has(identity.get("role"), "strategy_manage")
     return state
+
+@app.get("/api/executive-briefing")
+def executive_briefing(request: Request):
+    """«الإحاطة التنفيذية» (exec_view): three KPI cards and up to three decision points. Every figure is computed here."""
+    from . import briefing
+    _strategy_identity(request, "exec_view")  # the same server gate as the strategy pages: no session or no permission is a 403
+    with SessionLocal() as db:
+        return briefing.build(db, _visitor_visible_conditions(), datetime.now(timezone.utc))
+
+@app.get("/api/operations-briefing")
+def operations_briefing(request: Request):
+    """«المتابعة التشغيلية» (ops_view): decisions, data quality, deadlines, investors, funnel and the week. Totals only."""
+    from . import operations
+    _strategy_identity(request, "ops_view")  # no session or no permission is a 403 with no data
+    with SessionLocal() as db:
+        return operations.build(db, _visitor_visible_conditions(), datetime.now(timezone.utc))
+
+@app.get("/api/system-monitor")
+def system_monitor(request: Request):
+    """«مراقبة النظام» (system_monitor_view): status, versions, backups, sources, storage and the security log.
+    Totals and plain sentences only; never a secret, a path or an address."""
+    from . import system_monitor
+    identity = _strategy_identity(request, "system_monitor_view")  # no session or no permission is a 403
+    with SessionLocal() as db:
+        data = system_monitor.build(db)
+    data["can_export"] = identity.get("role") == ADMIN_ROLE  # the change-log export is for the admin only
+    return data
+
+@app.get("/api/operations-weekly.pdf")
+def operations_weekly_pdf(request: Request):
+    """The one-page weekly operations PDF (ops_view), numbers equal to the page for the same week."""
+    from . import operations, operations_pdf
+    from .executive_pdf import render_pdf
+    _strategy_identity(request, "ops_view")
+    with SessionLocal() as db:
+        data = operations.build(db, _visitor_visible_conditions(), datetime.now(timezone.utc))
+    try:
+        pdf = render_pdf(operations_pdf.build_html(data))
+    except Exception:
+        raise HTTPException(503, "تعذر إنشاء ملف PDF الآن. أعد المحاولة بعد قليل.")
+    week_start = operations.week_window(datetime.now(timezone.utc))["start"].isoformat()
+    return Response(content=pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="rasd-weekly-{week_start}.pdf"'})
+
+@app.get("/api/nav-badges")
+def nav_badges(request: Request):
+    """Sidebar badges: the open review items (review_decide) and pending investor registrations (investors_approve).
+    A count the user may not see is null, and the page then hides the badge."""
+    from . import operations
+    identity = user_for_session(request.cookies.get(SESSION_COOKIE))
+    if not identity: raise HTTPException(403, "Insufficient permissions")
+    role = identity.get("role")
+    perms = {name for name in ("review_decide", "investors_approve") if role_has(role, name)}
+    with SessionLocal() as db:
+        return operations.nav_counts(db, perms)
 
 @app.put("/api/strategy/content")
 async def set_strategy_content(request: Request):

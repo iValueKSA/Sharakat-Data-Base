@@ -306,7 +306,7 @@
       canvas.style.cursor = c ? "pointer" : "default";
       if (!c) { tip.hidden = true; return; }
       tip.hidden = false;
-      tip.textContent = c.members.length > 1 ? `${c.members.length} فرص في هذا الموقع · اضغط للتكبير` : `${c.top.title} · ${c.top.score}%`;
+      tip.textContent = c.members.length > 1 ? `${countedNoun(c.members.length, "فرصة")} في هذا الموقع · اضغط للتكبير` : `${c.top.title} · ${c.top.score}%`;
       tip.style.left = `${clamp(x + 14, 8, S.w - 200)}px`;
       tip.style.top = `${clamp(y - 12, 8, S.h - 40)}px`;
     }
@@ -324,7 +324,7 @@
 
     function openGroup(ids) {
       const members = ids.map(id => S.byId.get(id)).filter(Boolean);
-      drawerBody.innerHTML = `<h3>${members.length} فرص في هذا الموقع</h3><ul class="imap-group">${members.map(m =>
+      drawerBody.innerHTML = `<h3>${countedNoun(members.length, "فرصة")} في هذا الموقع</h3><ul class="imap-group">${members.map(m =>
         `<li><button type="button" class="imap-group-btn" data-open="${m.id}">${esc(m.title)} <small>${m.score}%</small></button></li>`).join("")}</ul>`;
       drawer.hidden = false;
       S.selected = null;
@@ -381,7 +381,7 @@
       listEl.querySelectorAll(".imap-item").forEach(li => { li.hidden = !inSet(S.byId.get(Number(li.dataset.id))); });
       const shown = S.pillars.filter(inSet).length;
       let text = S.map.counter || "";
-      if (S.filter !== "all") text = shown ? `${shown} فرصة في هذا العرض من ${S.pillars.length} على الخريطة` : "لا توجد فرص في هذا العرض";
+      if (S.filter !== "all") text = shown ? `${countedNoun(shown, "فرصة")} في هذا العرض · عدد الركائز على الخريطة: ${S.pillars.length}` : "لا توجد فرص في هذا العرض";
       counter.textContent = text;
       onCounter(text);
       overlay.textContent = S.map.overlay || "";

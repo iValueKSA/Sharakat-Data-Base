@@ -47,6 +47,9 @@ PERMISSIONS = [
     ("permissions_manage", "الصلاحيات", "الإدارة"),
     ("strategy_view", "الاستراتيجية — عرض البيتين الاستراتيجيين", "الاستراتيجية"),
     ("strategy_manage", "الاستراتيجية — تحرير المحتوى والربط والاعتماد", "الاستراتيجية"),
+    ("exec_view", "الإحاطة التنفيذية", "الإحاطة"),
+    ("ops_view", "المتابعة التشغيلية", "المتابعة"),
+    ("system_monitor_view", "مراقبة النظام", "النظام"),
 ]
 PERMISSION_KEYS = tuple(key for key, _label, _group in PERMISSIONS)
 ALL_PERMISSIONS = frozenset(PERMISSION_KEYS)
@@ -77,6 +80,15 @@ PERMISSION_HELP = {
     "data_geo_detail": "عرض التفاصيل الجغرافية في لوحة البيانات",
     "strategy_view": "عرض صفحة الاستراتيجية: البيتان الاستراتيجيان وعدد الفرص في كل ركيزة",
     "strategy_manage": "تحرير نصوص البيتين الاستراتيجيين وربط القطاعات بالركائز واعتماد المحتوى",
+    "exec_view": "عرض صفحة الإحاطة التنفيذية: الأرقام الرئيسية ونقاط القرار",
+    "ops_view": "عرض المتابعة التشغيلية وتقرير الأسبوع، بالأرقام الإجمالية فقط",
+    "system_monitor_view": "عرض حالة النظام والنسخ والمصادر وسجل الأمان، بلا أسرار",
+}
+
+# Roles removed from the platform. Their users are moved to the replacement role by the seed command (audited, origin
+# "seed"); old audit rows keep the stored role and show it as «<label> (دور محذوف)». Never add a role back here.
+REMOVED_ROLES = {
+    "general-staff": {"label": "موظف الإدارة العامة", "replaced_by": "analyst"},
 }
 
 DEFAULT_ROLES = {
@@ -85,19 +97,16 @@ DEFAULT_ROLES = {
                                 "export_executive_pdf", "sources_view"]},
     "viewer": {"label": "مشاهد", "description": "عرض عام بلا صلاحيات إدارية، كما كان.", "builtin": True,
                "permissions": []},
-    "exec-vp": {"label": "نائب الرئيس التنفيذي", "description": "", "builtin": False,
-                "permissions": ["view_overview", "view_opportunities", "investors_aggregate", "export_executive_pdf"]},
-    "general-director": {"label": "المدير العام للإدارة", "description": "", "builtin": False,
+    "exec-vp": {"label": "تنفيذي", "description": "", "builtin": False,
+                "permissions": ["view_overview", "view_opportunities", "investors_aggregate", "export_executive_pdf",
+                                "exec_view", "sources_view"]},
+    "general-director": {"label": "إدارة عامة", "description": "", "builtin": False,
                          "permissions": ["view_overview", "view_opportunities", "review_decide", "investors_aggregate",
                                          "investors_personal", "investors_approve", "export_excel",
-                                         "export_executive_pdf", "edit_why_text", "alerts_business", "sources_view"]},
-    "general-staff": {"label": "موظف الإدارة العامة", "description": "", "builtin": False,
-                      "permissions": ["view_overview", "view_opportunities", "review_decide", "investors_aggregate",
-                                      "investors_personal", "export_excel", "export_executive_pdf", "alerts_business",
-                                      "sources_view"]},
+                                         "export_executive_pdf", "sources_view", "ops_view"]},
     "it": {"label": "تقنية المعلومات (IT)", "description": "حسابات الموظفين فقط، لا بيانات المستثمرين.", "builtin": False,
-           "permissions": ["alerts_technical", "sources_view", "sources_manage", "sync_log_view", "system_health",
-                           "users_manage", "settings_manage"]},
+           "permissions": ["view_overview", "alerts_technical", "sources_view", "sources_manage", "sync_log_view", "system_health",
+                           "users_manage", "settings_manage", "system_monitor_view"]},
 }
 
 # (methods or None for any, path regex, permission). First match wins. A path that matches no rule is denied to
@@ -123,6 +132,7 @@ PERMISSION_RULES = [
     (None, r"^/api/admin/documents/[^/]+/unpublish$", "publication_control"),
     (("POST", "PATCH"), r"^/api/admin/(sources/[^/]+(/(pause|resume|sync))?|jobs/[^/]+/(cancel|retry))$", "sources_manage"),
     (None, r"^/api/admin/(jobs|errors|source-health|raw-records|source-content)$", "sync_log_view"),
+    (("GET",), r"^/api/system-monitor$", "system_monitor_view"),
     (None, r"^/api/admin/(system-status|data-quality|deadline-conflicts|operations/[^/]+|schedules|unknown-status-masters)(/|$)", "system_health"),
     (None, r"^/api/staff/sources$", "sources_view"),
     (None, r"^/api/source-coverage$", "sources_view"),
@@ -130,6 +140,10 @@ PERMISSION_RULES = [
     (None, r"^/api/data-dashboard$", "view_opportunities"),
     (None, r"^/api/data-dashboard/geography$", "data_geo_detail"),
     (("GET",), r"^/api/strategy$", "strategy_view"),
+    (("GET",), r"^/api/executive-briefing$", "exec_view"),
+    (("GET",), r"^/api/operations-briefing$", "ops_view"),
+    (("GET",), r"^/api/operations-weekly\.pdf$", "ops_view"),
+    (("GET",), r"^/api/nav-badges$", "view_overview"),
     (("PUT",), r"^/api/strategy/(content|mapping|approval|numbering)$", "strategy_manage"),
     (("POST",), r"^/api/strategy/content/restore$", "strategy_manage"),
     (None, r"^/api/admin/strategy-audit\.xlsx$", "permissions_manage"),

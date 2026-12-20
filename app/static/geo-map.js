@@ -759,7 +759,7 @@ const reducedMotion = () => !!(global.matchMedia && global.matchMedia("(prefers-
           const label = `${ahsa.name_ar} — اضغط لاستكشاف الفرص`, html = `${escapeHtml(label)} <b>${state.available.toLocaleString("en-US-u-nu-latn")}</b>`;
           if (pinButton.dataset.html !== html) {   // write only on change (no per-frame DOM work)
             pinButton.dataset.html = html;
-            pinButton.setAttribute("aria-label", `${label}، ${state.available} فرصة متاحة`);
+            pinButton.setAttribute("aria-label", `${label}، ${countedNoun(state.available, "فرصة", ["متاحة", "متاحتان", "متاحة"], state.available)}`);
             pinButton.querySelector(".gm-pin-label").innerHTML = html;
           }
         }
@@ -867,7 +867,7 @@ const reducedMotion = () => !!(global.matchMedia && global.matchMedia("(prefers-
       const atDepth = state.camera.scale >= maxScale(defaultCamera().scale) * 0.999;
       if (c.members.length === 1 && c.count === 1) return showSingle(c, c.members[0]);
       if (c.members.length === 1 || atDepth) return showList(c);
-      state.stack.push({ cam: { ...state.camera }, label: towerLabel(c) || `${c.count} فرص` });
+      state.stack.push({ cam: { ...state.camera }, label: towerLabel(c) || `${countedNoun(c.count, "فرصة", null, c.count)}` });
       const scale = Math.min(maxScale(defaultCamera().scale), state.camera.scale * LEVEL_FACTOR);
       // Safe padding: aim slightly north of the cluster so its pillars and labels stay inside the top edge.
       const shiftY = (state.height * 0.2) / (scale * Math.cos(PITCH));
@@ -941,14 +941,14 @@ const reducedMotion = () => !!(global.matchMedia && global.matchMedia("(prefers-
     async function showList(c) {
       const node = singleNode(c);
       const ids = c.ids;
-      openCard(node, `<p class="gm-loading">${ids.length} فرص في هذا الموقع · جارٍ التحميل…</p>`);
+      openCard(node, `<p class="gm-loading">${countedNoun(ids.length, "فرصة")} في هذا الموقع · جارٍ التحميل…</p>`);
       try {
         const response = await fetch(`/api/opportunities?map_ids=${ids.join(",")}&limit=50`, { credentials: "same-origin" });
         if (!response.ok) throw new Error();
         const data = await response.json();
         if (!state.card || state.card.c !== c) return;
         const rows = (data.items || []).map(item => `<li><a href="?view=opportunities&id=${item.id}">${escapeHtml(item.title || "فرصة")}</a><small>${escapeHtml(item.kind_label || "")}</small></li>`).join("");
-        openCard(node, `<h3>${ids.length} فرص في هذا الموقع</h3><ul class="gm-list">${rows}</ul><div class="gm-actions"><a class="gm-link" href="?view=opportunities&tab=list&map_ids=${ids.join(",")}">عرض الكل في القائمة</a></div>`);
+        openCard(node, `<h3>${countedNoun(ids.length, "فرصة")} في هذا الموقع</h3><ul class="gm-list">${rows}</ul><div class="gm-actions"><a class="gm-link" href="?view=opportunities&tab=list&map_ids=${ids.join(",")}">عرض الكل في القائمة</a></div>`);
       } catch (error) {
         if (state.card && state.card.c === c) openCard(node, `<p class="gm-loading">تعذر تحميل قائمة الفرص؛ أعد المحاولة.</p>`);
       }

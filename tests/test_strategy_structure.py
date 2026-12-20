@@ -38,7 +38,7 @@ def env(monkeypatch):
     monkeypatch.setattr(security, "SessionLocal", factory)
     people = {}
     with factory() as db:
-        for key, role in (("admin", "admin"), ("exec", "exec-vp"), ("staff", "general-staff")):
+        for key, role in (("admin", "admin"), ("exec", "exec-vp"), ("staff", "analyst")):
             user = User(email=f"{key}@example.test", display_name=f"اسم {key}", role=role, password_hash="", is_active=True)
             db.add(user)
             db.flush()
@@ -292,7 +292,7 @@ def test_the_change_log_writes_each_structural_change_as_one_plain_sentence(env)
     with factory() as db:
         whats = [row["what"] for row in audit_export.build_rows(db)]
     assert "إضافة ركيزة: ركيزة للتقرير" in whats
-    assert any(w.startswith("حذف هدف من «") and "بقيت" in w and "قطاعات غير مرتبطة" in w for w in whats)
+    assert any(w.startswith("حذف هدف من «") and "بلا ربط" in w for w in whats)
     assert not any("ركيزة للتقرير" in w and "STRATEGY" in w for w in whats)
 
 

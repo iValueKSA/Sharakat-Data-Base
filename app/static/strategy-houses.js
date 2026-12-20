@@ -76,7 +76,7 @@ function stShareBar(share) {
 const ST_EMPTY_TEXT = "لا توجد فرص مطروحة حالياً";
 function stChip(count, total) {
   if (!count) return stEl("p", "st-chip st-chip-empty", ST_EMPTY_TEXT);
-  return stEl("p", "st-chip", `${voInt(count)} فرصة · ${stPct(count, total)}`);
+  return stEl("p", "st-chip", `${countedNoun(count, "فرصة", null, voInt(count))} · ${stPct(count, total)}`);
 }
 function stObjective(objective, count, total, sectorIds) {
   const card = stEl("div", "st-obj");
@@ -175,7 +175,7 @@ function stEnabler(spec) {
   if (objectives.length) objectives.forEach(objective => block.append(stObjective(objective, objective.count, spec.total, objective.sectorIds)));
   else if (spec.description) block.append(stEl("p", "st-desc", spec.description));
   if (spec.sectorIds.length) {
-    if (spec.count > 0) block.append(stEl("p", "st-enabler-count", `${voInt(spec.count)} فرصة · ${stPct(spec.count, spec.total)}`), stShareBar(stShare(spec.count, spec.total)));
+    if (spec.count > 0) block.append(stEl("p", "st-enabler-count", `${countedNoun(spec.count, "فرصة", null, voInt(spec.count))} · ${stPct(spec.count, spec.total)}`), stShareBar(stShare(spec.count, spec.total)));
     else block.append(stEl("p", "st-unmapped", ST_EMPTY_TEXT));
     block.append(stEl("p", "st-sectors", `القطاعات: ${stNames(spec.sectorIds, spec.names)}`));
   } else {
@@ -218,7 +218,7 @@ function stHouse(key, house, counts, mapping, names, approved) {
   if (!(house.mission && house.mission.trim()) && !values.length) {
     const band = stEl("section", "st-band");
     const pillarCount = house.pillars.length, enablerCount = house.enablers.length;
-    band.append(stEl("b", "st-band-number", voInt(total)), stEl("p", "st-band-text", `فرصة استثمارية متاحة · ${voInt(pillarCount)} ركائز استراتيجية · ${voInt(enablerCount)} ممكّنات`));
+    band.append(stEl("b", "st-band-number", voInt(total)), stEl("p", "st-band-text", `فرصة استثمارية متاحة · ${countedNoun(pillarCount, "ركيزة", ["استراتيجية", "استراتيجيتان", "استراتيجية"], voInt(pillarCount))} · ${countedNoun(enablerCount, "ممكّن", null, voInt(enablerCount))}`));
     article.append(band);
   }
   // e. pillar columns, first pillar on the right (the page is RTL)
@@ -531,7 +531,7 @@ function stShowChoice(body, choice) {
   panel.replaceChildren();
   panel.hidden = false;
   panel.append(stEl("h3", "st-choice-title", "هذا البند مرتبط بقطاعات"));
-  panel.append(stEl("p", "st-note", `مرتبط بها ${voInt(stOpportunityCount(choice.sector_ids || []))} فرصة متاحة (القطاعات: ${choice.sectors.join("، ")})`));
+  panel.append(stEl("p", "st-note", `الفرص المرتبطة بهذا الاختيار: ${countedNoun(stOpportunityCount(choice.sector_ids || []), "فرصة", ["متاحة", "متاحتان", "متاحة"], voInt(stOpportunityCount(choice.sector_ids || [])))} (القطاعات: ${choice.sectors.join("، ")})`));
   const name = "stChoiceMode";
   const radio = (value, text) => {
     const label = stEl("label", "st-check");

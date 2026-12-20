@@ -90,7 +90,7 @@ def test_overview_split_widths_sum_to_the_full_track():
 # ---------------------------------------------------------------- D7 six-month panel
 def test_six_month_keys_start_with_the_current_month_and_include_zero_months():
     assert "function overviewMonthKeys(todayKey)" in APP_JS and "length: 6" in APP_JS
-    assert "فرصة متاحة موعدها غير محدد" in APP_JS
+    assert "الموعد غير محدد" in APP_JS and "countedNoun(undated" in APP_JS
     assert "${year}" in APP_JS and "toLocaleString" not in APP_JS.split("function renderDeadlineMonths")[1].split("async function loadDashboard")[0].split("const rowsMarkup")[0].split("OVERVIEW_MONTHS")[0]
 
 
@@ -141,6 +141,6 @@ def test_overview_map_and_hero_have_no_runtime_script_and_show_the_unmapped_note
 
 # ---------------------------------------------------------------- stale sources note
 def test_stale_source_note_is_muted_and_links_to_the_sources_page():
-    assert "بعض المصادر غير محدّثة منذ" in APP_JS and "?view=sources" in APP_JS
+    assert "بعض المصادر غير محدّثة · أقدمها:" in APP_JS and "?view=sources" in APP_JS
     assert 'id="staleSourceNote"' in INDEX
     assert "age > 7" in APP_JS

@@ -79,7 +79,10 @@ def build_rows(db) -> list[dict]:
     """One row per change, newest first. Pure reading: nothing is written."""
     from sqlalchemy import select
     matrix = load_matrix(db)
-    role_labels = {key: value.get("label") or "" for key, value in matrix["roles"].items()}
+    from .permissions import REMOVED_ROLES
+    # Old rows keep the stored role key; a removed role is shown with its label and «(دور محذوف)».
+    role_labels = {key: f"{info['label']} (دور محذوف)" for key, info in REMOVED_ROLES.items()}
+    role_labels.update({key: value.get("label") or "" for key, value in matrix["roles"].items()})
     events = db.scalars(select(AuditEvent).where(AuditEvent.event_type.in_(EVENTS))
                         .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())).all()
     rows = []

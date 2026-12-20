@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CSS = (ROOT / "app/static/ui-theme.css").read_text(encoding="utf-8")
 STATIC = ROOT / "app/static"
 EDITOR = {"X-Sharakat-Client": "editor"}
-ROLES = {"admin": "admin", "exec": "exec-vp", "gm": "general-director", "staff": "general-staff",
+ROLES = {"admin": "admin", "exec": "exec-vp", "gm": "general-director", "staff": "analyst",
          "analyst": "analyst", "viewer": "viewer", "it": "it"}
 
 
@@ -71,6 +71,26 @@ def test_each_role_gets_its_experience_and_an_unset_role_falls_back_to_rasd(env)
     assert _me(client, people, "admin")["experience"] == "rasd"
 
 
+def test_saving_one_role_keeps_every_other_stored_role_unchanged(env):
+    """Regression (2026-12-20): a save from «مظهر الأدوار» dropped admin (never on the page) and a role missing from the
+    saved role list. A save must change only the roles it sends."""
+    client, people, factory = env
+    from app.strategy import write_envelope
+    with factory() as db:
+        write_envelope(db, themes.THEME_KEY, {"roles": {"admin": "rasd", "analyst": "analysis",
+                                                        "exec-vp": "luxury", "it": "tech"}},
+                       actor_id=None, event="TEST_SEED_ROLE_THEMES")
+        db.commit()
+    with factory() as db:
+        envelope = themes.save_role_themes(db, {"it": "command"}, set(ROLES.values()) - {"admin"}, actor_id=None)
+        db.commit()
+    with factory() as db:
+        stored = themes.role_theme_map(db)
+    assert stored == {"admin": "rasd", "analyst": "analysis", "exec-vp": "luxury", "it": "command"}
+    assert envelope["data"]["roles"] == stored
+    assert _me(client, people, "admin")["experience"] == "rasd"
+
+
 def test_an_unknown_stored_experience_falls_back_to_rasd(env):
     client, people, factory = env
     with factory() as db:
@@ -115,9 +135,16 @@ def test_sidebar_pages_follow_each_roles_permissions(env):
 
 def test_planned_pages_are_not_offered_until_they_are_built(env):
     client, people, _factory = env
-    for key in ("admin", "exec", "gm"):
+    for key in ("exec", "gm"):
         keys = {p["key"] for p in _me(client, people, key)["pages"]}
-        assert not keys & {"exec", "ops", "system"}
+        assert "system" not in keys, "system monitoring needs system_monitor_view"
+    assert "system" in {p["key"] for p in _me(client, people, "admin")["pages"]}
+    assert "ops" not in {p["key"] for p in _me(client, people, "exec")["pages"]}, "ops needs ops_view"
+    assert "ops" in {p["key"] for p in _me(client, people, "gm")["pages"]}, "the general director has ops_view"
+    # the executive briefing is offered to exec_view holders (and admin), never to the general director by default
+    assert "exec" in {p["key"] for p in _me(client, people, "admin")["pages"]}
+    assert "exec" in {p["key"] for p in _me(client, people, "exec")["pages"]}
+    assert "exec" not in {p["key"] for p in _me(client, people, "gm")["pages"]}
 
 
 def test_the_sidebar_hides_items_the_server_does_not_list_and_sources_is_gated():
@@ -188,11 +215,10 @@ def test_seed_plan_lists_the_experience_and_start_page_defaults(env):
     targets = {item["target"]: item for item in plan}
     assert targets["role_theme:exec-vp"]["value"] == "luxury"
     assert targets["role_landing:exec-vp"]["action"] == "add"
-    assert targets["role_landing:exec-vp"]["value"] == {"page": "strategy", "fallback": None}
-    assert targets["role_landing:general-director"]["value"] == {"page": "review", "fallback": None}
-    assert targets["role_landing:general-staff"]["value"] == {"page": "opportunities", "fallback": None}
+    assert targets["role_landing:exec-vp"]["value"] == {"page": "exec", "fallback": None}, "the exec-vp start page is the executive briefing"
+    assert targets["role_landing:general-director"]["value"] == {"page": "ops", "fallback": None}
     assert targets["role_landing:analyst"]["value"] == {"page": "opportunities", "fallback": None}
-    assert targets["role_landing:it"]["value"] == {"page": "sources", "fallback": None}
+    assert targets["role_landing:it"]["value"] == {"page": "system", "fallback": None}, "fresh installs start IT on the monitor (owner, 2026-12-20)"
     assert all(item["action"] != "error" for item in plan), [i for i in plan if i["action"] == "error"]
 
 
