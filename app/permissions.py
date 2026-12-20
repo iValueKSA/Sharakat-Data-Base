@@ -130,7 +130,7 @@ PERMISSION_RULES = [
     (None, r"^/api/data-dashboard$", "view_opportunities"),
     (None, r"^/api/data-dashboard/geography$", "data_geo_detail"),
     (("GET",), r"^/api/strategy$", "strategy_view"),
-    (("PUT",), r"^/api/strategy/(content|mapping|approval)$", "strategy_manage"),
+    (("PUT",), r"^/api/strategy/(content|mapping|approval|numbering)$", "strategy_manage"),
     (("POST",), r"^/api/strategy/content/restore$", "strategy_manage"),
     (None, r"^/api/admin/strategy-audit\.xlsx$", "permissions_manage"),
     (None, r"^/api/export\.(csv|xlsx)$", "export_excel"),

@@ -18,6 +18,36 @@ const ST_ICON_PATHS = {
 };
 const ST_PILLAR_ICON = { tourism: "wave", agriculture: "leaf", culture: "landmark", "oasis-city": "city", business: "briefcase", governance: "shield", infrastructure: "network", sustainability: "recycle" };
 const ST_CYCLE_ICONS = ["network", "shield", "briefcase", "flag", "gem", "spark"];
+const ST_ICON_LABEL = { eye: "عين", flag: "علم", gem: "جوهرة", wave: "موج", leaf: "ورقة", landmark: "مبنى تاريخي", city: "مدينة", briefcase: "حقيبة", shield: "درع", network: "شبكة", recycle: "تدوير", spark: "شرارة" };
+const ST_LIMITS = { pillars: [1, 6], enablers: [0, 6], objectives: [0, 6], values: [0, 8] };
+const ST_WORD = { pillars: "الركيزة", enablers: "الممكّن" };
+// Numbers from the order, the same rule as the server (strategy_structure.codes): pillars 01…, objectives 1.1…,
+// the foundation enablers continue after the pillars (04…) in هيئة التطوير, and Al-Ahsa enablers have no number.
+// Whether each house shows its numbers: set from /api/strategy (numbering). Off means no code anywhere for that house.
+let stNumbering = { alahsa: false, ahda: true };
+function stCodes(house, data) {
+  const out = { pillars: {}, enablers: {}, objectives: {} };
+  if (!stNumbering[house]) return out;
+  data.pillars.forEach((pillar, i) => {
+    const n = i + 1;
+    out.pillars[pillar.id] = String(n).padStart(2, "0");
+    (pillar.objectives || []).forEach((objective, k) => { out.objectives[objective.id] = `${n}.${k + 1}`; });
+  });
+  if (house === "ahda") {
+    const base = data.pillars.length;
+    data.enablers.forEach((enabler, i) => {
+      const n = base + i + 1;
+      out.enablers[enabler.id] = String(n).padStart(2, "0");
+      (enabler.objectives || []).forEach((objective, k) => { out.objectives[objective.id] = `${n}.${k + 1}`; });
+    });
+  }
+  return out;
+}
+function stHasObjectives(house, block) { return house === "ahda" || (house === "alahsa" && block === "pillars"); }
+function stPillarIcon(house, pillar, index) {
+  if (pillar.icon) return pillar.icon;
+  return house === "ahda" ? ST_CYCLE_ICONS[index % ST_CYCLE_ICONS.length] : (ST_PILLAR_ICON[pillar.id] || "spark");
+}
 const ST_PEDIMENT = '<svg class="st-pediment" viewBox="0 0 600 160" preserveAspectRatio="none" aria-hidden="true" focusable="false"><polygon points="300,4 596,156 4,156" fill="#171A30" stroke="currentColor" stroke-width="2"/><polygon points="300,22 574,144 26,144" fill="none" stroke="currentColor" stroke-opacity="0.35" stroke-width="1"/></svg>';
 
 function stEl(tag, cls, text) { const el = document.createElement(tag); if (cls) el.className = cls; if (text !== undefined) el.textContent = text; return el; }
@@ -50,7 +80,8 @@ function stChip(count, total) {
 }
 function stObjective(objective, count, total, sectorIds) {
   const card = stEl("div", "st-obj");
-  card.append(stEl("span", "st-code", objective.id), stEl("p", "st-obj-text", objective.text));
+  if (objective.code) card.append(stEl("span", "st-code", objective.code));
+  card.append(stEl("p", "st-obj-text", objective.text));
   if (sectorIds.length) card.append(stChip(count, total));
   return card;
 }
@@ -87,48 +118,53 @@ function stBox(iconName, label, text, extra) {
 function stValues(values) {
   const box = stBox("gem", "القيم", "");
   const list = stEl("ul", "st-pills");
+  list.style.setProperty("--n", String(values.length));
   values.forEach(value => list.append(stEl("li", "st-pill", value)));
   box.append(list);
   return box;
 }
-// Pillar or enabler inside a house: the capital, the shaft (name, count, objectives or description, sectors) and the base.
+// Pillar or enabler inside a house. Six rows, in order: capital, head, metric, body, sectors, base. On wide screens the
+// column spans the six shared rows of its parent grid (subgrid), so every capital and every base sits on the same line.
 function stColumn(spec) {
   const col = stEl("section", "st-col");
   const cap = stEl("div", "st-capital");
   cap.setAttribute("aria-hidden", "true");
   cap.append(stEl("span", "st-cap-main"), stEl("span", "st-cap-thin"));
-  const shaft = stEl("div", "st-shaft");
   const head = stEl("header", "st-col-head");
   head.append(stIcon(spec.icon));
   if (spec.code) head.append(stEl("span", "st-col-code", spec.code));
   head.append(stEl("h3", "st-col-title", spec.title));
-  shaft.append(head);
   const mapped = spec.sectorIds.length > 0;
+  // Row b: always present, same height. Count and share, bar and link; or one plain centred message.
+  const metric = stEl("div", "st-metric");
   if (mapped && spec.count > 0) {
     const kpi = stEl("div", "st-kpi-block");
     kpi.append(stEl("b", "st-kpi-num", voInt(spec.count)), stEl("p", "st-kpi-text", `فرصة مطروحة تغطي الركيزة · ${stPct(spec.count, spec.total)}`), stShareBar(stShare(spec.count, spec.total)));
-    shaft.append(kpi);
     const link = stEl("a", "st-btn", "عرض الفرص ←");
     link.href = stListHref(spec.sectorIds);
-    shaft.append(link);
+    metric.append(kpi, link);
   } else if (mapped) {
-    shaft.append(stEl("p", "st-unmapped", ST_EMPTY_TEXT));
+    metric.append(stEl("p", "st-unmapped", ST_EMPTY_TEXT));
   } else {
-    shaft.append(stEl("p", "st-unmapped", "لا ترتبط بقطاعات الفرص حالياً"));
+    metric.append(stEl("p", "st-unmapped", "لا ترتبط بقطاعات الفرص حالياً"));
   }
-  shaft.append(stEl("div", "st-divider"));
+  // Row c: objectives (or the description), top-aligned.
+  const body = stEl("div", "st-body");
   const objectives = stLiveObjectives(spec.objectives);
   if (objectives.length) {
-    shaft.append(stEl("h4", "st-sub", "الأهداف الاستراتيجية"));
-    objectives.forEach(objective => shaft.append(stObjective(objective, objective.count, spec.total, objective.sectorIds)));
+    body.append(stEl("h4", "st-sub", "الأهداف الاستراتيجية"));
+    objectives.forEach(objective => body.append(stObjective(objective, objective.count, spec.total, objective.sectorIds)));
   } else if (spec.description) {
-    shaft.append(stEl("h4", "st-sub", "وصف الركيزة"), stEl("p", "st-desc", spec.description));
+    body.append(stEl("h4", "st-sub", "وصف الركيزة"), stEl("p", "st-desc", spec.description));
   }
-  if (mapped) shaft.append(stEl("p", "st-sectors", `القطاعات: ${stNames(spec.sectorIds, spec.names)}`));
+  // Row d: sectors as small chips with their canonical labels.
+  const sectors = stEl("ul", "st-sector-list");
+  sectors.setAttribute("aria-label", "القطاعات المرتبطة");
+  if (mapped) spec.sectorIds.forEach(id => sectors.append(stEl("li", "st-sector-chip", spec.names[id] || id)));
   const base = stEl("div", "st-base");
   base.setAttribute("aria-hidden", "true");
   base.append(stEl("span", "st-base-a"), stEl("span", "st-base-b"));
-  col.append(cap, shaft, base);
+  col.append(cap, head, metric, body, sectors, base);
   return col;
 }
 // Enabler block in the foundation band: name, objectives or description, and a count line only when mapped.
@@ -153,15 +189,20 @@ function stRemainderLine(label, count, sectorIds, names) {
   if (sectorIds.length) line.append(stEl("span", "", ` · ${stNames(sectorIds, names)}`));
   return line;
 }
-function stHouse(key, house, counts, mapping, names) {
+function stHouse(key, house, counts, mapping, names, approved) {
   const isAhda = key === "ahda";
+  const codes = stCodes(key, house);
   const total = counts.available_total;
   const article = stEl("article", `st-house st-house-${key}`);
   article.setAttribute("aria-labelledby", `stHouseName-${key}`);
   article.append(stMotif(key));
+  const headBand = stEl("header", "st-house-head");
   const title = stEl("h2", "st-house-name", house.name);
   title.id = `stHouseName-${key}`;
-  article.append(title);
+  // Each house shows its own approval badge.
+  const badge = stEl("span", approved ? "st-badge st-badge-ok" : "st-badge st-badge-wait", approved ? "معتمد" : "بانتظار اعتماد الهيئة");
+  headBand.append(title, badge);
+  article.append(headBand);
   // a. roof: the vision, under a pediment, with the 4px beam below
   const roof = stEl("section", "st-roof");
   roof.innerHTML = ST_PEDIMENT;
@@ -188,17 +229,18 @@ function stHouse(key, house, counts, mapping, names) {
     if (isAhda) {
       objectives = pillar.objectives.map(objective => {
         const ids = stSectorIds(mapping, "ahda_objective", [objective.id]);
-        return { id: objective.id, text: objective.text, count: counts.ahda.objectives[objective.id] || 0, sectorIds: ids };
+        return { id: objective.id, code: codes.objectives[objective.id], text: objective.text, count: counts.ahda.objectives[objective.id] || 0, sectorIds: ids };
       });
       sectorIds = [...new Set(objectives.flatMap(objective => objective.sectorIds))];
       count = objectives.reduce((sum, objective) => sum + objective.count, 0);
     } else {
-      objectives = (pillar.objectives || []).map(objective => ({ id: objective.id, text: objective.text, count: 0, sectorIds: [] }));
+      objectives = (pillar.objectives || []).map(objective => ({ id: objective.id, code: codes.objectives[objective.id], text: objective.text, count: 0, sectorIds: [] }));
       sectorIds = stSectorIds(mapping, "alahsa_item", [pillar.id]);
       count = counts.alahsa.items[pillar.id] || 0;
     }
-    columns.append(stColumn({ icon: isAhda ? ST_CYCLE_ICONS[index % ST_CYCLE_ICONS.length] : (ST_PILLAR_ICON[pillar.id] || "spark"),
-      code: isAhda && /^\d+$/.test(pillar.id) ? `الركيزة ${pillar.id}` : "", title: pillar.title,
+    const pillarCode = codes.pillars[pillar.id];
+    columns.append(stColumn({ icon: stPillarIcon(key, pillar, index),
+      code: pillarCode ? `الركيزة ${pillarCode}` : "", title: pillar.title,
       objectives, description: pillar.description || "", sectorIds, count, total, names }));
   });
   article.append(columns);
@@ -209,7 +251,7 @@ function stHouse(key, house, counts, mapping, names) {
   house.enablers.forEach((entry, index) => {
     let sectorIds, count, objectives;
     if (isAhda) {
-      objectives = entry.objectives.map(objective => ({ id: objective.id, text: objective.text, count: counts.ahda.objectives[objective.id] || 0, sectorIds: stSectorIds(mapping, "ahda_objective", [objective.id]) }));
+      objectives = entry.objectives.map(objective => ({ id: objective.id, code: codes.objectives[objective.id], text: objective.text, count: counts.ahda.objectives[objective.id] || 0, sectorIds: stSectorIds(mapping, "ahda_objective", [objective.id]) }));
       sectorIds = [...new Set(objectives.flatMap(objective => objective.sectorIds))];
       count = objectives.reduce((sum, objective) => sum + objective.count, 0);
     } else {
@@ -217,7 +259,7 @@ function stHouse(key, house, counts, mapping, names) {
       sectorIds = stSectorIds(mapping, "alahsa_item", [entry.id]);
       count = counts.alahsa.items[entry.id] || 0;
     }
-    enablers.append(stEnabler({ title: entry.title, description: entry.description || "", objectives, sectorIds, count, total, names }));
+    enablers.append(stEnabler({ title: `${codes.enablers[entry.id] ? codes.enablers[entry.id] + " " : ""}${entry.title}`, description: entry.description || "", objectives, sectorIds, count, total, names }));
   });
   foundation.append(enablers);
   foundation.append(stEl("div", "st-step st-step-1"), stEl("div", "st-step st-step-2"));
@@ -236,32 +278,42 @@ function stHouse(key, house, counts, mapping, names) {
 }
 
 // Editor (strategy_manage): mapping rows, approval, and the content form.
-function stEditorRows(state) {
+function stEditorRows(state, house) {
+  const head = $("strategyMappingHead");
+  head.replaceChildren();
+  const headRow = stEl("tr");
+  headRow.append(stEl("th", "", "القطاع"), stEl("th", "", house === "ahda" ? "هدف البيت الاستراتيجي" : "ركيزة الأحساء"));
+  head.append(headRow);
   const body = $("strategyEditorMapping");
   body.replaceChildren();
-  const items = [...state.content.alahsa.pillars, ...state.content.alahsa.enablers];
-  const objectives = [...state.content.ahda.pillars, ...state.content.ahda.enablers].flatMap(p => p.objectives);
+  const field = house === "ahda" ? "ahda_objective" : "alahsa_item";
+  const codes = stCodes(house, state.content[house]);
+  // Objective choices show their number (only when the house shows numbers), never the internal id.
+  const items = house === "ahda"
+    ? [...state.content.ahda.pillars, ...state.content.ahda.enablers].flatMap(p => p.objectives).map(o => ({ id: o.id, title: [codes.objectives[o.id], o.text.slice(0, 50)].filter(Boolean).join(" ") }))
+    : [...state.content.alahsa.pillars, ...state.content.alahsa.enablers].map(item => ({ id: item.id, title: item.title }));
   const names = state.sector_names || {};
   state.mapping.rows.forEach((row, index) => {
     const tr = stEl("tr");
-    // Every sector name is the canonical label of its id, never a stored label.
-    tr.append(stEl("td", "", names[row.sector_id] || row.sector_id), stEl("td", "", row.sector_id));
-    const alahsaCell = stEl("td"), ahdaCell = stEl("td");
-    const alahsa = stEl("select"); alahsa.dataset.index = index; alahsa.dataset.field = "alahsa_item";
-    alahsa.append(new Option("غير مرتبط", ""));
-    items.forEach(item => alahsa.append(new Option(item.title, item.id)));
-    alahsa.value = row.alahsa_item || "";
-    const ahda = stEl("select"); ahda.dataset.index = index; ahda.dataset.field = "ahda_objective";
-    ahda.append(new Option("غير مرتبط", ""));
-    objectives.forEach(objective => ahda.append(new Option(`${objective.id} ${objective.text.slice(0, 50)}`, objective.id)));
-    ahda.value = row.ahda_objective || "";
-    alahsaCell.append(alahsa); ahdaCell.append(ahda);
-    tr.append(alahsaCell, ahdaCell);
+    // Every sector name is the canonical label of its id, never a stored label. No internal ids are shown.
+    tr.append(stEl("td", "", names[row.sector_id] || row.sector_id));
+    const cell = stEl("td");
+    const select = stEl("select");
+    select.dataset.index = index;
+    select.dataset.field = field;
+    select.setAttribute("aria-label", `ربط ${names[row.sector_id] || row.sector_id}`);
+    select.append(new Option("غير مرتبط", ""));
+    items.forEach(item => select.append(new Option(item.title, item.id)));
+    select.value = row[field] || "";
+    cell.append(select);
+    tr.append(cell);
     body.append(tr);
   });
 }
 let stCurrentContent = null;
 let stEditedPaths = new Set();  // fields an admin changed (the server's admin-edit record); only these get the restore action
+let stEditorHouse = "alahsa";   // the house the drawer edits: always the active tab
+let stDirty = false;            // unsaved changes in the drawer
 function stField(label, value, path, multiline, limit) {
   const field = stFieldBase(label, value, path, multiline, limit);
   if (!stEditedPaths.has(path)) return field;
@@ -284,31 +336,113 @@ function stFieldBase(label, value, path, multiline, limit) {
   wrap.append(input);
   return wrap;
 }
+// ---- structure controls (strategy_manage). Each button sends one change; the server checks the limits and the ids.
+let stLastState = null;
+function stAction(label, onClick, disabled, reason) {
+  const button = stEl("button", "button button-quiet st-action", label);
+  button.type = "button";
+  button.disabled = !!disabled;
+  if (reason) button.title = reason;
+  button.addEventListener("click", onClick);
+  return button;
+}
+function stRowActions(index, count, moveBody, deleteBody, word) {
+  const wrap = stEl("div", "st-actions");
+  const up = stAction("↑", () => stChange({ ...moveBody, direction: "up" }), index === 0, "نقل إلى الأعلى");
+  up.setAttribute("aria-label", `نقل ${word} إلى الأعلى`);
+  const down = stAction("↓", () => stChange({ ...moveBody, direction: "down" }), index === count - 1, "نقل إلى الأسفل");
+  down.setAttribute("aria-label", `نقل ${word} إلى الأسفل`);
+  const remove = stAction("حذف", () => stChange(deleteBody));
+  remove.setAttribute("aria-label", `حذف ${word}`);
+  wrap.append(up, down, remove);
+  return wrap;
+}
+function stAddButton(label, count, max, limitText, onClick) {
+  const wrap = stEl("div", "st-add");
+  const full = count >= max;
+  wrap.append(stAction(label, onClick, full, full ? `وصلت إلى الحد الأقصى (${max}) ${limitText}` : ""));
+  if (full) wrap.append(stEl("p", "st-note", `وصلت إلى الحد الأقصى (${max}) ${limitText}`));
+  return wrap;
+}
+function stIconPicker(house, pillar, index) {
+  const wrap = stEl("label", "st-field");
+  wrap.append(stEl("span", "st-field-label", "الأيقونة"));
+  const select = stEl("select", "st-field-input st-icon-select");
+  Object.entries(ST_ICON_LABEL).forEach(([key, label]) => select.append(new Option(label, key)));
+  select.value = stPillarIcon(house, pillar, index);
+  select.addEventListener("change", () => stChange({ op: "set_icon", pillar_id: pillar.id, icon: select.value }));
+  wrap.append(select);
+  return wrap;
+}
 function stBlockFields(fieldset, house, spec) {
   const optional = house === "alahsa" ? " (اختياري)" : "";
+  const codes = stCodes(house, spec);
   ["pillars", "enablers"].forEach(block => spec[block].forEach((item, i) => {
-    fieldset.append(stEl("h4", "st-form-title", `${block === "pillars" ? "الركيزة" : "الممكّن"} ${i + 1}`));
+    const head = stEl("div", "st-item-head");
+    head.append(stEl("h4", "st-form-title", [ST_WORD[block], codes[block][item.id]].filter(Boolean).join(" ")));
+    head.append(stRowActions(i, spec[block].length, { op: "move", block, id: item.id }, { op: "delete", block, id: item.id }, ST_WORD[block]));
+    fieldset.append(head);
+    if (block === "pillars") fieldset.append(stIconPicker(house, item, i));
     fieldset.append(stField(`الاسم${optional}`, item.title, `${house}.${block}.${i}.title`, false, 200));
     if ("description" in item) fieldset.append(stField(`الوصف${optional}`, item.description, `${house}.${block}.${i}.description`, true, 300));
-    (item.objectives || []).forEach((objective, j) => fieldset.append(stField(`الهدف ${objective.id}${optional}`, objective.text, `${house}.${block}.${i}.objectives.${j}.text`, true, 400)));
+    if (stHasObjectives(house, block)) {
+      const objectives = item.objectives || [];
+      objectives.forEach((objective, j) => {
+        const row = stEl("div", "st-item-head st-item-head-sub");
+        row.append(stEl("span", "st-field-label", `الهدف ${codes.objectives[objective.id] || ""}`.trim()));
+        row.append(stRowActions(j, objectives.length, { op: "move_objective", pillar_id: item.id, id: objective.id }, { op: "delete_objective", pillar_id: item.id, id: objective.id }, "الهدف"));
+        fieldset.append(row);
+        fieldset.append(stField(`نص الهدف ${codes.objectives[objective.id] || ""}${optional}`.trim(), objective.text, `${house}.${block}.${i}.objectives.${j}.text`, true, 400));
+      });
+      fieldset.append(stAddButton("إضافة هدف", objectives.length, ST_LIMITS.objectives[1], "من الأهداف لهذه الركيزة", () => stAskAdd("objective", item.id)));
+    }
   }));
 }
-function stBuildContentForm(content) {
+// The content form of ONE house (the active tab).
+function stHouseFieldset(house, data) {
+  const fieldset = stEl("fieldset", "st-form-house");
+  fieldset.append(stEl("legend", "", data.name));
+  const optional = house === "alahsa" ? " (اختياري)" : "";
+  if (house === "ahda") {
+    fieldset.append(stField("الرؤية", data.vision, "ahda.vision", true, 300));
+    fieldset.append(stField("الرسالة", data.mission, "ahda.mission", true, 600));
+  } else {
+    fieldset.append(stField("الرؤية", data.vision, "alahsa.vision", true, 300));
+    fieldset.append(stField("الرسالة (اختيارية)", data.mission, "alahsa.mission", true, 600));
+  }
+  const values = data.values || [];
+  values.forEach((value, i) => {
+    const head = stEl("div", "st-item-head st-item-head-sub");
+    head.append(stEl("span", "st-field-label", `القيمة ${i + 1}`));
+    head.append(stRowActions(i, values.length, { op: "move_value", index: i }, { op: "delete_value", index: i }, "القيمة"));
+    fieldset.append(head);
+    fieldset.append(stField(`نص القيمة ${i + 1}${optional}`, value, `${house}.values.${i}`, false, 60));
+  });
+  stBlockFields(fieldset, house, data);
+  const add = stEl("div", "st-add-row");
+  add.append(stAddButton("إضافة ركيزة", data.pillars.length, ST_LIMITS.pillars[1], "من الركائز", () => stAskAdd("pillar")));
+  add.append(stAddButton("إضافة ممكّن", data.enablers.length, ST_LIMITS.enablers[1], "من الممكّنات", () => stAskAdd("enabler")));
+  add.append(stAddButton("إضافة قيمة", values.length, ST_LIMITS.values[1], "من القيم", () => stAskAdd("value")));
+  fieldset.append(add);
+  return fieldset;
+}
+// Plain-language prompts for the add buttons. The item gets its id and its number from the server.
+async function stAskAdd(kind, pillarId) {
+  const asks = {
+    pillar: ["اكتب اسم الركيزة الجديدة", "إضافة ركيزة", "اسم الركيزة", { op: "add", block: "pillars" }],
+    enabler: ["اكتب اسم الممكّن الجديد", "إضافة ممكّن", "اسم الممكّن", { op: "add", block: "enablers" }],
+    value: ["اكتب نص القيمة الجديدة", "إضافة قيمة", "نص القيمة", { op: "add_value" }],
+    objective: ["اكتب نص الهدف الجديد", "إضافة هدف", "نص الهدف", { op: "add_objective", pillar_id: pillarId }],
+  };
+  const [message, title, label, base] = asks[kind];
+  const value = await appPrompt(message, "", { title, label, confirmText: "إضافة" });
+  if (!value || !value.trim()) return;
+  const field = base.op === "add_value" || base.op === "add_objective" ? "text" : "title";
+  stChange({ ...base, [field]: value.trim() });
+}
+function stBuildContentForm(content, house) {
   const root = stEl("div", "st-form");
-  const ahda = stEl("fieldset", "st-form-house");
-  ahda.append(stEl("legend", "", content.ahda.name));
-  ahda.append(stField("الرؤية", content.ahda.vision, "ahda.vision", true, 300));
-  ahda.append(stField("الرسالة", content.ahda.mission, "ahda.mission", true, 600));
-  content.ahda.values.forEach((value, i) => ahda.append(stField(`قيمة ${i + 1}`, value, `ahda.values.${i}`, false, 60)));
-  stBlockFields(ahda, "ahda", content.ahda);
-  root.append(ahda);
-  const alahsa = stEl("fieldset", "st-form-house");
-  alahsa.append(stEl("legend", "", content.alahsa.name));
-  alahsa.append(stField("الرؤية", content.alahsa.vision, "alahsa.vision", true, 300));
-  alahsa.append(stField("الرسالة (اختيارية)", content.alahsa.mission, "alahsa.mission", true, 600));
-  (content.alahsa.values || []).forEach((value, i) => alahsa.append(stField(`قيمة ${i + 1} (اختيارية)`, value, `alahsa.values.${i}`, false, 60)));
-  stBlockFields(alahsa, "alahsa", content.alahsa);
-  root.append(alahsa);
+  root.append(stHouseFieldset(house, content[house]));
   return root;
 }
 // Writes the form values back into a copy of the current content, by data-path. The server validates the result.
@@ -334,7 +468,7 @@ async function loadStrategyPage() {
   const status = $("strategyStatus");
   status.replaceChildren();
   if (!state.seeded) { status.textContent = state.message; return; }
-  status.append(stEl("span", state.approved ? "st-badge st-badge-ok" : "st-badge st-badge-wait", state.approved ? "معتمد" : "بانتظار اعتماد الهيئة"));
+  stNumbering = state.numbering || stNumbering;
   const body = $("strategyBody");
   body.replaceChildren();
   const active = stActiveTab();
@@ -346,18 +480,143 @@ async function loadStrategyPage() {
     panel.dataset.tabGroup = "strategy";
     panel.dataset.tabName = key;
     panel.hidden = key !== active;
-    panel.append(stHouse(key, state.content[key], state.counts, state.mapping, state.sector_names || {}));
+    panel.append(stHouse(key, state.content[key], state.counts, state.mapping, state.sector_names || {}, state.approved[key]));
     body.append(panel);
   });
   $("strategyEditor").hidden = !state.can_manage;
   if (state.can_manage) {
-    $("strategyApproved").checked = state.approved;
+    // The drawer edits the house of the active tab only, and its title says which house.
+    stEditorHouse = active;
+    $("strategyEditorTitle").textContent = active === "ahda" ? "تحرير البيت الاستراتيجي لهيئة تطوير الأحساء" : "تحرير البيت الاستراتيجي للأحساء";
+    $("strategyApproved").checked = !!state.approved[active];
+    $("strategyNumbering").checked = !!state.numbering[active];
     stCurrentContent = state.content;
     stEditedPaths = new Set(state.edited_paths || []);
-    $("strategyContentForm").replaceChildren(stBuildContentForm(state.content));
-    stEditorRows(state);
+    $("strategyContentForm").replaceChildren(stBuildContentForm(state.content, active));
+    stEditorRows(state, active);
+    stDirty = false;
+    stLastState = state;
+    loadStrategyVersions(active);
   }
 }
+// One structural change. A 409 answer is either a choice (mapped sectors) or a confirmation (an approved strategy).
+async function stCall(url, body) {
+  const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-Sharakat-Client": "editor" }, credentials: "same-origin", body: JSON.stringify(body) });
+  let data = {};
+  try { data = await response.json(); } catch (error) { data = {}; }
+  return { ok: response.ok, status: response.status, data };
+}
+function stMessage(data, fallback) { return typeof data.detail === "string" && data.detail ? data.detail : fallback; }
+async function stChange(body, { askDirty = true } = {}) {
+  if (askDirty && stDirty && !await appConfirm("لديك تغييرات في النصوص لم تُحفظ. إذا أضفت أو حذفت أو رتّبت الآن ستضيع. هل تريد المتابعة؟")) return;
+  const payload = { ...body, house: stEditorHouse };
+  let result = await stCall("/api/strategy/structure", payload);
+  if (result.status === 409 && result.data.needs_confirm) {
+    if (!await appConfirm("سيعود البيت إلى حالة بانتظار اعتماد الهيئة. متابعة؟")) return;
+    result = await stCall("/api/strategy/structure", { ...payload, confirm_reset: true });
+  }
+  if (result.status === 409 && result.data.needs_choice) { stShowChoice(body, result.data.needs_choice); return; }
+  if (!result.ok) { toast(stMessage(result.data, "تعذر حفظ التغيير")); return; }
+  stDirty = false;
+  toast("تم حفظ التغيير");
+  loadStrategyPage();
+}
+function stOpportunityCount(sectorIds) {
+  const counts = (stLastState && stLastState.counts && stLastState.counts.sectors) || [];
+  return counts.filter(row => sectorIds.includes(row.sector_id)).reduce((sum, row) => sum + row.count, 0);
+}
+// Deleting a mapped item: the user chooses where its sectors go, or leaves them unlinked. Nothing is deleted silently.
+function stShowChoice(body, choice) {
+  const panel = $("strategyChoice");
+  panel.replaceChildren();
+  panel.hidden = false;
+  panel.append(stEl("h3", "st-choice-title", "هذا البند مرتبط بقطاعات"));
+  panel.append(stEl("p", "st-note", `مرتبط بها ${voInt(stOpportunityCount(choice.sector_ids || []))} فرصة متاحة (القطاعات: ${choice.sectors.join("، ")})`));
+  const name = "stChoiceMode";
+  const radio = (value, text) => {
+    const label = stEl("label", "st-check");
+    const input = document.createElement("input");
+    input.type = "radio";
+    input.name = name;
+    input.value = value;
+    label.append(input, ` ${text}`);
+    return { label, input };
+  };
+  const move = radio("move", "نقل القطاعات إلى");
+  const unlink = radio("unlink", "تركها غير مرتبطة");
+  const select = stEl("select", "st-field-input");
+  select.setAttribute("aria-label", "البند الجديد للقطاعات");
+  choice.targets.forEach(target => select.append(new Option(target.label, target.id)));
+  if (choice.targets.length) move.input.checked = true;
+  else { unlink.input.checked = true; move.input.disabled = true; }
+  const confirm = stAction("تأكيد الحذف", () => {
+    const mode = panel.querySelector(`input[name='${name}']:checked`)?.value;
+    const resolution = mode === "move" ? { mode, target: select.value } : { mode: "unlink" };
+    panel.hidden = true;
+    stChange({ ...body, resolution }, { askDirty: false });
+  });
+  const cancel = stAction("إلغاء", () => { panel.hidden = true; panel.replaceChildren(); });
+  panel.append(move.label, select, unlink.label, stEl("div", "st-actions"));
+  panel.lastChild.append(confirm, cancel);
+}
+
+// Versions: every save of a house is a version. Restoring one replaces the whole house and is saved as a new version.
+async function loadStrategyVersions(house) {
+  const list = $("strategyVersions");
+  if (!list) return;
+  list.replaceChildren();
+  let data;
+  try { data = await api(`/api/strategy/versions?house=${encodeURIComponent(house)}`); } catch (error) { list.append(stEl("li", "st-note", error.message)); return; }
+  if (!data.versions.length) { list.append(stEl("li", "st-note", "لا توجد نسخ سابقة لهذا البيت بعد. تظهر هنا كل نسخة بعد أول حفظ.")); return; }
+  data.versions.forEach(version => {
+    const item = stEl("li", "st-version");
+    const when = new Date(version.at).toLocaleString("ar-SA-u-nu-latn", { timeZone: "Asia/Riyadh", dateStyle: "medium", timeStyle: "short" });
+    item.append(stEl("span", "st-version-text", `${when} · ${version.by} · ${version.summary}`));
+    const restore = stEl("button", "button button-quiet st-action", "استرجاع هذه النسخة");
+    restore.type = "button";
+    restore.dataset.version = String(version.id);
+    item.append(restore);
+    list.append(item);
+  });
+}
+async function stRestoreVersion(id) {
+  if (stDirty && !await appConfirm("لديك تغييرات في النصوص لم تُحفظ. إذا استرجعت نسخة الآن ستضيع. هل تريد المتابعة؟")) return;
+  if (!await appConfirm("سيتم استبدال محتوى هذا البيت بالنسخة المختارة، وتُحفظ الاستعادة كنسخة جديدة. متابعة؟")) return;
+  const body = { event_id: Number(id) };
+  let result = await stCall("/api/strategy/versions/restore", body);
+  if (result.status === 409 && result.data.needs_confirm) {
+    if (!await appConfirm("سيعود البيت إلى حالة بانتظار اعتماد الهيئة. متابعة؟")) return;
+    result = await stCall("/api/strategy/versions/restore", { ...body, confirm_reset: true });
+  }
+  if (!result.ok) { toast(stMessage(result.data, "تعذر استرجاع النسخة")); return; }
+  stDirty = false;
+  toast("تم استرجاع النسخة وحفظها كنسخة جديدة");
+  loadStrategyPage();
+}
+$("strategyVersions")?.addEventListener("click", event => {
+  const button = event.target.closest("button[data-version]");
+  if (button) stRestoreVersion(button.dataset.version);
+});
+
+// A house tab clicked while the drawer is open closes the drawer first. Unsaved changes ask first, in plain words.
+// Capture phase: this runs before the page's own tab handler, which is then called only when the drawer may close.
+document.addEventListener("click", async event => {
+  const tab = event.target && event.target.closest ? event.target.closest(".st-tabs [data-tab-link]") : null;
+  if (!tab) return;
+  if (tab.dataset.tabName === stActiveTab()) { event.stopImmediatePropagation(); event.preventDefault(); return; }
+  const editor = $("strategyEditor");
+  if (!editor || !editor.open) return;
+  event.stopImmediatePropagation();
+  event.preventDefault();
+  if (stDirty && !await appConfirm("لديك تغييرات في المحرر لم تُحفظ. إذا انتقلت إلى البيت الآخر ستضيع التغييرات. هل تريد المتابعة؟")) return;
+  stDirty = false;
+  editor.open = false;
+  view("strategy", tab.dataset.tabName);
+}, true);
+// Approval and numbering controls save on their own button; they are not text edits.
+$("strategyEditor")?.addEventListener("input", event => { if (!event.target.closest("[data-nodirty]")) stDirty = true; });
+$("strategyEditor")?.addEventListener("change", event => { if (!event.target.closest("[data-nodirty]")) stDirty = true; });
+
 // Tabs: arrow keys, Home and End move between the two houses (RTL: ArrowLeft moves visually left).
 document.querySelector(".st-tabs")?.addEventListener("keydown", event => {
   const tabs = [...document.querySelectorAll(".st-tabs [role='tab']")];
@@ -373,17 +632,30 @@ document.querySelector(".st-tabs")?.addEventListener("keydown", event => {
   next.focus();
   next.click();
 });
+// Approval and numbering are per house: each save changes only the house of the drawer. Unsaved text asks first.
 $("strategyApprovalSave")?.addEventListener("click", async () => {
+  if (stDirty && !await appConfirm("لديك تغييرات في النصوص لم تُحفظ. إذا حفظت الآن ستضيع. هل تريد المتابعة؟")) return;
   try {
-    await api("/api/strategy/approval", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ approved: $("strategyApproved").checked }) });
+    await api("/api/strategy/approval", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ house: stEditorHouse, approved: $("strategyApproved").checked }) });
     toast("تم حفظ حالة الاعتماد"); loadStrategyPage();
+  } catch (error) { toast(error.message); }
+});
+$("strategyNumberingSave")?.addEventListener("click", async () => {
+  if (stDirty && !await appConfirm("لديك تغييرات في النصوص لم تُحفظ. إذا حفظت الآن ستضيع. هل تريد المتابعة؟")) return;
+  try {
+    await api("/api/strategy/numbering", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ house: stEditorHouse, shown: $("strategyNumbering").checked }) });
+    toast("تم حفظ إعداد الترقيم"); loadStrategyPage();
   } catch (error) { toast(error.message); }
 });
 $("strategyMappingSave")?.addEventListener("click", async () => {
   const state = await api("/api/strategy");
-  const rows = state.mapping.rows.map((row, index) => ({ sector_label: row.sector_label, sector_id: row.sector_id,
-    alahsa_item: document.querySelector(`select[data-index="${index}"][data-field="alahsa_item"]`).value || null,
-    ahda_objective: document.querySelector(`select[data-index="${index}"][data-field="ahda_objective"]`).value || null }));
+  // Only the drawer's house column is read from the form; the other column keeps its stored value.
+  const rows = state.mapping.rows.map((row, index) => {
+    const select = document.querySelector(`select[data-index="${index}"][data-field="${stEditorHouse === "ahda" ? "ahda_objective" : "alahsa_item"}"]`);
+    return { sector_label: row.sector_label, sector_id: row.sector_id,
+      alahsa_item: stEditorHouse === "ahda" ? (row.alahsa_item || null) : (select.value || null),
+      ahda_objective: stEditorHouse === "ahda" ? (select.value || null) : (row.ahda_objective || null) };
+  });
   try {
     await api("/api/strategy/mapping", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rows, version: state.mapping_version }) });
     toast("تم حفظ الربط"); loadStrategyPage();

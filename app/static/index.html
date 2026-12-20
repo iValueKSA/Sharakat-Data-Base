@@ -75,7 +75,7 @@
       <button class="nav-item" data-view="opportunities"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-briefcase"/></svg></span><span>الفرص الاستثمارية</span><span class="nav-count" id="navCount">—</span></button>
       <button class="nav-item" data-view="strategy" data-perm="strategy_view"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-home"/></svg></span><span>الاستراتيجية</span></button>
       <button class="nav-item" data-view="investors" data-perm="investors_aggregate,investors_personal,investors_approve"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-users"/></svg></span><span>المستثمرون</span></button>
-      <button class="nav-item" data-view="sources"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-database"/></svg></span><span>المصادر</span></button>
+      <button class="nav-item" data-view="sources" data-perm="sources_view"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-database"/></svg></span><span>المصادر</span></button>
       <button class="nav-item" data-view="review" data-perm="review_decide"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-clipboard-check"/></svg></span><span>المراجعة</span><span class="nav-count" id="reviewCount">—</span></button>
       <button class="nav-item" data-view="alerts" data-perm="alerts_business,alerts_technical"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-bell"/></svg></span><span>التنبيهات</span><span class="nav-count" id="alertCount">—</span></button>
       <button class="nav-item" data-view="admin" data-perm="view_overview,users_manage,settings_manage,permissions_manage,system_health,sources_manage,sync_log_view,alerts_business"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-settings"/></svg></span><span>إعدادات المنصة</span></button>
@@ -297,16 +297,26 @@
    <div class="st-page" id="strategyBody"></div>
    <details class="st-editor" id="strategyEditor" data-perm="strategy_manage" hidden>
      <summary>تحرير</summary>
-     <h2>اعتماد الهيئة</h2>
-     <label class="st-check"><input type="checkbox" id="strategyApproved"> معتمد من الهيئة</label>
+     <h2 id="strategyEditorTitle">تحرير البيت الاستراتيجي للأحساء</h2>
+     <h2>اعتماد الهيئة لهذا البيت</h2>
+     <p class="st-note">كل بيت له اعتماده الخاص. أي إضافة أو حذف أو ترتيب للركائز والممكّنات والأهداف يعيد اعتماد هذا البيت فقط بعد تأكيدك.</p>
+     <label class="st-check" data-nodirty><input type="checkbox" id="strategyApproved"> معتمد من الهيئة</label>
      <button type="button" class="button button-dark" id="strategyApprovalSave">حفظ حالة الاعتماد</button>
+     <h2>إظهار الترقيم</h2>
+     <p class="st-note">عند التشغيل تظهر أرقام الركائز والأهداف (مثل 01 و1.1). عند الإيقاف تظهر الأسماء فقط في هذا البيت.</p>
+     <label class="st-check" data-nodirty><input type="checkbox" id="strategyNumbering"> إظهار الترقيم في هذا البيت</label>
+     <button type="button" class="button button-dark" id="strategyNumberingSave">حفظ إعداد الترقيم</button>
      <h2>ربط القطاعات بالركائز والأهداف</h2>
-     <div class="st-table-wrap"><table class="st-table"><thead><tr><th>القطاع</th><th>المعرّف</th><th>ركيزة الأحساء</th><th>هدف البيت الاستراتيجي</th></tr></thead><tbody id="strategyEditorMapping"></tbody></table></div>
+     <div class="st-table-wrap"><table class="st-table"><thead id="strategyMappingHead"></thead><tbody id="strategyEditorMapping"></tbody></table></div>
      <button type="button" class="button button-dark" id="strategyMappingSave">حفظ الربط</button>
      <h2>المحتوى</h2>
-     <p class="st-note">الحقول الاختيارية في البيت الأول تظهر في الصفحة عند تعبئتها فقط. لا تُضاف ركائز أو أهداف ولا تُحذف. الحفظ يتحقق من الطول ومن النص العادي.</p>
+     <p class="st-note">الأزرار (إضافة، حذف، ↑ ↓) تحفظ التغيير فورًا. النصوص تُحفظ بزر «حفظ المحتوى». الحقول الاختيارية تظهر في الصفحة عند تعبئتها فقط.</p>
      <div id="strategyContentForm" class="st-form"></div>
+     <div id="strategyChoice" class="st-choice" hidden></div>
      <button type="button" class="button button-dark" id="strategyContentSave">حفظ المحتوى</button>
+     <h2>النسخ السابقة</h2>
+     <p class="st-note">كل حفظ لهذا البيت ينشئ نسخة جديدة. يمكنك استرجاع أي نسخة، ويُحفظ الاسترجاع نفسه كنسخة جديدة.</p>
+     <ol id="strategyVersions" class="st-versions"></ol>
    </details>
 </section>
       <section class="page-view" id="view-investors">
@@ -373,7 +383,7 @@
 <p id="alertSoundStatus" role="status" class="muted"></p>
 </div>
 <div class="panel" id="hiddenSourcesPanel" data-perm="sources_manage"><h2>المصادر المخفية من صفحات الأحساء</h2><p>لا تُحذف هذه المصادر: تبقى مسجلة بسجلاتها وتاريخها، وتظهر هنا للمشرف فقط. بعضها مُعطَّل بقرار المالك فلا يُزامَن ولا يظهر في صفحات الأحساء.</p><div id="hiddenSourcesList"></div></div><div class="page-heading compact"><div><div class="eyebrow">إعدادات المنصة</div><h1>إعدادات المنصة</h1><p>عمليات النظام والمستخدمون والجداول. التفاصيل التقنية متاحة للمسؤولين.</p></div><button class="button button-quiet" id="adminRefresh">تحديث الحالة</button></div><section class="panel admin-status-panel" data-perm="system_health"><div class="panel-heading" data-perm="system_health"><div><span class="section-kicker">حالة التشغيل</span><h2>حالة الخدمات</h2></div></div><div id="systemStatus" class="admin-metrics"></div></section><section class="panel raw-panel dq-status-panel"><div class="panel-heading"><div><span class="section-kicker">سلامة البيانات</span><h2>آخر فحص جودة</h2><p id="dqRunMeta">لم يُسجّل فحص بعد.</p></div><button class="button button-quiet" id="dqRunNow">تشغيل فحص كامل</button></div><div id="dqStatusSummary" class="admin-metrics"></div><div id="dqFailureDetails" class="dq-failures" aria-live="polite"></div></section><section class="panel raw-panel"><div class="panel-heading"><div><span class="section-kicker">الجدولة</span><h2>جداول المصادر</h2></div><div class="heading-actions"><button class="button button-quiet" data-operation="pause-schedules">إيقاف الجداول</button><button class="button button-quiet" data-operation="resume-schedules">استئناف الجداول</button></div></div><div id="scheduleList" class="schedule-list"></div></section><section class="panel raw-panel" data-perm="users_manage"><div class="panel-heading"><div><span class="section-kicker">الصلاحيات</span><h2>المستخدمون</h2></div></div><form id="userCreateForm" class="user-form"><label>الاسم<input name="display_name" required maxlength="200"></label><label>البريد الإلكتروني<input name="email" type="email" required></label><label>الدور<select name="role" id="userCreateRole"></select></label><label>الجوال (للمستثمر فقط)<input name="mobile" type="tel" maxlength="30" placeholder="05XXXXXXXX"></label><label>الجهة (اختياري، للمستثمر)<input name="organization" maxlength="300"></label><label class="investor-consent"><input name="consent_confirmed" type="checkbox"> أقرّ بأن المستثمر وافق على إشعار الخصوصية (للمستثمر فقط)</label><label>كلمة المرور المؤقتة<input name="password" type="password" minlength="12" required></label><button class="button button-dark" type="submit">إضافة مستخدم</button></form><div id="userList" class="user-list"></div></section></div><div class="tab-panel" data-tab-group="admin" data-tab-name="permissions" data-perm="permissions_manage" hidden>
-<section class="panel" id="permissionsPanel" aria-labelledby="permissionsTitle"><div class="panel-heading"><div><span class="section-kicker">الصلاحيات</span><h2 id="permissionsTitle">مصفوفة الصلاحيات والأدوار</h2><p>تحدد الصلاحيات ما يراه كل دور وما يستطيع فعله. دور المشرف مقفل ويملك كل الصلاحيات دائماً.</p></div><div class="heading-actions"><a class="button" id="permAuditExport" href="/api/admin/strategy-audit.xlsx" download data-perm="permissions_manage">تصدير سجل التغييرات (Excel)</a><button class="button" id="permAddRole" type="button">إضافة دور</button><button class="button button-dark" id="permSave" type="button" disabled>حفظ التغييرات</button></div></div><p class="perm-status" id="permStatus" role="status" aria-live="polite"></p><div class="table-wrap perm-matrix-wrap"><table class="perm-matrix" id="permMatrix"><thead></thead><tbody></tbody></table></div></section></div><div class="tab-panel" data-tab-group="admin" data-tab-name="role-themes" data-perm="permissions_manage" hidden><section class="panel" id="roleThemesPanel" aria-labelledby="roleThemesTitle"><div class="panel-heading"><div><span class="section-kicker">المظهر</span><h2 id="roleThemesTitle">مظهر الأدوار</h2><p>اختر لكل دور الشكل الذي يراه أفراده في المنصة. المظهر يغيّر الألوان فقط، ولا يغيّر البيانات.</p></div></div><div id="roleThemeCards" class="role-theme-cards"></div><div class="role-theme-actions"><button type="button" class="button button-dark" id="roleThemesSave">حفظ</button><span id="roleThemesStatus" class="muted" aria-live="polite"></span></div></section></div></section>
+<section class="panel" id="permissionsPanel" aria-labelledby="permissionsTitle"><div class="panel-heading"><div><span class="section-kicker">الصلاحيات</span><h2 id="permissionsTitle">مصفوفة الصلاحيات والأدوار</h2><p>تحدد الصلاحيات ما يراه كل دور وما يستطيع فعله. دور المشرف مقفل ويملك كل الصلاحيات دائماً.</p></div><div class="heading-actions"><a class="button" id="permAuditExport" href="/api/admin/strategy-audit.xlsx" download data-perm="permissions_manage">تصدير سجل التغييرات (Excel)</a><button class="button" id="permAddRole" type="button">إضافة دور</button><button class="button button-dark" id="permSave" type="button" disabled>حفظ التغييرات</button></div></div><p class="perm-status" id="permStatus" role="status" aria-live="polite"></p><div class="table-wrap perm-matrix-wrap"><table class="perm-matrix" id="permMatrix"><thead></thead><tbody></tbody></table></div></section></div><div class="tab-panel" data-tab-group="admin" data-tab-name="role-themes" data-perm="permissions_manage" hidden><section class="panel" id="roleThemesPanel" aria-labelledby="roleThemesTitle"><div class="panel-heading"><div><span class="section-kicker">المظهر</span><h2 id="roleThemesTitle">مظهر الأدوار</h2><p>لكل دور تجربة تناسب عمله، وصفحة تفتح أول ما يدخل. التجربة تغيّر الألوان والتنسيق فقط، ولا تغيّر البيانات ولا حالاتها.</p></div></div><div id="roleThemeCards" class="role-theme-cards"></div><div class="role-theme-actions"><button type="button" class="button button-dark" id="roleThemesSave">حفظ</button><span id="roleThemesStatus" class="muted" aria-live="polite"></span></div></section></div></section>
     </div>
   </main>
 </div>
@@ -495,11 +505,11 @@
 <script src="/static/bar-helper.js?v=bar-helper-1" defer></script>
 <script src="/static/app.js?v=app-visitor-11" defer></script>
 <script src="/static/permissions-tab.js?v=perm-tab-1" defer></script>
-<script src="/static/role-themes.js?v=role-themes-1" defer></script>
+<script src="/static/role-themes.js?v=role-themes-2" defer></script>
 <script src="/static/investor-map.js?v=investor-map-5" defer></script>
 <script src="/static/investor.js?v=investor-17" defer></script>
 <script src="/static/investor-admin.js?v=investor-admin-5" defer></script>
-<script src="/static/strategy-houses.js?v=strategy-2" defer></script>
+<script src="/static/strategy-houses.js?v=strategy-5" defer></script>
 <script src="/static/data-dashboard.js?v=ui-fix-8" defer></script>
 <script src="/static/ui-interactions.js?v=platform-dark-bento-v2" defer></script>
 <script src="/static/document-review.js?v=doc-review-v1" defer></script>

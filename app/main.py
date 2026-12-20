@@ -25,6 +25,7 @@ from .export_storage import (ExportCapacityBusy, ExportFileTooLarge, ExportStora
     LimitedFileWriter, TemporaryExportFileResponse, acquire_export_slot, create_export_directory,
     release_export_slot, remove_export_directory, MAX_XLSX_EXPORT_BYTES, MIN_FREE_DISK_BYTES)
 from .merge import merge_candidate, undo_candidate
+from . import strategy_structure
 from .duplicate_review import compare_duplicate_candidate
 from .security import SESSION_COOKIE, SESSION_HOURS, allow_login_attempt, allow_rate, audit, hash_password, new_session, session_digest, user_for_session, utcnow, verify_password
 from .filter_canonicalization import ACTIVITY_UNSPECIFIED_LABEL, MISSING_LABEL, SECTOR_UNSPECIFIED_LABEL, canonical_id, canonical_value, comparison_key, matching_values, option_labels, group_counts
@@ -1722,9 +1723,14 @@ def auth_me():
     if not identity:raise HTTPException(401,"Authentication required")
     matrix=_current_matrix(); role=identity.get("role")
     label=(matrix.get("roles",{}).get(role) or {}).get("label") or ("مستثمر" if role=="investor" else role)
-    from . import themes
-    with SessionLocal() as db: theme=themes.theme_for_role(db, role)
-    return {"user":identity,"role_label":label,"permissions":sorted(role_permissions(role,matrix)),"theme":theme}
+    from . import themes, landing
+    perms=role_permissions(role,matrix)
+    is_admin=role==ADMIN_ROLE
+    with SessionLocal() as db:
+        theme=themes.theme_for_role(db, role)
+        start=landing.resolve_landing(db, role, perms, is_admin=is_admin)
+    return {"user":identity,"role_label":label,"permissions":sorted(perms),"theme":theme,"experience":theme,
+            "landing":start,"pages":landing.visible_pages(perms, is_admin=is_admin)}
 
 @app.get("/api/admin/role-themes")
 def role_themes_get(x_admin_token:str|None=Header(default=None)):
@@ -1732,9 +1738,16 @@ def role_themes_get(x_admin_token:str|None=Header(default=None)):
     from . import themes
     matrix=_current_matrix()
     with SessionLocal() as db: chosen=themes.role_theme_map(db)
-    roles=[{"key":key,"label":value["label"],"theme":chosen.get(key) if chosen.get(key) in themes.THEMES else themes.DEFAULT_THEME}
-           for key,value in matrix["roles"].items() if key!=ADMIN_ROLE]
-    return {"roles":roles,"themes":[{"key":k,"label":v["label"],"bg":v["bg"],"card":v["card"],"text":v["text"]} for k,v in themes.THEMES.items()],"contrast":themes.contrast_report()}
+    from . import landing
+    with SessionLocal() as db: starts=landing.landing_map(db)
+    roles=[]
+    for key,value in matrix["roles"].items():
+        if key==ADMIN_ROLE: continue
+        perms=role_permissions(key,matrix)
+        page=landing.pick_landing(starts.get(key), perms)
+        roles.append({"key":key,"label":value["label"],"theme":chosen.get(key) if chosen.get(key) in themes.THEMES else themes.DEFAULT_THEME,
+                      "landing":page,"pages":landing.visible_pages(perms)})
+    return {"roles":roles,"themes":[{"key":k,"label":v["label"],"bg":v["bg"],"card":v["card"],"text":v["text"],"accent":v["accent"]} for k,v in themes.THEMES.items()],"contrast":themes.contrast_report()}
 
 @app.put("/api/admin/role-themes")
 async def role_themes_put(payload:dict,x_admin_token:str|None=Header(default=None)):
@@ -1743,7 +1756,12 @@ async def role_themes_put(payload:dict,x_admin_token:str|None=Header(default=Non
     matrix=_current_matrix()
     valid={key for key in matrix["roles"] if key!=ADMIN_ROLE}
     with SessionLocal() as db:
-        try: themes.save_role_themes(db, (payload or {}).get("roles") or {}, valid, actor_id=identity.get("id") if isinstance(identity,dict) else None)
+        actor=identity.get("id") if isinstance(identity,dict) else None
+        try:
+            themes.save_role_themes(db, (payload or {}).get("roles") or {}, valid, actor_id=actor)
+            from . import landing
+            perms_by_role={key:role_permissions(key,matrix) for key in valid}
+            landing.save_landings(db, (payload or {}).get("landing") or {}, perms_by_role, actor_id=actor)
         except ValueError as error: raise HTTPException(422,str(error))
         db.commit()
     return {"ok":True}
@@ -3186,10 +3204,66 @@ async def set_strategy_mapping(request: Request):
     with SessionLocal() as db:
         content = strat.read_envelope(db, strat.CONTENT_KEY)
         if content is None: raise HTTPException(409, "غير متاح بعد: لم تُزرع بيانات البيتين الاستراتيجيين.")
+        before_rows = ((strat.read_envelope(db, strat.MAPPING_KEY) or {}).get("data") or {}).get("rows") or []
         data = strat.validate_mapping(body if isinstance(body, dict) else None, content["data"])
         envelope = strat.write_envelope(db, strat.MAPPING_KEY, data, actor_id=identity.get("id"), event="STRATEGY_MAPPING_UPDATED")
+        normalized = strat.normalize_content(content["data"])
+        strat.record_versions(db, normalized, normalized, before_rows, data["rows"], actor_id=identity.get("id"),
+                              summaries={house: "تعديل ربط القطاعات" for house in strat.HOUSES})
         db.commit()
         return {"ok": True, "mapping_version": envelope["version"]}
+
+
+def _needs_response(error) -> JSONResponse:
+    """409 answers for a structural change: a choice for mapped sectors, or a confirmation for an approved strategy."""
+    if isinstance(error, strategy_structure.NeedsChoice):
+        return JSONResponse({"detail": "هذا البند مرتبط بقطاعات. اختر ما يحدث لها", "needs_choice": error.payload}, status_code=409)
+    return JSONResponse({"detail": "سيعود البيت إلى حالة بانتظار اعتماد الهيئة. متابعة؟", "needs_confirm": True}, status_code=409)
+
+
+@app.post("/api/strategy/structure")
+async def change_strategy_structure(request: Request):
+    """Add, delete, reorder, icon or value change for one house (strategy_manage). Every change is a new version."""
+    identity = _strategy_identity(request, "strategy_manage")
+    try: body = await request.json()
+    except ValueError: raise HTTPException(422, "الطلب غير صالح")
+    if not isinstance(body, dict): raise HTTPException(422, "الطلب غير صالح")
+    with SessionLocal() as db:
+        try:
+            result = strategy_structure.apply_structure(db, body.get("house"), body, actor_id=identity.get("id"),
+                                                        confirm_reset=bool(body.get("confirm_reset")))
+        except (strategy_structure.NeedsChoice, strategy_structure.NeedsConfirm) as error:
+            db.rollback()
+            return _needs_response(error)
+        db.commit()
+        return {"ok": True, **result}
+
+
+@app.get("/api/strategy/versions")
+def list_strategy_versions(request: Request, house: str = ""):
+    """The saved versions of one house, newest first: date, user and a plain summary (strategy_manage)."""
+    _strategy_identity(request, "strategy_manage")
+    with SessionLocal() as db:
+        return {"house": house, "versions": strategy_structure.version_list(db, house)}
+
+
+@app.post("/api/strategy/versions/restore")
+async def restore_strategy_version(request: Request):
+    """Restores a whole house from an earlier version, as a NEW version (strategy_manage)."""
+    identity = _strategy_identity(request, "strategy_manage")
+    try: body = await request.json()
+    except ValueError: raise HTTPException(422, "الطلب غير صالح")
+    event_id = (body or {}).get("event_id") if isinstance(body, dict) else None
+    if not isinstance(event_id, int): raise HTTPException(422, "اختر النسخة التي تريد استرجاعها")
+    with SessionLocal() as db:
+        try:
+            result = strategy_structure.restore_version(db, event_id, actor_id=identity.get("id"),
+                                                        confirm_reset=bool(body.get("confirm_reset")))
+        except strategy_structure.NeedsConfirm as error:
+            db.rollback()
+            return _needs_response(error)
+        db.commit()
+        return {"ok": True, **result}
 
 @app.put("/api/strategy/approval")
 async def set_strategy_approval(request: Request):
@@ -3198,10 +3272,25 @@ async def set_strategy_approval(request: Request):
     try: body = await request.json()
     except ValueError: raise HTTPException(422, "الطلب غير صالح")
     if not isinstance(body, dict) or not isinstance(body.get("approved"), bool): raise HTTPException(422, "قيمة الاعتماد يجب أن تكون صحيحًا أو خطأ")
+    if body.get("house") not in strat.HOUSES: raise HTTPException(422, "اختر البيت الذي تريد اعتماده")
     with SessionLocal() as db:
-        envelope = strat.write_envelope(db, strat.APPROVAL_KEY, {"approved": body["approved"]}, actor_id=identity.get("id"), event="STRATEGY_APPROVAL_CHANGED", extra={"approved": body["approved"]})
+        envelope = strat.set_approval(db, body["house"], body["approved"], actor_id=identity.get("id"))
         db.commit()
-        return {"ok": True, "approved": body["approved"], "approval_version": envelope["version"]}
+        return {"ok": True, "house": body["house"], "approved": body["approved"], "approval_version": envelope["version"]}
+
+@app.put("/api/strategy/numbering")
+async def set_strategy_numbering(request: Request):
+    """Shows or hides the numbers (01, 1.1) of one house (strategy_manage). A display setting: no house version."""
+    from . import strategy as strat
+    identity = _strategy_identity(request, "strategy_manage")
+    try: body = await request.json()
+    except ValueError: raise HTTPException(422, "الطلب غير صالح")
+    if not isinstance(body, dict) or body.get("house") not in strat.HOUSES or not isinstance(body.get("shown"), bool):
+        raise HTTPException(422, "اختر البيت وحالة إظهار الترقيم")
+    with SessionLocal() as db:
+        envelope = strat.set_numbering(db, body["house"], body["shown"], actor_id=identity.get("id"))
+        db.commit()
+        return {"ok": True, "house": body["house"], "shown": body["shown"], "numbering_version": envelope["version"]}
 
 @app.put("/api/admin/visitor-why")
 async def set_visitor_why(request: Request):

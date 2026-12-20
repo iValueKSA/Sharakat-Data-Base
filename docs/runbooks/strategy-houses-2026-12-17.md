@@ -57,9 +57,24 @@ Every save is versioned and audited. A field an admin saves is recorded, so no l
 
 **Audit origin:** every strategy, permissions and theme change records its origin in the audit event: the route, the HTTP method, and a client tag. «المحرر» means the platform's page sent it; «نص برمجي» means any other caller; «بذر البيانات» means the seed command. No IP address or token is recorded. The change log is downloaded from the permissions tab, see section 4.
 
+## 3a. Changing the structure (admins, in «تحرير»)
+
+In the drawer of the active house, admins can add, delete and reorder pillars, enablers, objectives and values, and choose a pillar's icon from a fixed set of twelve. Buttons save at once; texts still save with «حفظ المحتوى».
+- Limits: pillars 1–6 per house, objectives 0–6 per pillar, values 0–8, enablers 0–6. At the limit the add button is disabled with a short reason.
+- Numbers are computed from the order on every save: pillars 01, 02…; objectives 1.1, 1.2…; the foundation enablers continue after the pillars (04…) for هيئة التطوير.
+- Deleting a pillar, enabler or objective that has sectors linked to it asks first: move the sectors to another item of the same house, or leave them unlinked. A pillar's objectives are checked the same way. Nothing is deleted silently.
+- Each house has a list of previous versions («النسخ السابقة»). Every save makes a version. «استرجاع هذه النسخة» replaces the whole house (texts, structure and its links) and is saved as a new version.
+- Adding, deleting or reordering pillars, enablers or objectives on an approved strategy asks «سيعود البيت إلى حالة بانتظار اعتماد الهيئة. متابعة؟» and resets the approval. Text edits, values and icons keep it.
+- The seed command never adds a structure item: it only fills an empty install. A deleted item stays deleted.
+- The change log (Excel) writes each structural change as one plain sentence.
+
 ## 4. Role themes, change log and staff names (admin pages)
 
-**Role themes:** the tab «مظهر الأدوار» in «إعدادات المنصة» has one card per role. Each card has a dropdown with five themes (رصد, فخامة, قيادة, تحليل, تقني), a small live preview, and one «حفظ» button for the whole tab. It needs `permissions_manage`. A theme changes the page background, cards and text only; status, data and opportunity-type colours never change. Each saved role change is audited.
+**Role experiences:** the tab «مظهر الأدوار» in «إعدادات المنصة» has one card per role. Each card has two dropdowns and one «حفظ» button for the whole tab:
+- «التجربة»: one of five experiences (رصد, فخامة, قيادة, تحليل, تقني). An experience sets the page background, sidebar, card look and layout density only. Status, data and opportunity-type colours never change.
+- «الصفحة الأولى بعد الدخول»: lists only the pages that role can see. If the page is not set or the role no longer has it, the user lands on the first page they can see.
+
+Default experiences and start pages come from `app/seed/role_features.json` (`role_themes`). Planned pages (الإحاطة التنفيذية, المتابعة التشغيلية, مراقبة النظام) are not built yet; their seed entries carry a fallback page until they are. The tab needs `permissions_manage`. Each saved change is audited (ROLE_THEMES_UPDATED, ROLE_LANDING_UPDATED).
 
 **Change log (Excel):** the permissions tab has one button, «تصدير سجل التغييرات (Excel)», for admins only. It downloads «سجل-التغييرات-YYYY-MM-DD.xlsx», one row per change, newest first, with these columns: التاريخ والوقت (بتوقيت السعودية)، المستخدم، الدور، القسم، ما الذي تغيّر، القيمة السابقة، القيمة الجديدة، المصدر. The «الدور» column is the role the user had when the change was made, read from the audit event. Events recorded before this change have no stored role and show «غير مسجل»; they are never backfilled. The file holds no ids, keys, routes, JSON or addresses.
 

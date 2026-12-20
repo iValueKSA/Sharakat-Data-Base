@@ -20,14 +20,21 @@ from sqlalchemy import func, select
 
 from .audit_origin import SEED_ORIGIN, current_origin, origin_set
 from .authority_sector import AUTHORITY_SECTOR
-from .models import Opportunity, SyncJob, SystemSetting
+from .models import AuditEvent, Opportunity, SyncJob, SystemSetting, User
 from .security import audit
 from .standardization import canonical_id, canonical_value
 
 SEED_DIR = Path(__file__).resolve().parent / "seed"
 CONTENT_KEY = "strategy.content"
 MAPPING_KEY = "strategy.mapping"
-APPROVAL_KEY = "strategy.approval"
+APPROVAL_KEY = "strategy.approval"  # {"houses": {"alahsa": bool, "ahda": bool}}; earlier versions stored {"approved": bool}
+NUMBERING_KEY = "strategy.numbering"  # {"houses": {"alahsa": bool, "ahda": bool}}: show the numbers (01, 1.1) per house
+NUMBERING_DEFAULT = {"alahsa": False, "ahda": True}
+APPROVAL_DEFAULT = {"alahsa": False, "ahda": False}
+APPROVAL_EVENT = "STRATEGY_APPROVAL_CHANGED"
+APPROVAL_MIGRATED_EVENT = "STRATEGY_APPROVAL_MIGRATED"
+NUMBERING_EVENT = "STRATEGY_NUMBERING_CHANGED"
+BASELINE_SUMMARY = "نسخة البداية"
 EDITS_KEY = "strategy.content_edits"  # paths of content fields an admin has saved: the seed never fills these
 SEED_MARK_KEY = "seed.role_features"
 UNSPECIFIED = "sector:unspecified"
@@ -89,13 +96,16 @@ def seed_plan(db, matrix_load) -> dict:
     strategy = load_seed("strategy.json")
     features = load_seed("role_features.json")
     items = []
-    for key, source in ((CONTENT_KEY, strategy["content"]), (MAPPING_KEY, strategy["mapping"]), (APPROVAL_KEY, {"approved": strategy["approval"]["approved"]})):
+    for key in (CONTENT_KEY, MAPPING_KEY):
         exists = read_envelope(db, key) is not None
         items.append({"target": key, "action": "skip" if exists else "add", "reason": "exists: kept as is, not rewritten" if exists else "missing: seeded"})
+    items.extend(seed_approval_plan(db))
+    items.extend(seed_numbering_plan(db))
     items.extend(seed_description_plan(db))
     items.extend(seed_change_plan(db))
     from . import themes
     items.extend({**item, "target": item["target"]} for item in themes.seed_theme_plan(db))
+    items.extend(seed_baseline_plan(db))
     mark = read_envelope(db, SEED_MARK_KEY) or {}
     applied = dict((mark.get("data") or {}).get("applied") or {})
     matrix = matrix_load(db)
@@ -143,8 +153,9 @@ def _seed_apply(db, *, actor_id: int | None = None, now: datetime | None = None)
     written.extend(themes.apply_seed_themes(db, actor_id=actor_id, now=now))
     if read_envelope(db, MAPPING_KEY) is None:
         write_envelope(db, MAPPING_KEY, strategy["mapping"], actor_id=actor_id, event="SEED_STRATEGY_MAPPING", now=now); written.append(MAPPING_KEY)
-    if read_envelope(db, APPROVAL_KEY) is None:
-        write_envelope(db, APPROVAL_KEY, {"approved": bool(strategy["approval"]["approved"])}, actor_id=actor_id, event="SEED_STRATEGY_APPROVAL", now=now); written.append(APPROVAL_KEY)
+    written.extend(apply_seed_approval(db, actor_id=actor_id, now=now))
+    written.extend(apply_seed_numbering(db, actor_id=actor_id, now=now))
+    written.extend(apply_seed_baseline(db, actor_id=actor_id, now=now))
     if plan["grants"]:
         matrix = permissions.load_matrix(db)
         for grant in plan["grants"]:
@@ -244,6 +255,14 @@ def _clip(value, limit: int = 1000) -> str:
     return text if len(text) <= limit else text[:limit]
 
 
+def _value_at(node, path: str):
+    """The value at a dotted path, or None when the path does not exist (a removed key is not an error)."""
+    try:
+        return _walk(node, path)
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None
+
+
 def _walk(node, path: str, *, set_to=None):
     keys = path.split(".")
     for key in keys[:-1]:
@@ -284,12 +303,174 @@ def save_content(db, payload, current_data: dict, *, actor_id: int | None, now: 
     before = normalize_content(current_data)
     data = validate_content(payload, before)
     changed = changed_paths(before, data)
-    changes = [{"field": path, "previous": _clip(_walk(before, path)), "new": _clip(_walk(data, path))} for path in changed[:50]]
+    changes = [{"field": path, "previous": _clip(_value_at(before, path)), "new": _clip(_value_at(data, path))} for path in changed[:50]]
     envelope = write_envelope(db, CONTENT_KEY, data, actor_id=actor_id, event="STRATEGY_CONTENT_UPDATED", now=now, extra={"changes": changes})
     if changed:
         paths = sorted(read_edited_paths(db) | set(changed))
         write_envelope(db, EDITS_KEY, {"paths": paths}, actor_id=actor_id, event="STRATEGY_CONTENT_EDITS_RECORDED", now=now)
+        rows = (read_envelope(db, MAPPING_KEY) or {}).get("data", {}).get("rows") or []
+        per_house = {house: sum(1 for path in changed if path.startswith(house + ".")) for house in HOUSES}
+        record_versions(db, before, data, rows, rows, actor_id=actor_id,
+                        summaries={house: f"تعديل نصوص: {count} حقل" for house, count in per_house.items() if count})
     return {"envelope": envelope, "changed": changed}
+
+
+# ---------- house versions: every save of a house is a version (a full snapshot of the house and its mapping)
+
+HOUSES = ("alahsa", "ahda")
+MAPPING_FIELD = {"ahda": "ahda_objective", "alahsa": "alahsa_item"}
+VERSION_EVENT = "STRATEGY_HOUSE_VERSION"
+
+
+def house_mapping_snapshot(rows: list, house: str) -> dict:
+    """The sectors linked in one house, as {sector_id: item id}. Unlinked sectors are left out."""
+    field = MAPPING_FIELD[house]
+    return {row["sector_id"]: row.get(field) for row in rows if row.get(field)}
+
+
+def record_versions(db, before_content: dict, after_content: dict, before_rows: list, after_rows: list, *,
+                    actor_id: int | None, summaries: dict | None = None) -> list[int]:
+    """Writes one version event for every house whose text, structure or mapping changed. Returns the event ids."""
+    written = []
+    for house in HOUSES:
+        content_changed = json.dumps(before_content.get(house), sort_keys=True, ensure_ascii=False) != json.dumps(after_content.get(house), sort_keys=True, ensure_ascii=False)
+        mapping_changed = house_mapping_snapshot(before_rows, house) != house_mapping_snapshot(after_rows, house)
+        if not (content_changed or mapping_changed):
+            continue
+        snapshot = {"house": house, "content": json.loads(json.dumps(after_content[house], ensure_ascii=False)),
+                    "mapping": house_mapping_snapshot(after_rows, house)}
+        audit(db, VERSION_EVENT, actor_id, "strategy_house", house, after=snapshot,
+              metadata={**current_origin(), "summary": ((summaries or {}).get(house) or "تعديل")[:300]})
+        written.append(house)
+    return written
+
+
+def list_versions(db, house: str, limit: int = 30) -> list[dict]:
+    events = db.scalars(select(AuditEvent).where(AuditEvent.event_type == VERSION_EVENT, AuditEvent.entity_id == house)
+                        .order_by(AuditEvent.id.desc()).limit(limit)).all()
+    ids = {event.user_id for event in events if event.user_id}
+    names = dict(db.execute(select(User.id, User.display_name).where(User.id.in_(ids))).all()) if ids else {}
+    return [{"id": event.id, "at": event.created_at.isoformat(),
+             "by": "النظام" if event.user_id is None else (names.get(event.user_id) or "مستخدم"),
+             "summary": (event.request_metadata or {}).get("summary") or "تعديل"} for event in events]
+
+
+# ---------- approval and numbering: one flag per house
+
+def approval_flags(db) -> dict:
+    """{house: approved}. The single flag of earlier versions stands for both houses until the seed migrates it."""
+    data = (read_envelope(db, APPROVAL_KEY) or {}).get("data") or {}
+    if isinstance(data.get("houses"), dict):
+        return {house: bool(data["houses"].get(house)) for house in HOUSES}
+    if "approved" in data:
+        return {house: bool(data["approved"]) for house in HOUSES}
+    return dict(APPROVAL_DEFAULT)
+
+
+def set_approval(db, house: str, approved: bool, *, actor_id: int | None, event: str = APPROVAL_EVENT,
+                 now: datetime | None = None, extra: dict | None = None) -> dict:
+    """Sets the approval of ONE house; the other house keeps its own flag. Caller commits."""
+    flags = approval_flags(db)
+    flags[house] = bool(approved)
+    return write_envelope(db, APPROVAL_KEY, {"houses": flags}, actor_id=actor_id, event=event, now=now,
+                          extra={"house": house, "approved": bool(approved), **(extra or {})})
+
+
+def _numbering_stored(db) -> dict:
+    data = (read_envelope(db, NUMBERING_KEY) or {}).get("data") or {}
+    return dict(data.get("houses") or {}) if isinstance(data.get("houses"), dict) else {}
+
+
+def numbering_flags(db) -> dict:
+    """{house: shown}: whether the numbers (01, 1.1) are shown for that house. Defaults: الأحساء off, الهيئة on."""
+    stored = _numbering_stored(db)
+    return {house: bool(stored[house]) if house in stored else NUMBERING_DEFAULT[house] for house in HOUSES}
+
+
+def set_numbering(db, house: str, shown: bool, *, actor_id: int | None, now: datetime | None = None) -> dict:
+    """Shows or hides the numbers of ONE house. A display setting, not content: it creates no house version. Caller commits."""
+    flags = numbering_flags(db)
+    flags[house] = bool(shown)
+    return write_envelope(db, NUMBERING_KEY, {"houses": flags}, actor_id=actor_id, event=NUMBERING_EVENT, now=now,
+                          extra={"house": house, "shown": bool(shown)})
+
+
+def seed_approval_plan(db) -> list[dict]:
+    envelope = read_envelope(db, APPROVAL_KEY)
+    if envelope is None:
+        return [{"target": APPROVAL_KEY, "action": "add", "reason": "missing: both houses start «بانتظار اعتماد الهيئة»"}]
+    data = envelope.get("data") or {}
+    if isinstance(data.get("houses"), dict):
+        return [{"target": APPROVAL_KEY, "action": "skip", "reason": "one flag per house already stored: kept"}]
+    value = bool(data.get("approved"))
+    shown = "معتمد" if value else "بانتظار اعتماد الهيئة"
+    return [{"target": APPROVAL_KEY, "action": "migrate",
+             "reason": f"one flag becomes one flag per house; the current value («{shown}») is kept for both houses"}]
+
+
+def apply_seed_approval(db, *, actor_id: int | None = None, now: datetime | None = None) -> list[str]:
+    """Creates the per-house flags on an empty install, or migrates the single flag (value kept). Idempotent."""
+    stored = read_envelope(db, APPROVAL_KEY)
+    if stored is None:
+        write_envelope(db, APPROVAL_KEY, {"houses": dict(APPROVAL_DEFAULT)}, actor_id=actor_id, event="SEED_STRATEGY_APPROVAL", now=now)
+        return [APPROVAL_KEY]
+    data = stored.get("data") or {}
+    if isinstance(data.get("houses"), dict):
+        return []
+    value = bool(data.get("approved"))
+    write_envelope(db, APPROVAL_KEY, {"houses": {house: value for house in HOUSES}}, actor_id=actor_id,
+                   event=APPROVAL_MIGRATED_EVENT, now=now, extra={"approved": value, "houses": list(HOUSES)})
+    return [APPROVAL_KEY]
+
+
+def seed_numbering_plan(db) -> list[dict]:
+    stored = _numbering_stored(db)
+    return [{"target": f"{NUMBERING_KEY}:{house}", "action": "skip" if house in stored else "add",
+             "reason": "exists: kept" if house in stored else f"default: {'تشغيل' if NUMBERING_DEFAULT[house] else 'إيقاف'} الترقيم"}
+            for house in HOUSES]
+
+
+def apply_seed_numbering(db, *, actor_id: int | None = None, now: datetime | None = None) -> list[str]:
+    stored = _numbering_stored(db)
+    if all(house in stored for house in HOUSES):
+        return []
+    flags = {house: bool(stored[house]) if house in stored else NUMBERING_DEFAULT[house] for house in HOUSES}
+    write_envelope(db, NUMBERING_KEY, {"houses": flags}, actor_id=actor_id, event="SEED_STRATEGY_NUMBERING", now=now)
+    return [NUMBERING_KEY]
+
+
+# ---------- baseline: one «نسخة البداية» per house that has no version yet (restore point; made by the seed only)
+
+def has_version(db, house: str) -> bool:
+    return int(db.scalar(select(func.count(AuditEvent.id)).where(AuditEvent.event_type == VERSION_EVENT,
+                                                                 AuditEvent.entity_id == house)) or 0) > 0
+
+
+def seed_baseline_plan(db) -> list[dict]:
+    return [{"target": f"strategy.version:{house}", "action": "skip" if has_version(db, house) else "add",
+             "reason": "a version exists: no baseline" if has_version(db, house)
+             else "نسخة البداية: the current text, structure and sector links, as a restore point"}
+            for house in HOUSES]
+
+
+def apply_seed_baseline(db, *, actor_id: int | None = None, now: datetime | None = None) -> list[str]:
+    """Records one baseline per house with no version. Never a second one. Runs after the content and mapping are seeded."""
+    content = read_envelope(db, CONTENT_KEY)
+    mapping = read_envelope(db, MAPPING_KEY)
+    if content is None or mapping is None:
+        return []
+    data = normalize_content(content["data"])
+    rows = mapping["data"]["rows"]
+    written = []
+    for house in HOUSES:
+        if has_version(db, house):
+            continue
+        snapshot = {"house": house, "content": json.loads(json.dumps(data[house], ensure_ascii=False)),
+                    "mapping": house_mapping_snapshot(rows, house)}
+        audit(db, VERSION_EVENT, actor_id, "strategy_house", house, after=snapshot,
+              metadata={**current_origin(), "summary": BASELINE_SUMMARY, "baseline": True})
+        written.append(f"strategy.version:{house}")
+    return written
 
 
 def seed_description_plan(db) -> list[dict]:
@@ -435,6 +616,8 @@ def validate_content(payload, current: dict) -> dict:
             for item in spec[block]:
                 src = items_new[str(item["id"])]
                 entry = {"id": item["id"], "title": _plain(src.get("title"), LIMITS["title"], "عنوان الركيزة")}
+                if "icon" in item:  # the icon is set by the structure editor, never by the text form: keep the stored one
+                    entry["icon"] = item["icon"]
                 if "objectives" in item:
                     obj_new = {str(o.get("id")): o for o in (src.get("objectives") or []) if isinstance(o, dict)}
                     if set(obj_new) != {o["id"] for o in item["objectives"]} or len(src.get("objectives") or []) != len(item["objectives"]):
@@ -525,14 +708,12 @@ def sector_names(sector_ids) -> dict:
 def page_state(db, conditions) -> dict:
     content = read_envelope(db, CONTENT_KEY)
     mapping = read_envelope(db, MAPPING_KEY)
-    approval = read_envelope(db, APPROVAL_KEY)
     if content is None or mapping is None:
         return {"seeded": False, "message": "غير متاح بعد: لم تُزرع بيانات البيتين الاستراتيجيين بعد."}
     data = normalize_content(content["data"])
     counts = compute_counts(db, conditions, data, mapping["data"])
     return {"seeded": True, "edited_paths": sorted(read_edited_paths(db)),
-            "approved": bool((approval or {}).get("data", {}).get("approved")),
-            "approval_version": int((approval or {}).get("version") or 0),
+            "approved": approval_flags(db), "numbering": numbering_flags(db),
             "content": data, "content_version": content["version"],
             "mapping": mapping["data"], "mapping_version": mapping["version"],
             "counts": counts,

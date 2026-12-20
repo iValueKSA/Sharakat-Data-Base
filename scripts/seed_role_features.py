@@ -101,7 +101,7 @@ def main_cli(argv=None) -> dict:
     print(json.dumps(result, ensure_ascii=False, indent=1))
     if result.get("refused"):
         sys.exit(result["exit_code"])
-    pending = [item for item in result.get("plan", []) if item["action"] in {"add", "fill", "change", "error"}]
+    pending = [item for item in result.get("plan", []) if item["action"] in {"add", "fill", "change", "migrate", "error"}]
     if args.fail_if_pending and pending:
         print(f"PENDING: {len(pending)} item(s) still to add, fill, change or fix", file=sys.stderr)
         sys.exit(EXIT_PENDING)

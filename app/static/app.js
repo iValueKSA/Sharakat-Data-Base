@@ -260,6 +260,8 @@ function applyRoleVisibility() {
     element.hidden = element.dataset.tabGroup ? (!allowed || !tabPanelOpen(element)) : !allowed;
   });
   if ((state.view === "admin" && !anyPerm(ADMIN_VIEW_PERMS)) || (state.view === "alerts" && !anyPerm(PAGE_PERMS.alerts)) || (state.view === "review" && !anyPerm(PAGE_PERMS.review)) || (state.view === "investors" && !anyPerm(INVESTOR_PERMS))) view("overview");
+  // The sidebar lists only the pages the server says this user may open (the same rules guard each request).
+  if (Array.isArray(state.pages)) document.querySelectorAll(".nav-item[data-view]").forEach(element => { element.hidden = !state.pages.includes(element.dataset.view); });
   if (state.view === "strategy" && !hasPerm("strategy_view")) view("overview");
   if (state.view === "opportunities" && state.tab === "analysis" && !hasPerm("view_opportunities")) view("opportunities", "list");
   syncVisitorCta();
@@ -527,11 +529,21 @@ const ADMIN_VIEW_PERMS = ["view_overview", "users_manage", "settings_manage", "p
 const INVESTOR_PERMS = ["investors_aggregate", "investors_personal", "investors_approve"];
 const PAGE_PERMS = { review: ["review_decide"], alerts: ["alerts_business", "alerts_technical"], admin: ADMIN_VIEW_PERMS, investors: INVESTOR_PERMS, strategy: ["strategy_view"] };
 async function loadPermissions() {
-  try { const response = await fetch("/api/auth/me", { credentials: "same-origin" }); const body = response.ok ? await response.json() : {}; document.documentElement.dataset.theme = body.theme || "rasd"; state.permissions = new Set(body.permissions || []); if (state.user) state.user.role_label = body.role_label; }
+  try { const response = await fetch("/api/auth/me", { credentials: "same-origin" }); const body = response.ok ? await response.json() : {}; applyExperience(body); state.permissions = new Set(body.permissions || []); if (state.user) state.user.role_label = body.role_label; }
   catch { state.permissions = new Set(); }
 }
+// The role's experience (page palette and layout) goes on <html data-theme> and <body data-experience>; the start page and
+// the sidebar pages come from the server, which applies the same permission rules as every request.
+function applyExperience(body) {
+  const experience = body.theme || "rasd";
+  document.documentElement.dataset.theme = experience;
+  document.body.dataset.experience = experience;
+  state.experience = experience;
+  state.landing = body.landing || "";
+  state.pages = Array.isArray(body.pages) ? body.pages.map(page => page.key) : null;
+}
 async function loadCurrentUser() {
-  try { const response = await fetch("/api/auth/me", { credentials: "same-origin" }); if (response.ok) { const body = await response.json(); state.user = { ...body.user, role_label: body.role_label }; state.permissions = new Set(body.permissions || []); } } catch {}
+  try { const response = await fetch("/api/auth/me", { credentials: "same-origin" }); if (response.ok) { const body = await response.json(); state.user = { ...body.user, role_label: body.role_label }; state.permissions = new Set(body.permissions || []); applyExperience(body); } } catch {}
 }
 function hasPerm(permission) { return state.user?.role === "admin" || Boolean(state.permissions && state.permissions.has(permission)); }
 function anyPerm(list) { return list.some(hasPerm); }
@@ -1740,6 +1752,7 @@ async function initialize() {
   const initialView = new URLSearchParams(location.search).get("view");
   if (initialView === "executive") history.replaceState(null, "", `${location.pathname}?view=overview`);
   if (initialView && resolveRoute(initialView)) view(initialView, new URLSearchParams(location.search).get("tab") || undefined);
+  else if (!initialView && state.user && state.landing && state.landing !== "overview" && resolveRoute(state.landing)) view(state.landing);
   else if (!initialView) await loadDashboard();
   // Cold load of a shared link (?view=opportunities&id=<master id>): open that opportunity's detail.
   const openId = new URLSearchParams(location.search).get("id");

@@ -34,10 +34,12 @@ FIELD_NAMES = {"vision": "رؤية", "mission": "رسالة", "name": "اسم"}
 STRATEGY_EVENTS = {
     "STRATEGY_CONTENT_UPDATED", "STRATEGY_FIELD_RESTORED", "STRATEGY_MAPPING_UPDATED", "STRATEGY_APPROVAL_CHANGED",
     "SEED_STRATEGY_CONTENT", "SEED_STRATEGY_MAPPING", "SEED_STRATEGY_APPROVAL", "SEED_STRATEGY_DESCRIPTIONS",
-    "SEED_STRATEGY_CHANGE",
+    "SEED_STRATEGY_CHANGE", "STRATEGY_STRUCTURE_CHANGED", "STRATEGY_HOUSE_RESTORED", "STRATEGY_STRUCTURE_MAPPING",
+    "STRATEGY_APPROVAL_MIGRATED", "STRATEGY_NUMBERING_CHANGED", "SEED_STRATEGY_NUMBERING", "STRATEGY_HOUSE_VERSION",
 }
+HOUSE_FULL = {"alahsa": "البيت الاستراتيجي للأحساء", "ahda": "البيت الاستراتيجي لهيئة تطوير الأحساء"}
 EVENTS = STRATEGY_EVENTS | {"SEED_ROLE_FEATURES", "SEED_ROLE_GRANTS", "SEED_ROLE_THEMES", "PERMISSIONS_MATRIX_SAVED",
-                            "ROLE_THEMES_UPDATED", "USER_DISPLAY_NAME_CHANGED"}
+                            "ROLE_THEMES_UPDATED", "USER_DISPLAY_NAME_CHANGED", "ROLE_LANDING_UPDATED", "SEED_ROLE_LANDING"}
 PERMISSION_LABELS = {key: label for key, label, _group in PERMISSIONS}
 NOT_RECORDED = "غير مسجَّل"
 
@@ -119,9 +121,23 @@ def _changes_of(event, meta: dict, role_labels: dict) -> list[dict]:
         return [row(SECTION_STRATEGY, "تم تعديل ربط القطاعات بأهداف الاستراتيجية")]
     if kind == "STRATEGY_APPROVAL_CHANGED":
         approved = meta.get("approved")
+        house = HOUSE_FULL.get(meta.get("house"), "الاستراتيجية")
         if approved is None:
-            return [row(SECTION_STRATEGY, "تم تغيير حالة اعتماد الاستراتيجية")]
-        return [row(SECTION_STRATEGY, "تم اعتماد الاستراتيجية من الهيئة" if approved else "تم إلغاء اعتماد الاستراتيجية من الهيئة")]
+            return [row(SECTION_STRATEGY, f"تم تغيير حالة اعتماد {house}")]
+        if meta.get("reason") == "structure":
+            return [row(SECTION_STRATEGY, f"عاد {house} إلى حالة بانتظار اعتماد الهيئة بعد تغيير في بنيته")]
+        return [row(SECTION_STRATEGY, f"تم اعتماد {house} من الهيئة" if approved else f"تم إلغاء اعتماد {house} من الهيئة")]
+    if kind == "STRATEGY_APPROVAL_MIGRATED":
+        return [row(SECTION_STRATEGY, "تم فصل حالة الاعتماد لكل بيت على حدة، وبقيت الحالة الحالية لكلا البيتين")]
+    if kind == "STRATEGY_NUMBERING_CHANGED":
+        state = "تشغيل" if meta.get("shown") else "إيقاف"
+        return [row(SECTION_STRATEGY, f"تم {state} إظهار الترقيم في {HOUSE_FULL.get(meta.get('house'), 'البيت الاستراتيجي')}")]
+    if kind == "SEED_STRATEGY_NUMBERING":
+        return [row(SECTION_STRATEGY, "تم إنشاء إعداد إظهار الترقيم الافتراضي لكل بيت")]
+    if kind == "STRATEGY_HOUSE_VERSION":
+        if not meta.get("baseline"):
+            return []  # every other version is already listed as its own change
+        return [row(SECTION_STRATEGY, f"تم حفظ «نسخة البداية» لـ{HOUSE_FULL.get(event.entity_id, 'البيت الاستراتيجي')}")]
     if kind == "SEED_STRATEGY_CONTENT":
         return [row(SECTION_STRATEGY, "تم إنشاء محتوى الاستراتيجية الافتراضي")]
     if kind == "SEED_STRATEGY_MAPPING":
@@ -132,20 +148,36 @@ def _changes_of(event, meta: dict, role_labels: dict) -> list[dict]:
         return [row(SECTION_STRATEGY, "تمت إضافة نصوص افتراضية للأوصاف الفارغة")]
     if kind == "SEED_STRATEGY_CHANGE":
         return [row(SECTION_STRATEGY, "تم تحديث نص افتراضي سابق")]
+    # Each structural change is one plain sentence (stored with the change). Its mapping part adds no row of its own.
+    if kind in ("STRATEGY_STRUCTURE_CHANGED", "STRATEGY_HOUSE_RESTORED"):
+        return [row(SECTION_STRATEGY, _text(meta.get("sentence")) or "تم تعديل بنية البيت الاستراتيجي")]
+    if kind == "STRATEGY_STRUCTURE_MAPPING":
+        return []
     if kind == "SEED_ROLE_FEATURES":
         return [row(SECTION_PERMS, "تم تسجيل صلاحيات الاستراتيجية الافتراضية")]
     if kind == "SEED_ROLE_GRANTS":
         return [row(SECTION_PERMS, "تم منح صلاحيات الاستراتيجية للأدوار الافتراضية")]
     if kind == "SEED_ROLE_THEMES":
-        return [row(SECTION_THEMES, "تم تعيين المظهر الافتراضي لكل دور")]
+        return [row(SECTION_THEMES, "تم تعيين التجربة الافتراضية لكل دور")]
     if kind == "ROLE_THEMES_UPDATED":
         out = []
         for change in meta.get("changes") or []:
             role = role_labels.get(change.get("role")) or "دور محذوف"
             before = THEMES.get(change.get("previous"), {}).get("label", "")
             after = THEMES.get(change.get("new"), {}).get("label", "")
-            out.append(row(SECTION_THEMES, f"تم تغيير مظهر دور «{role}»", before or "—", after or "—"))
+            out.append(row(SECTION_THEMES, f"تم تغيير تجربة دور «{role}»", before or "—", after or "—"))
         return out
+    if kind == "ROLE_LANDING_UPDATED":
+        from .landing import PAGES
+        page_label = {page["key"]: page["label"] for page in PAGES}
+        out = []
+        for change in meta.get("changes") or []:
+            role = role_labels.get(change.get("role")) or "دور محذوف"
+            out.append(row(SECTION_THEMES, f"تم تغيير الصفحة الأولى بعد الدخول لدور «{role}»",
+                           page_label.get(change.get("previous"), "—"), page_label.get(change.get("new"), "—")))
+        return out
+    if kind == "SEED_ROLE_LANDING":
+        return [row(SECTION_THEMES, "تم تحديد الصفحة الأولى الافتراضية لكل دور")]
     if kind == "USER_DISPLAY_NAME_CHANGED":
         before, after = event.before_json or {}, event.after_json or {}
         return [row(SECTION_ACCOUNTS, "تم تغيير الاسم الظاهر لأحد الحسابات", _text(before.get("display_name")), _text(after.get("display_name")))]

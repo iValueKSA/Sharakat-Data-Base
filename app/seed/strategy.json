@@ -303,6 +303,6 @@
   ]
  },
  "approval": {
-  "approved": false
+  "houses": {"alahsa": false, "ahda": false}
  }
 }

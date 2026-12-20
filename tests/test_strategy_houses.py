@@ -168,24 +168,24 @@ def test_visitors_and_users_without_the_permission_get_403_with_no_data(env):
     for who in ("staff", "it"):
         response = client.get("/api/strategy", cookies=as_(people, who))
         assert response.status_code == 403 and "counts" not in response.text and "content" not in response.text
-    assert client.put("/api/strategy/approval", json={"approved": True}).status_code == 403
+    assert client.put("/api/strategy/approval", json={"approved": True, "house": "ahda"}).status_code == 403
 
 
 def test_exec_can_view_but_cannot_edit_and_general_director_cannot_edit_by_default(env):
     client, people, factory = env
     seed(factory)
     assert client.get("/api/strategy", cookies=as_(people, "exec")).status_code == 200
-    assert client.put("/api/strategy/approval", json={"approved": True}, cookies=as_(people, "exec")).status_code == 403
-    assert client.put("/api/strategy/approval", json={"approved": True}, cookies=as_(people, "gm")).status_code == 403
-    assert client.put("/api/strategy/approval", json={"approved": True}, cookies=as_(people, "admin")).status_code == 200
+    assert client.put("/api/strategy/approval", json={"approved": True, "house": "ahda"}, cookies=as_(people, "exec")).status_code == 403
+    assert client.put("/api/strategy/approval", json={"approved": True, "house": "ahda"}, cookies=as_(people, "gm")).status_code == 403
+    assert client.put("/api/strategy/approval", json={"approved": True, "house": "ahda"}, cookies=as_(people, "admin")).status_code == 200
 
 
 def test_the_approval_tick_is_stored_and_audited(env):
     client, people, factory = env
     seed(factory)
-    client.put("/api/strategy/approval", json={"approved": True}, cookies=as_(people, "admin"))
+    client.put("/api/strategy/approval", json={"approved": True, "house": "ahda"}, cookies=as_(people, "admin"))
     state = client.get("/api/strategy", cookies=as_(people, "admin")).json()
-    assert state["approved"] is True and state["can_manage"] is True
+    assert state["approved"] == {"alahsa": False, "ahda": True} and state["can_manage"] is True
     with factory() as db:
         assert db.scalar(select(AuditEvent).where(AuditEvent.event_type == "STRATEGY_APPROVAL_CHANGED")) is not None
 
@@ -269,7 +269,8 @@ def test_fresh_database_seed_gives_the_expected_state_and_a_second_run_changes_n
     client, people, factory = env
     seed(factory)
     state = client.get("/api/strategy", cookies=as_(people, "admin")).json()
-    assert state["seeded"] is True and state["approved"] is False
+    assert state["seeded"] is True and state["approved"] == {"alahsa": False, "ahda": False}
+    assert state["numbering"] == {"alahsa": False, "ahda": True}
     assert len(state["mapping"]["rows"]) == 11
     assert len(state["content"]["ahda"]["pillars"]) == 3 and len(state["content"]["ahda"]["enablers"]) == 3
     assert [i["id"] for i in state["content"]["alahsa"]["pillars"]] == ["tourism", "agriculture", "culture", "oasis-city"]
@@ -664,7 +665,7 @@ def test_mapped_zero_count_says_so_without_bar_or_link_and_unmapped_keeps_its_te
     js = _strategy_js()
     assert 'const ST_EMPTY_TEXT = "لا توجد فرص مطروحة حالياً";' in js
     assert "if (mapped && spec.count > 0) {" in js and "else if (mapped) {" in js
-    assert "shaft.append(stEl(\"p\", \"st-unmapped\", ST_EMPTY_TEXT));" in js
+    assert "metric.append(stEl(\"p\", \"st-unmapped\", ST_EMPTY_TEXT));" in js
     assert '"لا ترتبط بقطاعات الفرص حالياً"' in js
     assert "if (!count) return stEl(\"p\", \"st-chip st-chip-empty\", ST_EMPTY_TEXT);" in js
 
@@ -739,11 +740,13 @@ def test_theme_css_changes_chrome_only_and_app_applies_the_theme():
     css = (ROOT / "app/static/ui-theme.css").read_text(encoding="utf-8")
     blocks = re.findall(r'html\[data-theme="(\w+)"\] \{([^}]*)\}', css)
     assert {name for name, _ in blocks} == {"luxury", "command", "analysis", "tech"}
-    allowed = {"--ui-bg", "--ui-bg-rgb", "--ui-sidebar", "--ui-card", "--ui-raised", "--ui-text", "--ui-muted", "--ui-dim"}
+    # Experiences change the page palette, the card look and a few layout settings. Data and status colours never appear here.
+    allowed = {"--ui-bg", "--ui-bg-rgb", "--ui-sidebar", "--ui-card", "--ui-raised", "--ui-text", "--ui-muted", "--ui-dim",
+               "--ui-accent", "--radius-card", "--ui-card-border", "--ui-status-amber", "--sidebar-width"}
     for _name, body in blocks:
         assert {prop for prop in re.findall(r"(--[a-z-]+):", body)} <= allowed
     app_js = (ROOT / "app/static/app.js").read_text(encoding="utf-8")
-    assert 'document.documentElement.dataset.theme = body.theme || "rasd";' in app_js
+    assert "document.documentElement.dataset.theme = experience;" in app_js and "document.body.dataset.experience = experience;" in app_js
     index = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
     assert 'id="roleThemeCards"' in index and 'id="roleThemesSave"' in index and "role-themes.js" in index
 
@@ -998,7 +1001,7 @@ def test_theme_and_permission_changes_are_plain_rows(env):
     assert client.put("/api/admin/permissions", json={"base_version": matrix["version"], "roles": roles}, cookies=as_(people, "admin")).status_code == 200
     rows = _export_rows(_sheet(_export(client, people)))
     texts = [row[4] for row in rows]
-    assert any(text.startswith("تم تغيير مظهر دور «") and row[5] == "تقني" and row[6] == "قيادة" for text, row in zip(texts, rows))
+    assert any(text.startswith("تم تغيير تجربة دور «") and row[5] == "تقني" and row[6] == "قيادة" for text, row in zip(texts, rows))
     assert any(text.startswith("تم منح صلاحية «") and "لدور «" in text for text in texts), texts
     assert any(row[3] == "مظهر الأدوار" for row in rows) and any(row[3] == "الصلاحيات" for row in rows)
 
@@ -1060,7 +1063,7 @@ def test_strategy_box_title_is_rightmost_and_content_is_centred():
     css = (ROOT / "app/static/ui-theme.css").read_text(encoding="utf-8")
     assert re.search(r"\.st-box-head \{[^}]*justify-content: flex-start", css)
     assert re.search(r"\.st-box-text \{[^}]*text-align: center", css)
-    assert re.search(r"\.st-pills \{[^}]*justify-content: center", css)
+    assert re.search(r"\.st-pills \{[^}]*display: grid", css)
 
 
 # ---- follow-up: the export's role column is the role at the time of the change; staff display names
@@ -1132,3 +1135,86 @@ def test_staff_rows_have_a_rename_control_and_the_dialog_saves_with_the_plain_la
     assert 'data-rename-user="${user.id}"' in js and "تعديل الاسم" in js
     assert 'confirmText: "حفظ"' in js and 'label: "الاسم الظاهر"' in js
     assert "/api/admin/users/${id}/display-name" in js
+
+
+# ---- strategy page polish: mission, values grid, per-house editor, aligned pillar columns, heading band
+
+def _css_rule(css, selector):
+    match = re.search(re.escape(selector) + r"\s*\{([^}]*)\}", css)
+    assert match, selector
+    return match.group(1)
+
+
+def test_mission_text_is_larger_centred_and_limited_in_line_length():
+    css = (ROOT / "app/static/ui-theme.css").read_text(encoding="utf-8")
+    body = _css_rule(css, ".st-mission .st-box-text")
+    assert "font-size: var(--fs-mission)" in body and "line-height: 1.8" in body and "color: #F8FAFC" in body
+    assert re.search(r"--fs-mission:\s*20px", css) and "font-size: 20px" not in body
+    assert "text-align: center" in body and "max-width: 70ch" in body and "margin-inline: auto" in body
+    mobile = re.search(r"@media \(max-width: 767px\) \{(.*?)\n\}", css, re.S)
+    assert mobile and ":root { --fs-mission: 18px; }" in mobile.group(1)
+    head = _css_rule(css, ".st-box-head")
+    assert "justify-content: flex-start" in head, "title and icon stay at the right (RTL start)"
+
+
+def test_values_fill_the_box_as_equal_cells_with_one_cell_per_value():
+    css = (ROOT / "app/static/ui-theme.css").read_text(encoding="utf-8")
+    grid = _css_rule(css, ".st-pills")
+    assert "display: grid" in grid and "grid-template-columns: repeat(var(--n), minmax(0, 1fr))" in grid and "gap: 12px" in grid
+    pill = _css_rule(css, ".st-pill")
+    assert "min-height: 48px" in pill and "font-size: var(--fs-pill)" in pill and "text-align: center" in pill and "place-items: center" in pill
+    assert re.search(r"--fs-pill:\s*17px", css)
+    mobile = re.search(r"@media \(max-width: 767px\) \{(.*?)\n\}", css, re.S).group(1)
+    assert ".st-pills { grid-template-columns: repeat(2, minmax(0, 1fr)); }" in mobile
+    js = (ROOT / "app/static/strategy-houses.js").read_text(encoding="utf-8")
+    assert 'list.style.setProperty("--n", String(values.length));' in js
+
+
+def test_editor_builds_only_the_active_house_fields_and_mapping_column():
+    js = (ROOT / "app/static/strategy-houses.js").read_text(encoding="utf-8")
+    build = js[js.index("function stBuildContentForm(content, house)"):js.index("// Writes the form values back")]
+    assert "stHouseFieldset(house, content[house])" in build and "content.ahda" not in build and "content.alahsa" not in build
+    rows = js[js.index("function stEditorRows(state, house)"):js.index("let stCurrentContent")]
+    assert 'const field = house === "ahda" ? "ahda_objective" : "alahsa_item";' in rows
+    assert "row[field]" in rows and "ركيزة الأحساء" in rows and "هدف البيت الاستراتيجي" in rows
+    assert "المعرّف" not in rows, "no internal ids in the editor"
+    assert 'ahda_objective: stEditorHouse === "ahda" ? (select.value || null) : (row.ahda_objective || null)' in js
+    loader = js[js.index("async function loadStrategyPage()"):js.index("// A house tab clicked while the drawer is open")]
+    assert "stEditorHouse = active;" in loader
+    assert "تحرير البيت الاستراتيجي للأحساء" in loader and "تحرير البيت الاستراتيجي لهيئة تطوير الأحساء" in loader
+    assert "stBuildContentForm(state.content, active)" in loader and "stEditorRows(state, active)" in loader
+
+
+def test_drawer_closes_on_tab_switch_and_asks_first_when_there_are_unsaved_changes():
+    js = (ROOT / "app/static/strategy-houses.js").read_text(encoding="utf-8")
+    guard = js[js.index("// A house tab clicked while the drawer is open"):js.index("// Tabs: arrow keys")]
+    assert '.st-tabs [data-tab-link]' in guard and "}, true);" in guard, "runs before the page's own tab handler"
+    assert "if (!editor || !editor.open) return;" in guard
+    assert "stDirty && !await appConfirm(" in guard and "لديك تغييرات في المحرر لم تُحفظ" in guard
+    assert "editor.open = false;" in guard and 'view("strategy", tab.dataset.tabName);' in guard
+    assert 'addEventListener("input", event => { if (!event.target.closest("[data-nodirty]")) stDirty = true; })' in js
+
+
+def test_pillar_columns_share_six_aligned_rows_with_a_fallback():
+    css = (ROOT / "app/static/ui-theme.css").read_text(encoding="utf-8")
+    assert "@supports (grid-template-rows: subgrid)" in css
+    assert ".st-columns { grid-template-rows: auto auto auto 1fr auto auto; }" in css
+    assert ".st-col { grid-row: 1 / span 6; grid-template-rows: subgrid; }" in css
+    fallback = css[css.index("@supports not (grid-template-rows: subgrid)"):]
+    assert ".st-col-head { min-height: 104px; }" in fallback and ".st-metric { min-height: 176px; }" in fallback
+    js = (ROOT / "app/static/strategy-houses.js").read_text(encoding="utf-8")
+    column = js[js.index("function stColumn(spec)"):js.index("// Enabler block in the foundation band")]
+    assert "col.append(cap, head, metric, body, sectors, base);" in column, "capital, head, metric, body, sectors, base: six rows"
+    assert 'stEl("div", "st-metric")' in column and "ST_EMPTY_TEXT" in column
+    assert 'stEl("ul", "st-sector-list")' in column and "st-sector-chip" in column
+
+
+def test_house_heading_has_its_own_band_above_the_roof_and_the_roof_does_not_clip():
+    js = (ROOT / "app/static/strategy-houses.js").read_text(encoding="utf-8")
+    house = js[js.index("function stHouse("):js.index("// Editor (strategy_manage)")]
+    band = house.index("headBand.append(title, badge);")
+    assert band < house.index("article.append(headBand);") < house.index("article.append(roof);")
+    assert "roof.append(roofBody)" in house and "headBand" not in house[house.index("const roof = stEl"):house.index("article.append(roof);")]
+    css = (ROOT / "app/static/ui-theme.css").read_text(encoding="utf-8")
+    assert "overflow" not in _css_rule(css, ".st-roof")
+    assert "padding-block: 4px" in _css_rule(css, ".st-house-name")

@@ -1,27 +1,44 @@
 {
- "version": 1,
- "permissions": [
-  {
-   "key": "strategy_view",
-   "default_roles": [
-    "exec-vp",
-    "general-director"
-   ]
-  },
-  {
-   "key": "strategy_manage",
-   "default_roles": []
+  "version": 1,
+  "permissions": [
+    {
+      "key": "strategy_view",
+      "default_roles": [
+        "exec-vp",
+        "general-director"
+      ]
+    },
+    {
+      "key": "strategy_manage",
+      "default_roles": []
+    }
+  ],
+  "role_themes": {
+    "defaults": {
+      "admin": "rasd",
+      "exec-vp": "luxury",
+      "general-director": "command",
+      "analyst": "analysis",
+      "it": "tech",
+      "viewer": "rasd",
+      "general-staff": "analysis"
+    },
+    "landing": {
+      "exec-vp": {
+        "page": "strategy"
+      },
+      "general-director": {
+        "page": "review"
+      },
+      "general-staff": {
+        "page": "opportunities"
+      },
+      "analyst": {
+        "page": "opportunities"
+      },
+      "it": {
+        "page": "sources"
+      }
+    }
   }
- ],
- "role_themes": {
-  "defaults": {
-   "admin": "rasd",
-   "exec-vp": "luxury",
-   "general-director": "command",
-   "analyst": "analysis",
-   "it": "tech",
-   "viewer": "rasd",
-   "general-staff": "analysis"
-  }
- }
 }
