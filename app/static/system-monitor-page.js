@@ -1,5 +1,6 @@
 // «مراقبة النظام» (system_monitor_view). Everything comes from /api/system-monitor, which the server gates.
 // Text is written with textContent only. Nothing here shows a secret, a path or an address.
+// Every label and value is its own element inside a row (see pair()). No text node joins a label to its value.
 (function () {
   const REFRESH_MS = 60000;
   const STATE_TONE = { "يعمل": "success", "متوقف": "danger", "محجوب": "warning", "بانتظار المراجعة": "warning" };
@@ -18,23 +19,28 @@
     return node;
   }
 
+  // One label/value row. The label sits on the right (label colour), the value on the left (value colour),
+  // with a gap between them. Technical values use the monospace face and dir="ltr".
+  function pair(label, value, options) {
+    const opts = options || {};
+    const row = el(opts.tag || "div", "sys-pair" + (opts.cls ? " " + opts.cls : ""));
+    row.append(el("span", "sys-pair-label", label));
+    row.append(opts.ltr ? ltr("b", "sys-pair-value sys-mono", value) : el("b", "sys-pair-value", value));
+    return row;
+  }
+
   function strip(data) {
     const box = el("section", "sys-strip sys-strip-" + data.strip.tone);
     box.setAttribute("role", "status");
     box.append(el("h2", "sys-strip-text", data.strip.text));
-    box.append(el("p", "sys-strip-sub", "آخر فحص: " + data.checked_at));
+    box.append(pair("آخر فحص", data.checked_at, { cls: "sys-pair-strip" }));
     return box;
   }
 
   function card(title, rows) {
     const box = el("article", "sys-card");
     box.append(el("h3", "sys-card-title", title));
-    rows.forEach(([label, value, isLtr]) => {
-      const line = el("div", "sys-card-row");
-      line.append(el("span", "sys-card-label", label));
-      line.append(isLtr ? ltr("b", "sys-card-value sys-mono", value) : el("b", "sys-card-value", value));
-      box.append(line);
-    });
+    rows.forEach(([label, value, isLtr]) => box.append(pair(label, value, { ltr: isLtr })));
     return box;
   }
 
@@ -59,8 +65,13 @@
     ]);
     const list = el("ul", "sys-task-list");
     (tasks.items || []).forEach(item => {
+      // «<task name> — الموعد القادم: <time>». The dash is decoration only and is hidden from screen readers.
       const row = el("li", "sys-task-row");
-      row.append(el("span", "sys-task-label", item.label), el("span", "sys-task-next", "الموعد القادم: " + item.next_run));
+      const dash = el("span", "sys-task-sep", "—");
+      dash.setAttribute("aria-hidden", "true");
+      const next = el("span", "sys-task-next");
+      next.append(el("span", "sys-task-next-label", "الموعد القادم:"), el("span", "sys-task-next-value", item.next_run));
+      row.append(el("span", "sys-task-name", item.label), dash, next);
       list.append(row);
     });
     if (list.children.length) taskCard.append(list);
@@ -68,19 +79,24 @@
     return grid;
   }
 
+  function sourceRow(row) {
+    const item = el("li", "sys-source-row");
+    const head = el("div", "sys-source-head");
+    const dot = el("span", "sys-dot sys-dot-" + (STATE_TONE[row.state] || "success"));
+    dot.setAttribute("aria-hidden", "true");
+    head.append(dot, el("span", "sys-source-name", row.name));
+    item.append(head);
+    item.append(pair("الحالة", row.state + (row.note ? " · " + row.note : "")));
+    item.append(pair(row.success_label, row.success_value));
+    item.append(pair("آخر تشغيل", row.last_run));
+    return item;
+  }
+
   function sources(data) {
     const box = el("section", "sys-box");
     box.append(el("h2", "sys-box-title", "حالة المصادر · آخر 30 يوماً"));
     const list = el("ul", "sys-list");
-    data.sources.forEach(row => {
-      const item = el("li", "sys-source-row");
-      const dot = el("span", "sys-dot sys-dot-" + (STATE_TONE[row.state] || "success"));
-      dot.setAttribute("aria-hidden", "true");
-      item.append(dot, el("span", "sys-source-name", row.name));
-      const state = el("span", "sys-source-state", row.state + (row.note ? " · " + row.note : ""));
-      item.append(state, el("span", "sys-source-count", row.success_text), el("span", "sys-source-last", "آخر تشغيل: " + row.last_run));
-      list.append(item);
-    });
+    data.sources.forEach(row => list.append(sourceRow(row)));
     if (!data.sources.length) list.append(el("li", "sys-empty", "لا توجد مصادر مفعّلة"));
     box.append(list);
     return box;
@@ -107,11 +123,7 @@
     if (!data.security.length) box.append(el("p", "sys-empty", "لا توجد أحداث أمان مسجلة"));
     else {
       const list = el("ul", "sys-list");
-      data.security.forEach(row => {
-        const item = el("li", "sys-security-row");
-        item.append(el("span", "sys-security-time", row.at), el("span", "sys-security-text", row.text));
-        list.append(item);
-      });
+      data.security.forEach(row => list.append(pair(row.at, row.text, { tag: "li", cls: "sys-pair-event" })));
       box.append(list);
     }
     if (canExport) {

@@ -66,7 +66,9 @@
       dot.setAttribute("aria-hidden", "true");
       const link = el("a", "ops-oldest-link", row.title);
       link.href = row.href;
-      item.append(dot, el("span", "ops-oldest-type", row.type), link, el("span", "ops-oldest-age", row.age_text));
+      const sep = el("span", "ops-oldest-sep", "·");
+      sep.setAttribute("aria-hidden", "true");
+      item.append(dot, el("span", "ops-oldest-type", row.type), link, sep, el("span", "ops-oldest-age", row.age_text));
       list.append(item);
     });
     box.append(list);

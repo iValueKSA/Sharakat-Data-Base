@@ -5,7 +5,7 @@ numbers equal the page; NO staff names or per-person numbers on the page or in t
 the counted-noun helper; one outlined CTA; plain Arabic, no ids. Fresh SQLite database per test; no runtime AI."""
 import json
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -14,12 +14,19 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app import briefing, landing, main, operations, operations_pdf, security, strategy
+from app import availability, briefing, landing, main, operations, operations_pdf, security, strategy
 from app.models import (AuditEvent, Base, DuplicateCandidate, InvestorAccount, LocationReview, Opportunity,
                         OpportunityConflict, QualificationReview, SystemSetting, User)
 from scripts import seed_role_features
 
 NOW = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)  # Sunday 20 Dec 2026, 12:00 in Riyadh
+
+class _FrozenDatetime(datetime):
+    """The page reads the clock at request time. Freeze it at NOW so these tests do not depend on the real day."""
+    @classmethod
+    def now(cls, tz=None):
+        return NOW.astimezone(tz) if tz else NOW.replace(tzinfo=None)
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -43,6 +50,9 @@ def env(monkeypatch):
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(main, "SessionLocal", factory)
+    monkeypatch.setattr(main, "datetime", _FrozenDatetime)  # the page endpoints read the clock in app/main.py
+    monkeypatch.setattr(availability, "local_today", lambda now=None: date(2026, 12, 20))  # "available" uses the Riyadh day
+    monkeypatch.setattr(main, "local_today", lambda now=None: date(2026, 12, 20))
     monkeypatch.setattr(security, "SessionLocal", factory)
     people = {}
     with factory() as db:

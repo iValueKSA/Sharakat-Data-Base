@@ -111,6 +111,14 @@ def success_line(successes: int, total: int) -> str:
     return f"نسبة النجاح {percent}% ({successes} من {total})"
 
 
+def success_value(successes: int, total: int) -> str:
+    """The value half of the success row: «89% (31 من 35)», or the plain sentence when nothing was tried."""
+    if total <= 0:
+        return f"لا توجد محاولات خلال {SOURCES_WINDOW_DAYS} يوماً"
+    percent = int(successes * 100 / total + 0.5)
+    return f"{percent}% ({successes} من {total})"
+
+
 TASK_LABELS = {
     "enqueue-due-sources-every-minute": "مزامنة المصادر المستحقة",
     "recover-stale-jobs-every-five-minutes": "استعادة المهام العالقة",
@@ -265,6 +273,8 @@ def _sources(db, now: datetime) -> list[dict]:
             note = BLOCKED_NOTE.get(source.source_key, FALLBACK_BLOCKED_NOTE)
         rows.append({"key": source.source_key, "name": source.source_name_ar, "state": state, "note": note,
                      "success_text": success_line(len(successes), len(terminal)),
+                     "success_label": "نسبة النجاح",
+                     "success_value": success_value(len(successes), len(terminal)),
                      "last_run": saudi_text(latest.started_at if latest else None),
                      "successes": len(successes), "total": len(terminal),
                      "late": is_late(last_success, source.polling_frequency_minutes, now)})

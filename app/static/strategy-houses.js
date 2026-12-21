@@ -185,8 +185,13 @@ function stEnabler(spec) {
 }
 function stRemainderLine(label, count, sectorIds, names) {
   const line = stEl("p", "st-rem");
-  line.append(stEl("b", "", `${label}: ${voInt(count)}`));
-  if (sectorIds.length) line.append(stEl("span", "", ` · ${stNames(sectorIds, names)}`));
+  // Label on the right, count on the left, each in its own element. The sector names follow after a separator.
+  line.append(stEl("span", "st-rem-label", label), stEl("b", "st-rem-value", voInt(count)));
+  if (sectorIds.length) {
+    const sep = stEl("span", "st-rem-sep", "·");
+    sep.setAttribute("aria-hidden", "true");
+    line.append(sep, stEl("span", "st-rem-sectors", stNames(sectorIds, names)));
+  }
   return line;
 }
 function stHouse(key, house, counts, mapping, names, approved) {

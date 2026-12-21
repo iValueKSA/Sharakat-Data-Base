@@ -3,7 +3,7 @@ strategy counts, the greeting by Saudi time, each decision rule at its boundary,
 the empty sentence, the start-page change rule, no annual targets, plain Arabic copy, and the colour rules.
 Fresh SQLite database per test; deterministic code only; no runtime AI."""
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -12,11 +12,18 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app import briefing, landing, main, permissions, security, strategy
+from app import availability, briefing, landing, main, permissions, security, strategy
 from app.models import Base, DuplicateCandidate, Opportunity, OpportunityConflict, SystemSetting, User
 from scripts import seed_role_features
 
 NOW = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)
+
+class _FrozenDatetime(datetime):
+    """The page reads the clock at request time. Freeze it at NOW so these tests do not depend on the real day."""
+    @classmethod
+    def now(cls, tz=None):
+        return NOW.astimezone(tz) if tz else NOW.replace(tzinfo=None)
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -35,6 +42,9 @@ def env(monkeypatch):
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(main, "SessionLocal", factory)
+    monkeypatch.setattr(main, "datetime", _FrozenDatetime)  # the page endpoints read the clock in app/main.py
+    monkeypatch.setattr(availability, "local_today", lambda now=None: date(2026, 12, 20))  # "available" uses the Riyadh day
+    monkeypatch.setattr(main, "local_today", lambda now=None: date(2026, 12, 20))
     monkeypatch.setattr(security, "SessionLocal", factory)
     people = {}
     with factory() as db:
