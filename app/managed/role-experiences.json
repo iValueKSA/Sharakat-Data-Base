@@ -1,0 +1,13 @@
+{
+  "setting": "ui.role_themes",
+  "value": {
+    "roles": {
+      "admin": "rasd",
+      "analyst": "analysis",
+      "exec-vp": "luxury",
+      "general-director": "command",
+      "it": "tech",
+      "viewer": "rasd"
+    }
+  }
+}

@@ -52,6 +52,10 @@ def _start_default_mode(tmp_path, monkeypatch, auto_migrate):
     monkeypatch.setattr(procs, "run", lambda args, **k: ran.append([str(a) for a in args]))
     monkeypatch.setattr(migrate, "run_migration",
                         lambda *a, **k: migrations.append(a) or {"status": "migrated", "backup_path": "b.dump"})
+    from sharakat_runtime import auto_migrate
+    # Published start: the backup-gated migration at start (sharakat_runtime/auto_migrate.py), recorded here.
+    monkeypatch.setattr(auto_migrate, "run_published",
+                        lambda *a, **k: migrations.append("published-start") or {"status": "migrated", "backup_path": "b.dump"})
     sup = supervisor.Supervisor(settings.layout)
     sup.settings = settings
     monkeypatch.setattr(sup, "_spawn", lambda child: spawned.append(child.name))
@@ -63,12 +67,13 @@ def _start_default_mode(tmp_path, monkeypatch, auto_migrate):
 
 
 @pytest.mark.parametrize("value", [None, "false", "0", ""])
-def test_startup_without_explicit_auto_migrate_never_calls_alembic(tmp_path, monkeypatch, value):
+def test_published_start_runs_the_backup_gated_migration_before_serving(tmp_path, monkeypatch, value):
+    """2026-12-21: a published start migrates by itself (backup first). AUTO_MIGRATE no longer decides this."""
     ran, migrations, spawned, state, _ = _start_default_mode(tmp_path, monkeypatch, value)
     assert spawned == ["api", "worker", "scheduler"]
-    assert migrations == []
+    assert migrations == ["published-start"]
     assert not any("alembic" in " ".join(args) for args in ran)
-    assert state["components"]["migrations"].startswith("skipped")
+    assert state["components"]["migrations"].startswith("migrated")
 
 
 def test_explicit_auto_migrate_true_warns_and_uses_the_backup_gated_path(tmp_path, monkeypatch):

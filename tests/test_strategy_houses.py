@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+
+from tests.managed_defaults import apply_all_defaults, seed_for_tests
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
@@ -55,7 +57,7 @@ def as_(people, key):
 
 def seed(factory):
     with factory() as db:
-        report = seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
+        report = seed_for_tests(factory, actor_id=None)
     return report
 
 
@@ -79,7 +81,7 @@ def test_apply_is_idempotent_and_a_second_run_changes_nothing(env):
     _client, _people, factory = env
     seed(factory)
     before = settings_snapshot(factory)
-    again = seed_role_features.run(apply=True, session_factory=factory)
+    again = seed_for_tests(factory)
     assert settings_snapshot(factory) == before
     assert again.get("written") == [] and again.get("grants") == []
 
@@ -358,17 +360,17 @@ def test_reproducibility_on_a_fresh_temporary_database_via_alembic(tmp_path, mon
         cookie = security.new_session(db, db.scalar(select(User).where(User.email == "admin@example.test")))
         db.commit()
     client = TestClient(main.app)
-    seed_role_features.run(apply=True, session_factory=factory)
+    seed_for_tests(factory)
     state = client.get("/api/strategy", cookies={security.SESSION_COOKIE: cookie}).json()
     assert state["seeded"] is True and len(state["mapping"]["rows"]) == 11
     assert state["counts"]["ahda"]["sum"] == state["counts"]["available_total"] == 0
     before = settings_snapshot(factory)
-    seed_role_features.run(apply=True, session_factory=factory)
+    seed_for_tests(factory)
     assert settings_snapshot(factory) == before
     content = state["content"]
     content["alahsa"]["vision"] = "تعديل المشرف على الرؤية"
     assert client.put("/api/strategy/content", json={"content": content}, cookies={security.SESSION_COOKIE: cookie}).status_code == 200
-    seed_role_features.run(apply=True, session_factory=factory)
+    seed_for_tests(factory)
     assert client.get("/api/strategy", cookies={security.SESSION_COOKIE: cookie}).json()["content"]["alahsa"]["vision"] == "تعديل المشرف على الرؤية"
     engine.dispose()
 
@@ -434,14 +436,14 @@ def test_seed_fills_only_empty_alahsa_descriptions_and_never_refills_an_admin_ed
         assert plan["strategy.content:alahsa.enablers.0.description"]["action"] == "skip"
         assert plan["strategy.content:alahsa.enablers.1.description"]["action"] == "skip"
         assert not any(".objectives." in target for target in plan)
-    report = seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
+    report = seed_for_tests(factory, actor_id=None)
     assert not report.get("refused")
     with factory() as db:
         after = strategy.read_envelope(db, strategy.CONTENT_KEY)["data"]["alahsa"]
     assert after["pillars"][0]["description"] == strategy.load_seed("strategy.json")["content"]["alahsa"]["pillars"][0]["description"]
     assert after["enablers"][0]["description"] == "نص قديم"
     assert after["enablers"][1]["description"] == ""
-    again = seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
+    again = seed_for_tests(factory, actor_id=None)
     assert all(item["action"] != "fill" for item in again["plan"] if item["target"].startswith("strategy.content:"))
 
 
@@ -454,7 +456,7 @@ def test_an_admin_save_is_recorded_so_the_seed_keeps_it(env):
     with factory() as db:
         edits = strategy.read_envelope(db, strategy.EDITS_KEY)["data"]["paths"]
     assert "alahsa.pillars.0.description" in edits
-    seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
+    seed_for_tests(factory, actor_id=None)
     state = client.get("/api/strategy", cookies=as_(people, "admin")).json()
     assert state["content"]["alahsa"]["pillars"][0]["description"] == "وصف يكتبه المشرف"
 
@@ -605,10 +607,10 @@ def test_seed_change_replaces_the_old_text_only_on_an_exact_match(env):
     _set_business_description(factory, OLD_BUSINESS)
     plan = {i["change_id"]: i for i in strategy.seed_change_plan(factory().__enter__()) if "change_id" in i}
     assert plan["alahsa-business-description-2026-12-19"]["action"] == "change"
-    report = seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
+    report = seed_for_tests(factory, actor_id=None)
     assert not report.get("refused")
     assert _business_description(factory) == new
-    seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
+    seed_for_tests(factory, actor_id=None)
     assert _business_description(factory) == new  # second run changes nothing
 
 
@@ -621,7 +623,7 @@ def test_seed_change_leaves_every_other_text_alone_and_reports_it(env, current, 
     _client, _people, factory = env
     seed(factory)
     _set_business_description(factory, current, edited=edited)
-    seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
+    seed_for_tests(factory, actor_id=None)
     assert _business_description(factory) == current
     with factory() as db:
         plan = [i for i in strategy.seed_change_plan(db) if i.get("change_id") == "alahsa-business-description-2026-12-19"]
@@ -638,7 +640,7 @@ def test_stored_real_estate_label_is_replaced_by_the_canonical_label_through_the
                 row["sector_label"] = "عقاري"
         strategy.write_envelope(db, strategy.MAPPING_KEY, mapping, actor_id=None, event="TEST_SETUP", now=NOW)
         db.commit()
-    seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
+    seed_for_tests(factory, actor_id=None)
     with factory() as db:
         rows = strategy.read_envelope(db, strategy.MAPPING_KEY)["data"]["rows"]
     assert next(r for r in rows if r["sector_id"] == "sector:real_estate")["sector_label"] == "العقارات والإنشاءات"
@@ -712,7 +714,7 @@ def test_theme_defaults_seed_only_roles_without_a_stored_choice_and_an_admin_cho
     assert client.get("/api/auth/me", cookies=as_(people, "staff")).json()["theme"] == "analysis"
     saved = client.put("/api/admin/role-themes", json={"roles": {"analyst": "tech"}}, cookies=as_(people, "admin"))
     assert saved.status_code == 200
-    seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
+    seed_for_tests(factory, actor_id=None)
     with factory() as db:
         assert themes.role_theme_map(db)["analyst"] == "tech"
     assert client.get("/api/auth/me", cookies=as_(people, "staff")).json()["theme"] == "tech"
@@ -814,7 +816,7 @@ def test_seed_plan_reports_each_enabler_once_and_names_the_old_seed_change(env):
         from app import permissions
         plan = strategy.seed_plan(db, permissions.load_matrix)
     rows = [item for item in plan["items"] if item["target"].endswith("enablers.0.description")]
-    assert len(rows) == 1 and rows[0]["action"] == "change", rows
+    assert len(rows) == 1 and rows[0]["action"] == "skip" and "managed" in rows[0]["reason"], rows  # managed: the seed does not write it
 
 
 # ---- restore one edited field, and the audit origin tag (editor / script / seed)
@@ -889,7 +891,7 @@ def test_audit_tags_editor_script_and_seed_origins(env):
     assert _events(factory, "STRATEGY_CONTENT_UPDATED")[-1].request_metadata["client"] == "script"
     # seed: the seed command's writes
     with factory() as db:
-        strategy.seed_apply(db, actor_id=None)
+        apply_all_defaults(db, actor_id=None)
         db.commit()
     seed_events = [e for e in _events(factory, "SEED_STRATEGY_CHANGE")] + _events(factory, "SEED_ROLE_GRANTS")
     assert seed_events, "the seed writes audited events" 

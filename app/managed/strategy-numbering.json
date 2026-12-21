@@ -1,0 +1,9 @@
+{
+  "setting": "strategy.numbering",
+  "value": {
+    "houses": {
+      "ahda": true,
+      "alahsa": false
+    }
+  }
+}

@@ -109,8 +109,8 @@ def count_old_decisions(db, cutoff: datetime) -> int:
 
 def collect_facts(db, conditions: list, now: datetime) -> dict:
     """Every number the page needs. `conditions` is the overview's definition of an available opportunity."""
-    content_row = S.read_envelope(db, S.CONTENT_KEY)
-    mapping_row = S.read_envelope(db, S.MAPPING_KEY)
+    content_row = S.envelope_or_file(db, S.CONTENT_KEY)
+    mapping_row = S.envelope_or_file(db, S.MAPPING_KEY)
     if content_row is None or mapping_row is None:
         return {"seeded": False}
     content = S.normalize_content(content_row["data"])
@@ -221,8 +221,7 @@ def build(db, conditions: list, now: datetime | None = None) -> dict:
     facts = collect_facts(db, conditions, now)
     local = saudi_now(now)
     if not facts["seeded"]:
-        return {"seeded": False, "header": header_line(local), "title": title_line(local),
-                "message": "غير متاح بعد: لم تُزرع بيانات البيتين الاستراتيجيين بعد."}
+        return _partial(db, conditions, now, local)
     figures = pillar_figures(facts)
     total = facts["counts"]["available_total"]
     alahsa_top = max(figures["alahsa"], key=lambda p: p["count"], default=None)
@@ -240,5 +239,37 @@ def build(db, conditions: list, now: datetime | None = None) -> dict:
     )
     return {"seeded": True, "header": header_line(local), "title": title_line(local),
             "kpis": kpis(facts), "points": points, "empty_text": EMPTY_POINTS_TEXT if not points else "",
+            "detail_note": DETAIL_NOTE, "strategy_href": _href("view=strategy&tab=alahsa"),
+            "strategy_text": "الاستراتيجية: البيتان الاستراتيجيان وعدد الفرص في كل ركيزة"}
+
+
+STRATEGY_PENDING_TEXT = "تظهر مؤشرات الاستراتيجية بعد تجهيز بيانات البيتين"
+
+
+def _partial(db, conditions: list, now: datetime, local: datetime) -> dict:
+    """Strategy data genuinely missing: the available total, R2 and R4 still show (they need no strategy data)."""
+    today = local.date()
+    horizon = today + timedelta(days=CLOSING_WINDOW_DAYS)
+    total = db.execute(select(func.count()).select_from(Opportunity).where(*conditions)).scalar() or 0
+    closing = 0
+    for (raw,) in db.execute(select(Opportunity.submission_deadline).where(*conditions)).all():
+        day = deadline_day(raw)
+        if day is not None and today <= day <= horizon:
+            closing += 1
+    cutoff = (now if now.tzinfo else now.replace(tzinfo=timezone.utc)) - timedelta(days=DECISION_AGE_DAYS)
+    points = decision_points(ahda_zero=[], alahsa_zero=[], decision_old=count_old_decisions(db, cutoff),
+                             top_pillar=None, top_share_pct=0.0, closing_14=closing,
+                             closing_href=_href("view=opportunities&tab=list",
+                                                f"deadline_after={today.isoformat()}&deadline_before={horizon.isoformat()}"))
+    kpis = [
+        {"label": "الفرص الاستثمارية المتاحة", "number": "—" if total == 0 else str(total),
+         "sentence": "رصيد الأحساء الحالي من الفرص المطروحة عبر جميع المصادر", "href": _href("view=opportunities&tab=list")},
+        {"label": "التوافق مع استراتيجية الهيئة", "number": "—", "sentence": STRATEGY_PENDING_TEXT,
+         "href": _href("view=strategy&tab=ahda")},
+        {"label": "تركّز الفرص", "number": "—", "sentence": STRATEGY_PENDING_TEXT,
+         "href": _href("view=opportunities&tab=list")},
+    ]
+    return {"seeded": True, "partial": True, "header": header_line(local), "title": title_line(local),
+            "kpis": kpis, "points": points, "empty_text": EMPTY_POINTS_TEXT if not points else "",
             "detail_note": DETAIL_NOTE, "strategy_href": _href("view=strategy&tab=alahsa"),
             "strategy_text": "الاستراتيجية: البيتان الاستراتيجيان وعدد الفرص في كل ركيزة"}

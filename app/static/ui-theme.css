@@ -1509,3 +1509,12 @@ html[data-theme="tech"] .admin-metric, html[data-theme="tech"] .schedule-row, ht
 .sys-task-next-label { color: #AEB7C8; }
 .sys-task-next-value { color: #F8FAFC; }
 @media (max-width: 1000px) { .sys-cards, .sys-grid { grid-template-columns: 1fr; } }
+
+/* Published copy: managed settings are read only (one plain line, see managed-readonly.js). */
+.managed-note{margin:0 0 12px;padding:8px 12px;border:1px solid rgba(143,208,212,0.4);border-radius:6px;color:#C5CDDB;font-size:var(--fs-body);line-height:1.7;background:rgba(143,208,212,0.08)}
+
+/* Published copy: controls that edit managed settings are hidden (app/static/managed-readonly.js). */
+.managed-hidden { display: none !important; }
+
+/* Nothing under 14px: small text inside the admin panels, the technical details and the data-quality panel. */
+.admin-metric b, .admin-metric span, .admin-status-panel b, .raw-panel b, #hiddenSourcesList b, .admin-tech summary, .admin-tech pre { font-size: var(--fs-caption); }

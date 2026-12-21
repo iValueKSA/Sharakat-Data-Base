@@ -28,6 +28,7 @@ from .export_storage import (ExportCapacityBusy, ExportFileTooLarge, ExportStora
 from .merge import merge_candidate, undo_candidate
 from . import strategy_structure
 from .duplicate_review import compare_duplicate_candidate
+from . import managed_settings
 from .security import SESSION_COOKIE, SESSION_HOURS, allow_login_attempt, allow_rate, audit, hash_password, new_session, session_digest, user_for_session, utcnow, verify_password
 from .filter_canonicalization import ACTIVITY_UNSPECIFIED_LABEL, MISSING_LABEL, SECTOR_UNSPECIFIED_LABEL, canonical_id, canonical_value, comparison_key, matching_values, option_labels, group_counts
 from .standardization import OPPORTUNITY_TYPE_UNSPECIFIED_LABEL, INVESTMENT_MODEL_UNSPECIFIED_LABEL
@@ -918,6 +919,25 @@ async def lifespan(app:FastAPI):
         build_info.record_at_start(alembic_revisions=revisions)
     except Exception:  # noqa: BLE001 - startup must not fail on the version record; the page shows «غير معروف»
         build_info.record_at_start()
+    # Published runtime only: make the managed settings equal app/managed/ before serving; busy sync is retried.
+    if managed_settings.is_published():
+        try:
+            result = managed_settings.startup_sync(SessionLocal)
+            print(f"managed settings at start: {result.get('status')}", flush=True)
+            if result.get("status") == "busy":
+                managed_settings.start_retry_thread(SessionLocal)
+        except Exception as error:  # noqa: BLE001 - reported in the log; the page shows the mismatch
+            print(f"managed settings sync failed: {type(error).__name__}", flush=True)
+        # The release self-check runs by itself a few minutes after the start (read only; result in the logs folder).
+        import threading as _threading, subprocess as _subprocess, sys as _sys
+        def _auto_release_check():
+            try:
+                _subprocess.run([_sys.executable, "-m", "sharakat_runtime", "verify-release", "--auto"],
+                                cwd=str(Path(__file__).resolve().parents[1]), timeout=3600,
+                                stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL)
+            except Exception:  # noqa: BLE001 - the check reports itself; a failure to start it is only logged
+                print("release check could not start", flush=True)
+        _threading.Timer(180, _auto_release_check).start()
     yield
     if task: task.cancel()
 
@@ -925,6 +945,21 @@ app=FastAPI(title="Al-Ahsa Investment Opportunities Intelligence Platform",versi
 app.mount("/static",StaticFiles(directory=STATIC_DIR),name="static")
 allowed_origins=[x.strip() for x in os.getenv("CORS_ORIGINS","").split(",") if x.strip()]
 if allowed_origins: app.add_middleware(CORSMiddleware,allow_origins=allowed_origins,allow_credentials=True,allow_methods=["GET","POST","PATCH","PUT","DELETE"],allow_headers=["Content-Type","X-Request-ID"])
+
+@app.middleware("http")
+async def selfcheck_get_only(request:Request,call_next):
+    # Release-check sessions (app/selfcheck.py) may only read: every other method is refused.
+    from . import selfcheck
+    if selfcheck.is_selfcheck(request.cookies.get(SESSION_COOKIE)) and request.method not in ("GET","HEAD","OPTIONS"):
+        return JSONResponse({"detail":selfcheck.MESSAGE_GET_ONLY},status_code=403)
+    return await call_next(request)
+
+@app.get("/api/runtime-mode")
+def runtime_mode_status():
+    """Public and read only: whether this runtime is the published copy (managed settings are read only here)."""
+    from . import managed_settings as _managed
+    return {"published": _managed.is_published(), "mode": _managed.mode_label(),
+            "message": _managed.READ_ONLY_MESSAGE if _managed.is_published() else ""}
 
 @app.exception_handler(Exception)
 async def safe_unhandled_error(request:Request,exc:Exception):
@@ -1521,6 +1556,7 @@ def permissions_matrix(x_admin_token:str|None=Header(default=None)):
 
 @app.put("/api/admin/permissions")
 def save_permissions(payload:dict,x_admin_token:str|None=Header(default=None)):
+    managed_settings.assert_writable()
     """Saves the whole role matrix. Versioned (base_version must be current), validated, one audit event per save."""
     identity=admin_auth(x_admin_token)
     try:
@@ -1759,6 +1795,7 @@ def role_themes_get(x_admin_token:str|None=Header(default=None)):
 
 @app.put("/api/admin/role-themes")
 async def role_themes_put(payload:dict,x_admin_token:str|None=Header(default=None)):
+    managed_settings.assert_writable()
     identity=admin_auth(x_admin_token)
     from . import themes
     matrix=_current_matrix()
@@ -1871,7 +1908,8 @@ def system_status(x_admin_token:str|None=Header(default=None)):
             result["scheduler"]="ok" if last_tick else "unknown"
             result["workers"]="ok" if next(client.scan_iter(match="worker:heartbeat:*",count=1),None) else "stale"
         except Exception:result["redis"]="error"
-    backups=os.getenv("BACKUP_DIR","").strip()
+    from .backups import default_backup_dir
+    backups=default_backup_dir()
     attachments=os.getenv("ATTACHMENT_DIR","").strip()
     if not attachments:
         # Fail closed: never measure an implicit relative folder (it would be inside the repository).
@@ -1886,8 +1924,8 @@ def system_status(x_admin_token:str|None=Header(default=None)):
         result["last_backup"]=None;result["backup_error"]="BACKUP_DIR is not set"
     else:
         try:
-            records=sorted(__import__("pathlib").Path(backups).glob("*.json"),key=lambda p:p.stat().st_mtime,reverse=True)
-            result["last_backup"]=json.loads(records[0].read_text(encoding="utf-8")) if records else None
+            from .backups import latest_backup
+            result["last_backup"]=latest_backup(backups)
         except Exception:result["last_backup"]=None
     return result
 
@@ -3075,9 +3113,14 @@ def visitor_overview():
             day = _visitor_day(opportunity.submission_deadline)
             return {"id": opportunity.canonical_id, "title": opportunity.title_ar, "sector": opportunity.sector or "",
                     "deadline": opportunity.submission_deadline, "days_left": (day - today).days if day else None}
-        why = db.scalar(select(SystemSetting.value).where(SystemSetting.key == VISITOR_WHY_KEY)) or ""
-        why_title = db.scalar(select(SystemSetting.value).where(SystemSetting.key == VISITOR_WHY_TITLE_KEY)) or VISITOR_WHY_TITLE_DEFAULT
+        # A missing stored value falls back to the managed file, read only: the section never disappears and nothing is written on GET.
+        from . import managed_settings as _managed
+        _files, _ = _managed.read_files()
+        why = db.scalar(select(SystemSetting.value).where(SystemSetting.key == VISITOR_WHY_KEY)) or _files.get(VISITOR_WHY_KEY) or ""
+        why_title = db.scalar(select(SystemSetting.value).where(SystemSetting.key == VISITOR_WHY_TITLE_KEY)) or _files.get(VISITOR_WHY_TITLE_KEY) or VISITOR_WHY_TITLE_DEFAULT
         stored_tiles = db.scalar(select(SystemSetting.value).where(SystemSetting.key == VISITOR_WHY_TILES_KEY))
+        if stored_tiles is None and _files.get(VISITOR_WHY_TILES_KEY) is not None:
+            stored_tiles = json.dumps(_files[VISITOR_WHY_TILES_KEY], ensure_ascii=False)
         why_tiles = list(VISITOR_WHY_TILE_DEFAULTS) if stored_tiles is None else _why_tiles_from(stored_tiles)
     priority = [{"canonical_id": cid, "name": next((row["name"] for row in sector_rows if row["canonical_id"] == cid), ""),
                  "count": next((row["count"] for row in sector_rows if row["canonical_id"] == cid), 0)} for cid in VISITOR_PRIORITY_SECTORS]
@@ -3190,7 +3233,24 @@ def system_monitor(request: Request):
     with SessionLocal() as db:
         data = system_monitor.build(db)
     data["can_export"] = identity.get("role") == ADMIN_ROLE  # the change-log export is for the admin only
+    data["can_recheck"] = identity.get("role") == ADMIN_ROLE and not identity.get("selfcheck")
     return data
+
+@app.post("/api/system-monitor/release-check")
+def system_monitor_release_check(request: Request):
+    """«إعادة الفحص» (admin only): starts the read-only release check in the background. Writes a result file only."""
+    import subprocess, sys as _sys
+    from . import release_check
+    identity = _strategy_identity(request, "system_monitor_view")
+    if identity.get("role") != ADMIN_ROLE or identity.get("selfcheck"):
+        raise HTTPException(status_code=403, detail="إعادة الفحص للمشرف فقط")
+    last = release_check.load_result() or {}
+    if last.get("started_at") and time.time() - float(last.get("started_epoch") or 0) < 60:
+        return {"started": False, "text": "الفحص يعمل الآن، انتظر دقيقة ثم أعد المحاولة"}
+    root = str(Path(__file__).resolve().parents[1])
+    subprocess.Popen([_sys.executable, "-m", "sharakat_runtime", "verify-release", "--auto"], cwd=root,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return {"started": True, "text": "بدأ الفحص. تحدّث الصفحة بعد دقيقتين."}
 
 @app.get("/api/operations-weekly.pdf")
 def operations_weekly_pdf(request: Request):
@@ -3222,6 +3282,7 @@ def nav_badges(request: Request):
 
 @app.put("/api/strategy/content")
 async def set_strategy_content(request: Request):
+    managed_settings.assert_writable()
     from . import strategy as strat
     identity = _strategy_identity(request, "strategy_manage")
     try: body = await request.json()
@@ -3235,6 +3296,7 @@ async def set_strategy_content(request: Request):
 
 @app.post("/api/strategy/content/restore")
 async def restore_strategy_field(request: Request):
+    managed_settings.assert_writable()
     """Restores one text field to its seed value (strategy_manage). The field leaves the admin-edit record."""
     from . import strategy as strat
     identity = _strategy_identity(request, "strategy_manage")
@@ -3263,6 +3325,7 @@ def strategy_audit_export(x_admin_token:str|None=Header(default=None)):
 
 @app.put("/api/strategy/mapping")
 async def set_strategy_mapping(request: Request):
+    managed_settings.assert_writable()
     from . import strategy as strat
     identity = _strategy_identity(request, "strategy_manage")
     try: body = await request.json()
@@ -3289,6 +3352,7 @@ def _needs_response(error) -> JSONResponse:
 
 @app.post("/api/strategy/structure")
 async def change_strategy_structure(request: Request):
+    managed_settings.assert_writable()
     """Add, delete, reorder, icon or value change for one house (strategy_manage). Every change is a new version."""
     identity = _strategy_identity(request, "strategy_manage")
     try: body = await request.json()
@@ -3315,6 +3379,7 @@ def list_strategy_versions(request: Request, house: str = ""):
 
 @app.post("/api/strategy/versions/restore")
 async def restore_strategy_version(request: Request):
+    managed_settings.assert_writable()
     """Restores a whole house from an earlier version, as a NEW version (strategy_manage)."""
     identity = _strategy_identity(request, "strategy_manage")
     try: body = await request.json()
@@ -3333,6 +3398,7 @@ async def restore_strategy_version(request: Request):
 
 @app.put("/api/strategy/approval")
 async def set_strategy_approval(request: Request):
+    managed_settings.assert_writable()
     from . import strategy as strat
     identity = _strategy_identity(request, "strategy_manage")
     try: body = await request.json()
@@ -3346,6 +3412,7 @@ async def set_strategy_approval(request: Request):
 
 @app.put("/api/strategy/numbering")
 async def set_strategy_numbering(request: Request):
+    managed_settings.assert_writable()
     """Shows or hides the numbers (01, 1.1) of one house (strategy_manage). A display setting: no house version."""
     from . import strategy as strat
     identity = _strategy_identity(request, "strategy_manage")
@@ -3360,6 +3427,7 @@ async def set_strategy_numbering(request: Request):
 
 @app.put("/api/admin/visitor-why")
 async def set_visitor_why(request: Request):
+    managed_settings.assert_writable()
     """Admin-only write of the "لماذا الأحساء؟" text. Plain text only (no markup), at most 1200 characters.
     Every change writes an audit event that stores the lengths and hashes, never the text itself."""
     import hashlib, re

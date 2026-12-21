@@ -9,7 +9,7 @@
     <link rel="stylesheet" href="/static/brand-tokens.css?v=gold-g2-v1">
     <link rel="stylesheet" href="/static/styles.css?v=filters-layout-3">
     <link rel="stylesheet" href="/static/data-dashboard.css?v=14-dashboard-layout-cleanup">
-    <link rel="stylesheet" href="/static/ui-theme.css?v=ui-theme-navy-14">
+    <link rel="stylesheet" href="/static/ui-theme.css?v=ui-theme-navy-17">
     <link rel="stylesheet" href="/static/geo-map.css?v=geo-map-16">
     <link rel="stylesheet" href="/static/document-review.css?v=doc-review-v1">
     <link rel="stylesheet" href="/static/new-source-review.css?v=nsr-1">
@@ -72,15 +72,15 @@
     <div class="workspace-label">مساحة العمل</div>
     <nav class="nav-list">
       <button class="nav-item active" data-view="overview"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-home"/></svg></span><span>نظرة عامة</span></button>
-      <button class="nav-item" data-view="opportunities"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-briefcase"/></svg></span><span>الفرص الاستثمارية</span><span class="nav-count" id="navCount">—</span></button>
+      <button class="nav-item" data-view="opportunities"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-briefcase"/></svg></span><span>الفرص الاستثمارية</span><span class="nav-count" id="navCount" hidden></span></button>
       <button class="nav-item" data-view="exec" data-perm="exec_view"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-home"/></svg></span><span>الإحاطة التنفيذية</span></button>
       <button class="nav-item" data-view="ops" data-perm="ops_view"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-home"/></svg></span><span>المتابعة التشغيلية</span></button>
       <button class="nav-item" data-view="system" data-perm="system_monitor_view"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-home"/></svg></span><span>مراقبة النظام</span></button>
       <button class="nav-item" data-view="strategy" data-perm="strategy_view"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-home"/></svg></span><span>الاستراتيجية</span></button>
       <button class="nav-item" data-view="investors" data-perm="investors_aggregate,investors_personal,investors_approve"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-users"/></svg></span><span>المستثمرون</span><span class="nav-count ops-nav-badge" id="investorsCount" hidden></span></button>
       <button class="nav-item" data-view="sources" data-perm="sources_view"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-database"/></svg></span><span>المصادر</span></button>
-      <button class="nav-item" data-view="review" data-perm="review_decide"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-clipboard-check"/></svg></span><span>المراجعة</span><span class="nav-count" id="reviewCount">—</span></button>
-      <button class="nav-item" data-view="alerts" data-perm="alerts_business,alerts_technical"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-bell"/></svg></span><span>التنبيهات</span><span class="nav-count" id="alertCount">—</span></button>
+      <button class="nav-item" data-view="review" data-perm="review_decide"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-clipboard-check"/></svg></span><span>المراجعة</span><span class="nav-count" id="reviewCount" hidden></span></button>
+      <button class="nav-item" data-view="alerts" data-perm="alerts_business,alerts_technical"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-bell"/></svg></span><span>التنبيهات</span><span class="nav-count" id="alertCount" hidden></span></button>
       <button class="nav-item" data-view="admin" data-perm="view_overview,users_manage,settings_manage,permissions_manage,system_health,sources_manage,sync_log_view,alerts_business"><span class="nav-icon" aria-hidden="true"><svg class="ui-icon"><use href="#ui-icon-settings"/></svg></span><span>إعدادات المنصة</span></button>
     </nav>
     <div class="sidebar-bottom">
@@ -511,6 +511,7 @@
 <script src="/static/vendor/leaflet-heat-0.2.0/leaflet-heat.js" defer></script>
 <script src="/static/national-geography.js?v=ui-clarity-1" defer></script>
 <script src="/static/labels.js?v=status-groups-1" defer></script>
+<script src="/static/managed-readonly.js?v=managed-2" defer></script>
 <script src="/static/sector-rows.js?v=ui-cleanup-1" defer></script>
 <script src="/static/geo-map.js?v=geo-map-19" defer></script>
 <script src="/static/app-dialog.js?v=app-dialog-1" defer></script>

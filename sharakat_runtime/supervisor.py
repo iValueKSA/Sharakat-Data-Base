@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from . import postgres, procs, redis_server, services
+from .auto_migrate import MigrationStop
 from .config import Settings, app_environment, load, validate_server_settings
 from .home import PROJECT_ROOT, Layout
 from .net import local_open
@@ -113,6 +114,14 @@ class Supervisor:
         procs.write_pid(self.layout.supervisor_pid, os.getpid())
         try:
             self._start_all()
+        except MigrationStop as stop:
+            # The platform is not served on a half-migrated database: keep one plain status page until the operator stops it.
+            self.log(f"start stopped: {stop}")
+            self._stop_all()
+            # The state becomes «failed» only once the page answers, so whoever waits on the state finds the page up.
+            self._serve_status_page(str(stop), on_ready=lambda: self._set("failed", str(stop)))
+            self.layout.supervisor_pid.unlink(missing_ok=True)
+            return 1
         except Exception as exc:   # noqa: BLE001 - report any startup failure to the user
             self.log(f"startup failed: {exc!r}")
             self._set("failed", f"{type(exc).__name__}: {exc}")
@@ -183,7 +192,11 @@ class Supervisor:
             summary = migrate.run_migration(settings, self.pg_bin, self.log)
             self._set(migrations=f"done (AUTO_MIGRATE=true; {summary['status']}; backup {summary.get('backup_path')})")
         else:
-            self._set(migrations="skipped (explicit `migrate` only; AUTO_MIGRATE is not true)")
+            # Published start: verified backup, then migrate to head before anything is served (sharakat_runtime/auto_migrate.py).
+            from . import auto_migrate
+            self._set(message="Checking the database before starting", migrations="checking")
+            summary = auto_migrate.run_published(settings, self.pg_bin, self.log)
+            self._set(migrations=f"{summary.get('status')}" + (f"; backup {summary.get('backup_path')}" if summary.get("backup_path") else ""))
 
         commands = {"api": services.api_command, "worker": services.worker_command, "scheduler": services.beat_command}
         if not dev:
@@ -198,6 +211,51 @@ class Supervisor:
         self._wait_http("/health/ready", timeout=180)
         for name in app_children(self.mode):
             self._set(**{name: "running"})
+
+    def _serve_status_page(self, message: str, on_ready=None) -> None:
+        """Serves ONLY the plain status page (503) on the platform port, for every path and method, until `stop`.
+
+        No app, no data, no API: the page is static. The server runs in its own thread; the loop below only waits for the stop request.
+        """
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from . import auto_migrate
+        page = auto_migrate.status_page(message)
+
+        class Handler(BaseHTTPRequestHandler):
+            def _answer(self):   # every path, every method: the same static page
+                self.send_response(503)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(page)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(page)
+
+            do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = _answer
+
+            def log_message(self, *args):   # no request logging (no addresses in logs)
+                return
+
+        server = None
+        try:
+            server = ThreadingHTTPServer((self.settings.bind_address, self.settings.int("UI_PORT")), Handler)
+        except OSError as exc:
+            self.log(f"status page not served: port unavailable ({exc!r})")
+        if server:
+            threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True).start()
+            self.log("status page served on the platform port (503)")
+        if on_ready:
+            on_ready()
+        try:
+            while not self.layout.stop_request.exists():
+                time.sleep(1)
+        finally:
+            if server:
+                server.shutdown()
+                server.server_close()
+            self._set("stopped", "")
+            self.layout.stop_request.unlink(missing_ok=True)
 
     def _spawn(self, child: Child) -> None:
         child.proc = procs.spawn(child.args, self.layout.logs_dir / f"{child.name}.log", child.env, PROJECT_ROOT)

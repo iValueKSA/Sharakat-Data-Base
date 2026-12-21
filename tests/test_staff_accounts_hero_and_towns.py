@@ -187,10 +187,11 @@ def test_tile_labels_are_plain_optional_and_limited_to_forty_characters(env):
     assert client.get("/api/visitor/overview").json()["why_tiles"] == ["من أكبر الواحات في العالم", "قطاعات"]
 
 
-def test_tiles_show_the_owners_four_defaults_until_the_staff_save_their_own(env):
+def test_tiles_show_the_managed_four_until_the_staff_save_their_own(env):
+    from app import managed_settings
     client, _people, _ = env
-    assert client.get("/api/visitor/overview").json()["why_tiles"] == [
-        "تراث عالمي — اليونسكو", "من أكبر الواحات في العالم", "موقع استراتيجي في المنطقة الشرقية", "قطاعات استثمارية متنوعة"]
+    assert client.get("/api/visitor/overview").json()["why_tiles"] == managed_settings.read_files()[0]["visitor.why_alahsa_tiles"]
+    assert len(managed_settings.read_files()[0]["visitor.why_alahsa_tiles"]) == 4
 
 
 def test_clearing_all_tiles_hides_them_for_visitors(env):

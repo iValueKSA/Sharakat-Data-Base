@@ -6,12 +6,51 @@ from pathlib import Path
 from sqlalchemy.engine import make_url
 
 
+SCHEDULED_ORIGIN="نسخة مجدولة"
+START_ORIGIN="نسخة قبل التحديث"
+
+
+def default_backup_dir() -> str:
+    """BACKUP_DIR when it is set; otherwise the runtime's own backup folder. Empty only when neither exists."""
+    configured=os.getenv("BACKUP_DIR","").strip()
+    if configured:
+        return configured
+    try:
+        from sharakat_runtime.home import layout
+        return str(layout().backups_dir)
+    except Exception:  # noqa: BLE001 - no runtime layout (tests, direct commands): nothing to fall back to
+        return ""
+
+
+def backup_record(*,backup_id:str,started_at:str,completed_at:str,size_bytes:int,storage_location:str,sha256:str,origin:str) -> dict:
+    """The one record format for every database backup (scheduled and taken before an upgrade)."""
+    return {"backup_id":backup_id,"started_at":started_at,"completed_at":completed_at,"size_bytes":size_bytes,
+            "status":"SUCCESS","storage_location":storage_location,"sha256":sha256,"origin":origin}
+
+
+def list_backup_records(directory) -> list[dict]:
+    """Every SUCCESS record in the backup folder, newest first (by completed_at)."""
+    if not directory:
+        return []
+    records=[]
+    try:
+        paths=list(Path(directory).glob("*.json"))
+    except OSError:
+        return []
+    for path in paths:
+        try:data=json.loads(path.read_text(encoding="utf-8"))
+        except (OSError,ValueError):continue
+        if isinstance(data,dict) and data.get("status")=="SUCCESS" and data.get("completed_at"):
+            records.append(data)
+    return sorted(records,key=lambda item:item["completed_at"],reverse=True)
+
+
 def backup_postgres() -> dict:
     database_url=os.getenv("DATABASE_URL","")
     if not database_url.startswith(("postgresql://","postgresql+psycopg://")):
         raise RuntimeError("PostgreSQL backup requires a PostgreSQL DATABASE_URL")
     url=make_url(database_url)
-    configured=os.getenv("BACKUP_DIR","").strip()
+    configured=default_backup_dir()
     if not configured:
         # Fail closed: no relative default (it would land inside the working directory / repository).
         raise RuntimeError("BACKUP_DIR is not set; refusing to write a backup to an implicit folder")
@@ -24,7 +63,7 @@ def backup_postgres() -> dict:
     try:
         subprocess.run(args,env=env,check=True,timeout=int(os.getenv("BACKUP_TIMEOUT_SECONDS","7200")),capture_output=True,text=True)
         digest=hashlib.sha256(output.read_bytes()).hexdigest();completed=datetime.now(timezone.utc)
-        record={"backup_id":backup_id,"started_at":started.isoformat(),"completed_at":completed.isoformat(),"size_bytes":output.stat().st_size,"status":"SUCCESS","storage_location":str(output),"sha256":digest}
+        record=backup_record(backup_id=backup_id,started_at=started.isoformat(),completed_at=completed.isoformat(),size_bytes=output.stat().st_size,storage_location=str(output),sha256=digest,origin=SCHEDULED_ORIGIN)
         metadata.write_text(json.dumps(record,indent=2),encoding="utf-8")
         apply_retention(directory)
         return record

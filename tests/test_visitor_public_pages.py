@@ -81,7 +81,8 @@ def test_overview_is_public_and_carries_only_visitor_fields(world):
     priority = {row["canonical_id"]: row["count"] for row in body["priority_sectors"]}
     assert set(priority) == {"sector:tourism", "sector:agriculture", "sector:logistics", "sector:culture"}
     assert body["registration_enabled"] is False
-    assert body["why_text"] == ""
+    from app import managed_settings
+    assert body["why_text"] == managed_settings.read_files()[0]["visitor.why_alahsa"]   # empty database: the managed file, read only
     assert len(body["teaser"]) == 3
     assert not (FORBIDDEN_KEYS & _all_keys(body))
 

@@ -225,23 +225,10 @@ def default_disk_free_percent() -> float | None:
 
 
 def latest_backup(directory: str | None) -> dict | None:
-    """The newest SUCCESS record in the backup folder (its own JSON record). None when there is none."""
-    if not directory:
-        return None
-    try:
-        records = []
-        for path in Path(directory).glob("*.json"):
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if data.get("status") == "SUCCESS" and data.get("completed_at"):
-                records.append(data)
-    except OSError:
-        return None
-    if not records:
-        return None
-    return max(records, key=lambda item: item["completed_at"])
+    """The newest SUCCESS record in the backup folder (scheduled or taken before an upgrade). None when there is none."""
+    from .backups import list_backup_records
+    records = list_backup_records(directory)
+    return records[0] if records else None
 
 
 def build_record() -> dict:
@@ -348,7 +335,8 @@ def build(db, now: datetime | None = None, *, redis_facts=None, disk_free=None, 
     now = now or datetime.now(timezone.utc)
     redis_facts = redis_facts if redis_facts is not None else default_redis_facts()
     free = disk_free if disk_free is not None else default_disk_free_percent()
-    backup_dir = backup_dir if backup_dir is not None else (os.getenv("BACKUP_DIR", "").strip() or None)
+    from .backups import default_backup_dir
+    backup_dir = backup_dir if backup_dir is not None else (default_backup_dir() or None)
     entries = task_entries if task_entries is not None else configured_task_entries()
     try:
         db.execute(text("SELECT 1"))
@@ -381,7 +369,25 @@ def build(db, now: datetime | None = None, *, redis_facts=None, disk_free=None, 
         "sources": sources,
         "storage": {**_storage(db), "free_percent": free},
         "security": _security(db),
+        "managed": _managed(db),
+        "release": _release(),
     }
+
+
+def _managed(db) -> dict:
+    """Mode and settings fingerprint (read only). The same fingerprint on DEV and live means identical managed settings."""
+    from . import managed_settings
+    try:
+        state = managed_settings.status(db)
+    except Exception:  # noqa: BLE001 - the page shows the unknown state instead of failing
+        return {"mode": managed_settings.mode_label(), "fingerprint": "غير معروف", "matches": None}
+    return {"mode": state["mode"], "fingerprint": state["fingerprint"], "matches": state["matches_files"],
+            "published": state["published"]}
+
+
+def _release() -> dict:
+    from . import release_check
+    return release_check.summary()
 
 
 def _alembic_revisions(db) -> list[str]:

@@ -441,6 +441,8 @@ def test_default_mode_still_spawns_api_worker_and_beat_without_the_dev_marker(tm
     sup.settings = settings
     monkeypatch.setattr(sup, "_spawn", lambda child: spawned.append((child.name, child.env)))
     monkeypatch.setattr(sup, "_wait_http", lambda path, timeout: None)
+    from sharakat_runtime import auto_migrate
+    monkeypatch.setattr(auto_migrate, "run_published", lambda *a, **k: {"status": "up-to-date", "backup_path": None})
     sup._start_all()
     assert [name for name, _ in spawned] == ["api", "worker", "scheduler"]
     assert all(supervisor.WORKER_DISABLED_ENV not in env for _, env in spawned)

@@ -52,6 +52,20 @@ jobs:
         run: |
           python scripts/seed_role_features.py --apply --database-from-env
           python scripts/seed_role_features.py --database-from-env --fail-if-pending
+      # Published runtime on the fresh database: its start makes the managed settings equal app/managed/ (sharakat_runtime
+      # and app/managed_settings.py). The check then fails when the database and the files differ, or the fingerprints differ.
+      - name: Managed settings on a published start (clean PostgreSQL)
+        env:
+          DATABASE_URL: *ci_database_url
+          ENVIRONMENT: local_user
+          SECRET_KEY: ${{ github.run_id }}-throwaway
+          SYNC_ON_STARTUP: "false"
+          CI: "true"
+        run: |
+          python -m uvicorn app.main:app --port 8099 &
+          for i in $(seq 1 60); do curl -fs http://127.0.0.1:8099/health/ready && break; sleep 2; done
+          python scripts/check_managed_settings.py
+          curl -fs http://127.0.0.1:8099/api/runtime-mode
       - name: Native runtime lint
         run: ruff check sharakat_runtime scripts/native --select E9,F63,F7,F82,F401
       - name: Validate systemd units

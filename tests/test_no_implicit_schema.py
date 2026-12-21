@@ -169,21 +169,37 @@ def test_import_sqlite_proceeds_only_for_an_empty_database(tmp_path, monkeypatch
 
 
 # ---------------------------------------------------------------- BACKUP_DIR fails closed
-def test_backup_refuses_without_backup_dir(monkeypatch):
-    from app.backups import backup_postgres
-    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://u:p@127.0.0.1:1/db")
+def test_backup_uses_the_runtime_folder_when_backup_dir_is_unset(monkeypatch, tmp_path):
+    """BACKUP_DIR unset: the runtime's own backup folder (absolute, outside the repository), never a relative one."""
+    from sharakat_runtime import home
+    from app import backups
+    runtime_home = home.Layout(tmp_path / "home")
+    monkeypatch.setattr(home, "layout", lambda: runtime_home)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://db-user@127.0.0.1:1/db")
     monkeypatch.delenv("BACKUP_DIR", raising=False)
-    with pytest.raises(RuntimeError, match="BACKUP_DIR is not set"):
-        backup_postgres()
+    seen = {}
+
+    def capture(args, **kwargs):
+        seen["file"] = args[args.index("--file") + 1]
+        raise RuntimeError("stop here: only the target folder is checked")
+    monkeypatch.setattr(backups.subprocess, "run", capture)
+    with pytest.raises(RuntimeError, match="stop here"):
+        backups.backup_postgres()
+    assert Path(seen["file"]).parent == runtime_home.backups_dir
+    assert ROOT.resolve() not in Path(seen["file"]).resolve().parents
 
 
-def test_system_status_reports_missing_backup_dir_without_reading_a_relative_folder(monkeypatch):
+def test_system_status_reads_the_runtime_folder_when_backup_dir_is_unset(monkeypatch, tmp_path):
+    from sharakat_runtime import home
     from app import main
+    runtime_home = home.Layout(tmp_path / "home")
+    monkeypatch.setattr(home, "layout", lambda: runtime_home)
     monkeypatch.setattr(main, "admin_auth", lambda token: None)
     monkeypatch.delenv("BACKUP_DIR", raising=False)
     monkeypatch.delenv("REDIS_URL", raising=False)
     result = main.system_status(None)
-    assert result["last_backup"] is None and result["backup_error"] == "BACKUP_DIR is not set"
+    assert result.get("backup_error") is None
+    assert result["last_backup"] is None   # the runtime folder is empty in this test
 
 
 def test_no_relative_backup_dir_default_in_code():

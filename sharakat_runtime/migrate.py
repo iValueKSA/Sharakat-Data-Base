@@ -22,7 +22,11 @@ from .home import PROJECT_ROOT
 
 
 class MigrationError(RuntimeError):
-    """The migration was refused or failed. The database was not upgraded unless stated."""
+    """The migration was refused or failed. The database was not upgraded unless stated.
+
+    `backup_path` is set only when the backup was taken and verified before the upgrade failed.
+    """
+    backup_path = None
 
 
 def mask_url(url: str) -> str:
@@ -84,6 +88,7 @@ def take_verified_backup(settings: Settings, pg_bin: Path | None, target: Path, 
     if target.exists():
         raise MigrationError(f"Backup file already exists, refusing to overwrite: {target}")
     log(f"Backing up the database to {target}")
+    started = datetime.now(timezone.utc)
     dump = procs.run([_pg_tool(pg_bin, "pg_dump"), "--format=custom", "--no-owner", "--no-acl",
                       "-h", params["host"], "-p", str(params["port"]), "-U", params["user"],
                       "-d", params["dbname"], "-f", str(target)],
@@ -98,11 +103,13 @@ def take_verified_backup(settings: Settings, pg_bin: Path | None, target: Path, 
     if listing.returncode != 0 or not (listing.stdout or "").strip():
         raise MigrationError(f"Backup verification failed (pg_restore --list) for {target}; "
                              "the database was NOT migrated.")
-    record = {"path": str(target), "size_bytes": target.stat().st_size,
-              "sha256": downloads.sha256_file(target),
-              "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-              "verified_with": "pg_restore --list", "purpose": "pre-migration"}
-    target.with_suffix(".json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+    from app.backups import START_ORIGIN, backup_record   # the same record format as the scheduled backup
+    record = backup_record(backup_id=target.stem, started_at=started.isoformat(timespec="seconds"),
+                           completed_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                           size_bytes=target.stat().st_size, storage_location=str(target),
+                           sha256=downloads.sha256_file(target), origin=START_ORIGIN)
+    record["verified_with"] = "pg_restore --list"
+    target.with_suffix(".json").write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
     log(f"Backup verified: {record['size_bytes']} bytes, sha256 {record['sha256']}")
     return record
 
@@ -141,8 +148,10 @@ def run_migration(settings: Settings, pg_bin: Path | None, log=print, dry_run: b
     result = procs.run(services.alembic_command(), env=env, cwd=PROJECT_ROOT, timeout=3600,
                        log_path=settings.layout.logs_dir / "migrations.log")
     if result.returncode != 0:
-        raise MigrationError(f"alembic upgrade failed; see logs/migrations.log. "
-                             f"The pre-migration backup is {path}")
+        error = MigrationError(f"alembic upgrade failed; see logs/migrations.log. "
+                               f"The pre-migration backup is {path}")
+        error.backup_path = path
+        raise error
     after = ",".join(current_revisions(settings)) or "none"
     log(f"Before: {before_label}")
     log(f"After:  {after}")

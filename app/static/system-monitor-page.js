@@ -48,9 +48,13 @@
     const grid = el("section", "sys-cards");
     grid.setAttribute("aria-label", "الحالة الفنية");
     const version = data.cards.version;
+    const managed = data.managed || {};
     grid.append(card("النسخة المنشورة", [
+      ["الوضع", managed.mode || "غير معروف", false],
       ["الإصدار", version.commit, true],
       ["نسخة قاعدة البيانات", version.revision, true],
+      ["بصمة الإعدادات", managed.fingerprint || "غير معروف", true],
+      ["الإعدادات", managed.matches === true ? "مطابقة لملفات الإعدادات" : managed.matches === false ? "غير مطابقة" : "غير معروف", false],
       ["سُجّلت في", version.recorded_at, false],
     ]));
     const backup = data.cards.backup;
@@ -134,6 +138,32 @@
     return box;
   }
 
+  function releaseBox(data) {
+    const release = data.release || {};
+    const box = el("section", "sys-release sys-release-" + (release.tone || "info"));
+    box.setAttribute("aria-label", "فحص النشر");
+    box.append(el("h2", "sys-release-text", release.text || "فحص النشر: لم يُجرَ بعد"));
+    if (release.at) box.append(pair("وقت الفحص", release.at, { cls: "sys-pair-strip" }));
+    (release.failures || []).forEach(item => box.append(el("p", "sys-note", item)));
+    if (data.can_recheck) {
+      const button = el("button", "sys-recheck", "إعادة الفحص");
+      button.type = "button";
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          const response = await fetch("/api/system-monitor/release-check", { method: "POST", credentials: "same-origin", headers: { "X-Sharakat-Client": "editor" } });
+          const result = await response.json().catch(() => ({}));
+          box.append(el("p", "sys-note", result.text || "تعذّر بدء الفحص."));
+        } catch (error) {
+          box.append(el("p", "sys-note", "تعذّر بدء الفحص. حاول مرة أخرى."));
+        }
+        button.disabled = false;
+      });
+      box.append(button);
+    }
+    return box;
+  }
+
   function render(data) {
     const root = document.getElementById("systemBody");
     if (!root) return;
@@ -142,6 +172,7 @@
     root.append(el("h1", "sys-title", "مراقبة النظام"));
     root.append(strip(data));
     root.append(cards(data));
+    root.append(releaseBox(data));
     const grid = el("div", "sys-grid");
     grid.append(sources(data), storage(data), security(data, data.can_export));
     root.append(grid);

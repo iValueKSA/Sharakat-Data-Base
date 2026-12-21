@@ -15,6 +15,7 @@ from sqlalchemy.pool import StaticPool
 from app import availability, briefing, landing, main, permissions, security, strategy
 from app.models import Base, DuplicateCandidate, Opportunity, OpportunityConflict, SystemSetting, User
 from scripts import seed_role_features
+from tests.managed_defaults import seed_for_tests
 
 NOW = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)
 
@@ -55,7 +56,7 @@ def env(monkeypatch):
             people[key] = {"id": user.id, "cookie": security.new_session(db, user)}
         db.commit()
     with factory() as db:
-        seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
+        seed_for_tests(factory, actor_id=None)
         _opportunity(db, "t1", "السياحة")
         _opportunity(db, "t2", "السياحة")
         _opportunity(db, "e1", "التعليم")
@@ -307,7 +308,7 @@ def test_the_start_page_moves_only_from_the_interim_page(env):
     with factory() as db:
         plan = [item for item in landing.seed_landing_plan(db) if item["target"] == "role_landing:exec-vp"]
         assert plan and plan[0]["action"] == "change" and plan[0]["value"] == {"page": "exec", "fallback": None}
-    seed_role_features.run(apply=True, session_factory=factory)
+    seed_for_tests(factory)
     with factory() as db:
         stored = db.scalar(select(SystemSetting.value).where(SystemSetting.key == landing.LANDING_KEY))
         assert '"exec-vp": {"page": "exec"' in stored

@@ -898,7 +898,7 @@ function renderMapReview(items) {
 async function loadDashboard() {
   try {
     const dashboard = await api("/api/dashboard");
-    $("navCount").textContent = Number(dashboard.total || 0).toLocaleString("en-US-u-nu-latn");
+    setNavBadge("navCount", Number(dashboard.total || 0));
     // Visitors get the visitor overview only: public aggregates, no staff panels, no staff requests.
     if (!state.user) { await loadVisitorOverview(); renderOverviewMap(); return; }
     loadWhyEditor().catch(() => {});
@@ -1773,7 +1773,7 @@ async function initialize() {
   setUserLabel(); applyRoleVisibility();
   if (window.initAlertSound) window.initAlertSound();
   loadLastUpdate();
-  if (hasPerm("alerts_business")) api("/api/admin/alerts/summary").then(summary => { $("alertCount").textContent = Number(summary.open_high_critical || 0).toLocaleString("en-US-u-nu-latn"); }).catch(() => {});
+  if (hasPerm("alerts_business")) api("/api/admin/alerts/summary").then(summary => { setNavBadge("alertCount", Number(summary.open_high_critical || 0)); }).catch(() => {});
   ["syncAll", "syncAll2", "syncAll3", "firstSync"].forEach(id => { if ($(id)) $(id).onclick = syncAll; });
   const initialView = new URLSearchParams(location.search).get("view");
   if (initialView === "executive") history.replaceState(null, "", `${location.pathname}?view=overview`);

@@ -1,0 +1,27 @@
+{
+  "setting": "ui.role_landing",
+  "value": {
+    "roles": {
+      "analyst": {
+        "fallback": null,
+        "page": "opportunities"
+      },
+      "exec-vp": {
+        "fallback": null,
+        "page": "exec"
+      },
+      "general-director": {
+        "fallback": null,
+        "page": "ops"
+      },
+      "it": {
+        "fallback": null,
+        "page": "admin"
+      },
+      "viewer": {
+        "fallback": null,
+        "page": "overview"
+      }
+    }
+  }
+}

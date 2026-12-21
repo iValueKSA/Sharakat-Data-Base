@@ -1,0 +1,74 @@
+{
+  "setting": "strategy.mapping",
+  "value": {
+    "rows": [
+      {
+        "ahda_objective": "3.2",
+        "alahsa_item": "tourism",
+        "sector_id": "sector:tourism",
+        "sector_label": "السياحة"
+      },
+      {
+        "ahda_objective": "3.1",
+        "alahsa_item": "agriculture",
+        "sector_id": "sector:agriculture",
+        "sector_label": "الزراعة"
+      },
+      {
+        "ahda_objective": "3.2",
+        "alahsa_item": "culture",
+        "sector_id": "sector:culture",
+        "sector_label": "الثقافة"
+      },
+      {
+        "ahda_objective": "3.1",
+        "alahsa_item": "oasis-city",
+        "sector_id": "sector:commercial",
+        "sector_label": "تجاري"
+      },
+      {
+        "ahda_objective": "3.1",
+        "alahsa_item": "oasis-city",
+        "sector_id": "sector:real_estate",
+        "sector_label": "العقارات والإنشاءات"
+      },
+      {
+        "ahda_objective": "3.1",
+        "alahsa_item": "business",
+        "sector_id": "sector:logistics",
+        "sector_label": "الخدمات اللوجستية"
+      },
+      {
+        "ahda_objective": "3.1",
+        "alahsa_item": "business",
+        "sector_id": "sector:industrial",
+        "sector_label": "صناعي"
+      },
+      {
+        "ahda_objective": "3.1",
+        "alahsa_item": "sustainability",
+        "sector_id": "sector:environment",
+        "sector_label": "البيئة"
+      },
+      {
+        "ahda_objective": "2.2",
+        "alahsa_item": null,
+        "sector_id": "sector:education",
+        "sector_label": "التعليم"
+      },
+      {
+        "ahda_objective": "2.2",
+        "alahsa_item": null,
+        "sector_id": "sector:healthcare",
+        "sector_label": "الرعاية الصحية"
+      },
+      {
+        "ahda_objective": "3.2",
+        "alahsa_item": "tourism",
+        "sector_id": "sector:sports",
+        "sector_label": "الرياضة"
+      }
+    ],
+    "version": 2
+  }
+}

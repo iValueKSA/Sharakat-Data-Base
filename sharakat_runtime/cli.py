@@ -542,6 +542,12 @@ def cmd_migrate(args) -> int:
     return 0
 
 
+def cmd_verify_release(args) -> int:
+    """Read-only: never writes data, never changes settings, never sends messages."""
+    from .verify_release import run
+    return 0 if run(auto=bool(getattr(args, "auto", False)), rehearsal=bool(getattr(args, "rehearsal", False)))["ok"] else 1
+
+
 def cmd_verify(args) -> int:
     """Read-only health verification (native counterpart of verify-installation.ps1)."""
     layout = resolve_layout()
@@ -812,6 +818,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true",
                    help="Show current/target revision and the backup path; change nothing")
     p.set_defaults(func=cmd_migrate)
+    p = sub.add_parser("verify-release", help="Read-only release self-check (commit, managed settings, verifiers, pages per role, services)")
+    p.add_argument("--auto", action="store_true", help="used by the platform itself after a start")
+    p.add_argument("--rehearsal", action="store_true", help="a local rehearsal without worker or scheduler: services are information only")
+    p.set_defaults(func=cmd_verify_release)
     p = sub.add_parser("verify", help="Read-only health and data verification")
     p.add_argument("--skip-data-quality", action="store_true"); p.set_defaults(func=cmd_verify)
     sub.add_parser("export-transfer", help="Create a package to move the platform to another computer").set_defaults(func=cmd_export_transfer)

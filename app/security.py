@@ -88,6 +88,9 @@ def new_session(db, user: User) -> str:
 def user_for_session(token: str | None):
     if not token:
         return None
+    from . import selfcheck
+    if selfcheck.is_selfcheck(token):
+        return selfcheck.identity_for_token(token)   # release-check sessions: memory only, no user row
     digest = session_digest(token)
     with SessionLocal() as db:
         row = db.scalar(select(UserSession).where(UserSession.token_hash == digest, UserSession.expires_at > utcnow()))

@@ -52,6 +52,17 @@ def _row(db, key: str):
     return db.scalar(select(SystemSetting).where(SystemSetting.key == key))
 
 
+def envelope_or_file(db, key: str) -> dict | None:
+    """The stored envelope; when the database has none (a fresh database), the managed file's value (read only)."""
+    row = read_envelope(db, key)
+    if row is not None:
+        return row
+    from . import managed_settings
+    values, _problems = managed_settings.read_files()
+    value = values.get(key)   # the file keeps the data itself; the envelope shape is rebuilt here
+    return {"data": value, "version": 0} if value else None
+
+
 def read_envelope(db, key: str) -> dict | None:
     row = _row(db, key)
     if row is None:
@@ -90,7 +101,7 @@ def sync_running(db) -> int:
     return int(db.scalar(select(func.count(SyncJob.id)).where(SyncJob.job_state.in_(ACTIVE_SYNC_STATES))) or 0)
 
 
-def seed_plan(db, matrix_load) -> dict:
+def seed_plan(db, matrix_load, *, managed_as_skip: bool = True) -> dict:
     """What --apply would do. Nothing is written. `matrix_load(db)` returns the stored role matrix (permissions.load_matrix)."""
     from . import permissions
     strategy = load_seed("strategy.json")
@@ -131,7 +142,21 @@ def seed_plan(db, matrix_load) -> dict:
                 grants.append({"role": role, "permission": perm})
                 items.append({"target": f"role:{role}", "action": "add", "reason": f"grant {perm}"})
         items.append({"target": f"permission:{perm}", "action": "mark", "reason": "recorded as seeded (not granted again)"})
+    if managed_as_skip:
+        items = [_managed_as_skip(item) for item in items]
     return {"items": items, "grants": grants, "features_pending": [p["key"] for p in features["permissions"] if p["key"] not in applied]}
+
+
+MANAGED_TARGET_PREFIXES = ("strategy.", "visitor.", "permissions.", "ui.", "role:", "role_theme:", "role_landing:", "permission:", "landing:",
+                           "setting:visitor.", "sector:", "structure", "baseline")
+
+
+def _managed_as_skip(item: dict) -> dict:
+    """The seed never writes a managed setting: such an item is reported as skipped, with the reason."""
+    target = str(item.get("target", ""))
+    if item.get("action") in ("add", "fill", "change", "mark", "migrate") and target.startswith(MANAGED_TARGET_PREFIXES):
+        return {**item, "action": "skip", "reason": "managed: يُدار من ملفات app/managed (لا يكتبه البذر)"}
+    return item
 
 
 def seed_apply(db, *, actor_id: int | None = None, now: datetime | None = None) -> dict:
@@ -142,50 +167,17 @@ def seed_apply(db, *, actor_id: int | None = None, now: datetime | None = None) 
 
 
 def _seed_apply(db, *, actor_id: int | None = None, now: datetime | None = None) -> dict:
+    """Non-managed defaults only. Managed settings (strategy content, mapping, approval, numbering, role matrix,
+    experiences, start pages, «لماذا الأحساء؟») belong to app/managed/ and are never written here."""
     from . import permissions
     now = now or datetime.now(timezone.utc)
     plan = seed_plan(db, permissions.load_matrix)
-    strategy = load_seed("strategy.json")
     written = []
-    if read_envelope(db, CONTENT_KEY) is None:
-        write_envelope(db, CONTENT_KEY, strategy["content"], actor_id=actor_id, event="SEED_STRATEGY_CONTENT", now=now); written.append(CONTENT_KEY)
-    if read_envelope(db, CONTENT_KEY) is not None and apply_seed_descriptions(db, actor_id=actor_id, now=now):
-        written.append(CONTENT_KEY)
-    written.extend(apply_seed_changes(db, actor_id=actor_id, now=now))
-    from . import role_retirement, themes
-    written.extend(role_retirement.apply_retirement(db, actor_id=actor_id, now=now))
     from . import seed_settings
     written.extend(seed_settings.apply(db, load_seed("role_features.json"), actor_id=actor_id, now=now))
-    written.extend(themes.apply_seed_themes(db, actor_id=actor_id, now=now))
-    if read_envelope(db, MAPPING_KEY) is None:
-        write_envelope(db, MAPPING_KEY, strategy["mapping"], actor_id=actor_id, event="SEED_STRATEGY_MAPPING", now=now); written.append(MAPPING_KEY)
-    written.extend(apply_seed_approval(db, actor_id=actor_id, now=now))
-    written.extend(apply_seed_numbering(db, actor_id=actor_id, now=now))
     written.extend(apply_seed_baseline(db, actor_id=actor_id, now=now))
-    if plan["grants"]:
-        matrix = permissions.load_matrix(db)
-        for grant in plan["grants"]:
-            matrix["roles"][grant["role"]]["permissions"] = sorted(set(matrix["roles"][grant["role"]]["permissions"]) | {grant["permission"]})
-        roles_out = {k: {"label": v["label"], "description": v["description"], "permissions": v["permissions"]}
-                     for k, v in matrix["roles"].items() if k != permissions.ADMIN_ROLE}
-        row = _row(db, permissions.MATRIX_KEY)
-        new_version = int(matrix.get("version") or 0) + 1
-        text = json.dumps({"version": new_version, "roles": roles_out}, ensure_ascii=False)
-        if row is None:
-            db.add(SystemSetting(key=permissions.MATRIX_KEY, value=text))
-        else:
-            row.value = text
-        audit(db, "SEED_ROLE_GRANTS", actor_id, "permissions_matrix", permissions.MATRIX_KEY,
-              after={"version": new_version}, metadata={"grants": plan["grants"], **current_origin()})
-        written.append(permissions.MATRIX_KEY)
-    if plan["features_pending"]:
-        mark = read_envelope(db, SEED_MARK_KEY) or {}
-        applied = dict((mark.get("data") or {}).get("applied") or {})
-        for perm in plan["features_pending"]:
-            applied[perm] = now.date().isoformat()
-        write_envelope(db, SEED_MARK_KEY, {"applied": applied}, actor_id=actor_id, event="SEED_ROLE_FEATURES", now=now)
-        written.append(SEED_MARK_KEY)
-    return {"written": written, "grants": plan["grants"]}
+    plan["grants"] = []   # role grants are managed (permissions.matrix)
+    return {"plan": plan, "written": written, "grants": []}
 
 
 # ---------- content, mapping, approval: validation of admin edits
@@ -712,8 +704,8 @@ def sector_names(sector_ids) -> dict:
 
 
 def page_state(db, conditions) -> dict:
-    content = read_envelope(db, CONTENT_KEY)
-    mapping = read_envelope(db, MAPPING_KEY)
+    content = envelope_or_file(db, CONTENT_KEY)
+    mapping = envelope_or_file(db, MAPPING_KEY)
     if content is None or mapping is None:
         return {"seeded": False, "message": "غير متاح بعد: لم تُزرع بيانات البيتين الاستراتيجيين بعد."}
     data = normalize_content(content["data"])

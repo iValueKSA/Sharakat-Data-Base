@@ -1,0 +1,101 @@
+{
+  "setting": "permissions.matrix",
+  "value": {
+    "roles": {
+      "admin": {
+        "description": "مقفل: يملك كل الصلاحيات دائماً.",
+        "label": "مشرف",
+        "permissions": [
+          "alerts_business",
+          "alerts_technical",
+          "data_geo_detail",
+          "edit_why_text",
+          "exec_view",
+          "export_excel",
+          "export_executive_pdf",
+          "investors_aggregate",
+          "investors_approve",
+          "investors_config",
+          "investors_personal",
+          "ops_view",
+          "permissions_manage",
+          "publication_control",
+          "review_decide",
+          "settings_manage",
+          "sources_manage",
+          "sources_view",
+          "strategy_manage",
+          "strategy_view",
+          "sync_log_view",
+          "system_health",
+          "system_monitor_view",
+          "users_manage",
+          "view_opportunities",
+          "view_overview"
+        ]
+      },
+      "analyst": {
+        "description": "القرارات والعرض والتصدير، كما كان قبل نظام الصلاحيات.",
+        "label": "محلل",
+        "permissions": [
+          "export_excel",
+          "export_executive_pdf",
+          "review_decide",
+          "sources_view",
+          "view_opportunities",
+          "view_overview"
+        ]
+      },
+      "exec-vp": {
+        "description": "",
+        "label": "تنفيذي",
+        "permissions": [
+          "exec_view",
+          "export_executive_pdf",
+          "investors_aggregate",
+          "sources_view",
+          "strategy_view",
+          "view_opportunities",
+          "view_overview"
+        ]
+      },
+      "general-director": {
+        "description": "",
+        "label": "إدارة عامة",
+        "permissions": [
+          "export_excel",
+          "export_executive_pdf",
+          "investors_aggregate",
+          "investors_approve",
+          "investors_personal",
+          "ops_view",
+          "review_decide",
+          "sources_view",
+          "strategy_view",
+          "view_opportunities",
+          "view_overview"
+        ]
+      },
+      "it": {
+        "description": "حسابات الموظفين فقط، لا بيانات المستثمرين.",
+        "label": "تقنية المعلومات (IT)",
+        "permissions": [
+          "alerts_technical",
+          "settings_manage",
+          "sources_manage",
+          "sources_view",
+          "sync_log_view",
+          "system_health",
+          "system_monitor_view",
+          "users_manage",
+          "view_overview"
+        ]
+      },
+      "viewer": {
+        "description": "عرض عام بلا صلاحيات إدارية، كما كان.",
+        "label": "مشاهد",
+        "permissions": []
+      }
+    }
+  }
+}

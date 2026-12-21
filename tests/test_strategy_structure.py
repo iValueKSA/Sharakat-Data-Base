@@ -14,6 +14,7 @@ from sqlalchemy.pool import StaticPool
 from app import audit_export, main, security, strategy, strategy_structure as ss
 from app.models import AuditEvent, Base, Opportunity, User
 from scripts import seed_role_features
+from tests.managed_defaults import seed_for_tests
 
 NOW = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,7 +46,7 @@ def env(monkeypatch):
             people[key] = {"id": user.id, "cookie": security.new_session(db, user)}
         db.commit()
     with factory() as db:
-        seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
+        seed_for_tests(factory, actor_id=None)
         _opportunity(db, "t1", "السياحة")
         _opportunity(db, "t2", "السياحة")
         _opportunity(db, "e1", "التعليم")
@@ -304,7 +305,7 @@ def test_the_seed_never_re_adds_a_deleted_item(env):
     with factory() as db:
         plan = seed_role_features.run(apply=False, session_factory=factory)
     assert not [item for item in plan.get("plan", []) if item.get("action") == "add" and "content" in str(item.get("target", ""))]
-    seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
+    seed_for_tests(factory, actor_id=None)
     objectives = _state(client, people)["content"]["ahda"]["pillars"][2]["objectives"]
     assert "3.3" not in [o["id"] for o in objectives]
 

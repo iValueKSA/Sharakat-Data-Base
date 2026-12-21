@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 
 import pytest
+
+from tests.managed_defaults import apply_all_defaults, seed_for_tests
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -58,7 +60,7 @@ def test_seed_file_holds_the_decided_defaults():
 
 
 def test_fresh_install_gets_the_texts_auto_publish_off_and_the_it_start_page(empty_db):
-    strategy.seed_apply(empty_db, actor_id=None)
+    apply_all_defaults(empty_db, actor_id=None)
     empty_db.commit()
     assert _stored(empty_db, "visitor.why_alahsa") == SEED["visitor_texts"]["visitor.why_alahsa"]
     assert _stored(empty_db, "visitor.why_alahsa_title") == SEED["visitor_texts"]["visitor.why_alahsa_title"]
@@ -72,7 +74,7 @@ def test_fresh_install_gets_the_texts_auto_publish_off_and_the_it_start_page(emp
 
 
 def test_fresh_install_gets_the_default_matrix(empty_db):
-    strategy.seed_apply(empty_db, actor_id=None)
+    apply_all_defaults(empty_db, actor_id=None)
     empty_db.commit()
     matrix = permissions.load_matrix(empty_db)
     assert matrix["roles"]["general-director"]["label"] == "إدارة عامة"
@@ -81,10 +83,10 @@ def test_fresh_install_gets_the_default_matrix(empty_db):
 
 
 def test_second_run_changes_nothing(empty_db):
-    strategy.seed_apply(empty_db, actor_id=None)
+    apply_all_defaults(empty_db, actor_id=None)
     empty_db.commit()
     before = {row.key: row.value for row in empty_db.scalars(select(SystemSetting))}
-    again = strategy.seed_apply(empty_db, actor_id=None)
+    again = apply_all_defaults(empty_db, actor_id=None)
     empty_db.commit()
     after = {row.key: row.value for row in empty_db.scalars(select(SystemSetting))}
     assert before == after
@@ -97,15 +99,15 @@ def test_a_stored_value_is_never_overwritten(empty_db):
     empty_db.commit()
     items = {i["target"]: i for i in seed_settings.plan_items(empty_db, SEED)}
     assert items["setting:source_auto_publish:nhc"]["action"] == "skip"
-    assert items["setting:visitor.why_alahsa_title"]["action"] == "skip"
-    strategy.seed_apply(empty_db, actor_id=None)
+    assert "setting:visitor.why_alahsa_title" not in items, "visitor texts are managed: the seed does not list them"
+    apply_all_defaults(empty_db, actor_id=None)
     empty_db.commit()
     assert _stored(empty_db, "source_auto_publish:nhc") == "true"
     assert _stored(empty_db, "visitor.why_alahsa_title") == "عنوان من الإدارة"
 
 
 def test_the_seed_does_not_write_the_alert_or_review_settings(empty_db):
-    strategy.seed_apply(empty_db, actor_id=None)
+    apply_all_defaults(empty_db, actor_id=None)
     empty_db.commit()
     keys = {row.key for row in empty_db.scalars(select(SystemSetting))}
     for key in NOT_IN_SEED:

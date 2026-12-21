@@ -18,6 +18,7 @@ from app import availability, briefing, landing, main, operations, operations_pd
 from app.models import (AuditEvent, Base, DuplicateCandidate, InvestorAccount, LocationReview, Opportunity,
                         OpportunityConflict, QualificationReview, SystemSetting, User)
 from scripts import seed_role_features
+from tests.managed_defaults import seed_for_tests
 
 NOW = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)  # Sunday 20 Dec 2026, 12:00 in Riyadh
 
@@ -63,7 +64,7 @@ def env(monkeypatch):
             people[key] = {"id": user.id, "name": user.display_name, "cookie": security.new_session(db, user)}
         db.commit()
     with factory() as db:
-        seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
+        seed_for_tests(factory, actor_id=None)
         db.commit()
     return TestClient(main.app), people, factory
 

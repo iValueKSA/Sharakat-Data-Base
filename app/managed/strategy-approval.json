@@ -1,0 +1,9 @@
+{
+  "setting": "strategy.approval",
+  "value": {
+    "houses": {
+      "ahda": false,
+      "alahsa": false
+    }
+  }
+}

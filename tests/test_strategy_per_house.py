@@ -14,6 +14,7 @@ from sqlalchemy.pool import StaticPool
 from app import audit_export, main, security, strategy, strategy_structure as ss
 from app.models import AuditEvent, Base, Opportunity, SystemSetting, User
 from scripts import seed_role_features
+from tests.managed_defaults import seed_for_tests
 
 NOW = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,7 +45,7 @@ def env(monkeypatch):
             people[key] = {"id": user.id, "cookie": security.new_session(db, user)}
         db.commit()
     with factory() as db:
-        seed_role_features.run(apply=True, session_factory=factory, actor_id=None)
+        seed_for_tests(factory, actor_id=None)
         _opportunity(db, "t1", "السياحة")
         _opportunity(db, "e1", "التعليم")
         db.commit()
@@ -126,13 +127,14 @@ def test_the_single_flag_migrates_to_both_houses_with_its_value_kept(env, value)
         db.commit()
     assert _state(client, people)["approved"] == {"alahsa": value, "ahda": value}, "an earlier single flag is read for both houses"
     plan = seed_role_features.run(apply=False, session_factory=factory)
-    assert any(item["target"] == strategy.APPROVAL_KEY and item["action"] == "migrate" for item in plan["plan"])
-    seed_role_features.run(apply=True, session_factory=factory)
+    # The approval is a managed setting now: the seed command only reports the migration, it does not write it.
+    assert any(item["target"] == strategy.APPROVAL_KEY and item["action"] == "skip" and "managed" in item["reason"] for item in plan["plan"])
+    seed_for_tests(factory)
     with factory() as db:
         stored = json.loads(db.scalar(select(SystemSetting.value).where(SystemSetting.key == strategy.APPROVAL_KEY)))
         assert stored["data"] == {"houses": {"alahsa": value, "ahda": value}} and stored["version"] == 8
         assert db.scalar(select(AuditEvent).where(AuditEvent.event_type == strategy.APPROVAL_MIGRATED_EVENT)) is not None
-    again = seed_role_features.run(apply=True, session_factory=factory)
+    again = seed_for_tests(factory)
     assert not any(item["action"] == "migrate" for item in again["plan"]), "a second run has nothing to migrate"
 
 
@@ -185,7 +187,7 @@ def test_each_house_shows_its_own_badge_and_the_editor_its_own_tick():
 def test_the_seed_records_one_baseline_per_house_and_never_a_second(env):
     _client, _people, factory = env
     assert sorted(e.entity_id for e in _baseline_events(factory)) == ["ahda", "alahsa"]
-    seed_role_features.run(apply=True, session_factory=factory)
+    seed_for_tests(factory)
     assert sorted(e.entity_id for e in _baseline_events(factory)) == ["ahda", "alahsa"]
 
 
@@ -200,7 +202,7 @@ def test_a_baseline_is_never_created_by_a_read(env):
     _state(client, people)
     _versions(client, people, "ahda")
     assert _baseline_events(factory) == [], "GET creates nothing"
-    seed_role_features.run(apply=True, session_factory=factory)
+    seed_for_tests(factory)
     assert sorted(e.entity_id for e in _baseline_events(factory)) == ["ahda", "alahsa"]
 
 

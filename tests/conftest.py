@@ -129,3 +129,11 @@ def staff_analytics(monkeypatch):
     from app import main as app_main
     monkeypatch.setattr(app_main, "require_staff_session", lambda: {"role": "analyst"})
     monkeypatch.setattr(app_main, "requester_sees_internal_detail", lambda: True)
+
+
+@pytest.fixture(autouse=True)
+def managed_settings_authoring_by_default(monkeypatch):
+    """Tests run as a development build: managed settings stay writable. Published-mode tests opt in explicitly
+    (tests/test_managed_settings_2026_12_21.py)."""
+    from app import managed_settings
+    monkeypatch.setattr(managed_settings, "is_published", lambda: False)

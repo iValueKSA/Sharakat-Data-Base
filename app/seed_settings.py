@@ -1,7 +1,7 @@
 """Seed defaults for a few SystemSetting values (fill-missing only).
 
 The seed never overwrites a stored value: a key that already has a value is reported as skip with the reason.
-Values come from app/seed/role_features.json (sections "visitor_texts" and "source_auto_publish").
+Values come from app/seed/role_features.json (section "source_auto_publish"; "visitor_texts" are managed settings).
 """
 from __future__ import annotations
 
@@ -25,8 +25,7 @@ def _encode(key: str, value) -> str:
 
 def _entries(features: dict) -> list[tuple[str, object]]:
     out = []
-    for key, value in (features.get("visitor_texts") or {}).items():
-        out.append((key, value))
+    # visitor_texts are managed (app/managed): the seed does not write them any more.
     for source_key, value in (features.get("source_auto_publish") or {}).items():
         out.append((f"source_auto_publish:{source_key}", value))
     return out
