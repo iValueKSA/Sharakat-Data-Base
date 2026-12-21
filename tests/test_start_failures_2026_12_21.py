@@ -218,10 +218,15 @@ def test_unknown_start_failure_still_reports_failed_state(layout, monkeypatch):
         raise RuntimeError("database refused")
     monkeypatch.setattr(sup, "_start_all", failing_start)
     monkeypatch.setattr(sup, "_stop_all", lambda: None)
-    assert sup.run() == 1
-    state = json.loads(layout.state_file.read_text(encoding="utf-8"))
-    assert state["status"] == "failed"
-    assert "database refused" in state["message"]
+    thread, errors = _run_supervisor_in_background(sup)
+    state = _wait_for_failed_state(layout)
+    try:
+        assert not errors
+        assert state["status"] == "failed"
+        assert "database refused" in state["message"]
+    finally:
+        layout.stop_request.write_text("stop", encoding="utf-8")
+        thread.join(10)
 
 
 # ---------------------------------------------------------------- backup records
@@ -323,3 +328,77 @@ def test_explicit_backup_dir_wins_over_the_default(layout, monkeypatch, tmp_path
     monkeypatch.setenv("BACKUP_DIR", str(tmp_path / "elsewhere"))
     monkeypatch.setattr(home, "layout", lambda: layout)
     assert backups.default_backup_dir() == str(tmp_path / "elsewhere")
+
+
+def _run_supervisor_in_background(sup):
+    """Runs sup.run() in a thread; returns (thread, errors) so an exception escaping run() is visible."""
+    errors = []
+
+    def target():
+        try:
+            sup.run()
+        except BaseException as exc:   # noqa: BLE001 - the test reports what escaped
+            errors.append(exc)
+    thread = threading.Thread(target=target, daemon=True)
+    thread.start()
+    return thread, errors
+
+
+def _wait_for_failed_state(layout, timeout=10.0) -> dict:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if layout.state_file.exists():
+            state = json.loads(layout.state_file.read_text(encoding="utf-8"))
+            if state.get("status") == "failed":
+                return state
+        time.sleep(0.05)
+    return {}
+
+
+def test_the_page_is_still_served_when_stopping_the_children_fails(layout, published, tmp_path, monkeypatch):
+    """Regression: the migration-stop branch must still serve the page when stopping the children raises.
+    Before the fix the exception escaped the except block, so no page was bound and the start simply died."""
+    message = _stop_message(layout, monkeypatch, "several heads", tmp_path)
+    sup = _supervisor(layout)
+    monkeypatch.setattr(sup, "_start_all", lambda: (_ for _ in ()).throw(auto_migrate.MigrationStop(message)))
+
+    def failing_stop():
+        raise RuntimeError("redis shutdown failed")
+    monkeypatch.setattr(sup, "_stop_all", failing_stop)
+    thread, errors = _run_supervisor_in_background(sup)
+    port = int(sup.settings.values["UI_PORT"])
+    state = _wait_for_failed_state(layout)
+    try:
+        assert not errors, f"run() let an exception escape: {errors!r}"
+        assert state, "the state never reported failed"
+        status, body = _request(port, "/")
+        assert status == 503
+        assert message.replace("<", "").replace(">", "") in body
+    finally:
+        layout.stop_request.write_text("stop", encoding="utf-8")
+        thread.join(10)
+
+
+def test_a_generic_start_failure_also_serves_the_plain_page(layout, monkeypatch):
+    """Every failure branch serves the status page. The page carries a plain message; the technical detail stays in the state."""
+    sup = _supervisor(layout)
+
+    def failing_start():
+        raise RuntimeError("database refused")
+    monkeypatch.setattr(sup, "_start_all", failing_start)
+    monkeypatch.setattr(sup, "_stop_all", lambda: None)
+    thread, errors = _run_supervisor_in_background(sup)
+    port = int(sup.settings.values["UI_PORT"])
+    state = _wait_for_failed_state(layout)
+    try:
+        assert not errors, f"run() let an exception escape: {errors!r}"
+        assert state.get("status") == "failed"
+        assert "database refused" in state.get("message", "")
+        status, body = _request(port, "/")
+        assert status == 503
+        assert "تعذّر تشغيل المنصة" in body
+        assert "database refused" not in body
+        assert "RuntimeError" not in body
+    finally:
+        layout.stop_request.write_text("stop", encoding="utf-8")
+        thread.join(10)

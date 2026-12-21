@@ -32,7 +32,7 @@ def world(monkeypatch):
     monkeypatch.setattr(security, "SessionLocal", factory)
     monkeypatch.setenv("ENVIRONMENT", "local_user")
     monkeypatch.setenv("INVESTOR_REGISTRATION_ENABLED", "false")
-    soon = (NOW + timedelta(days=5)).date().isoformat()
+    soon = ((datetime.now(timezone.utc) + timedelta(hours=3)).date() + timedelta(days=5)).isoformat()   # Saudi calendar day, read when seeding
     with factory.begin() as db:
         furas = Source(source_key="furas", source_name_ar="فرص", organization_name="جهة", base_url="https://f.example",
                        opportunities_url="https://f.example/list", source_type="official", enabled=True,

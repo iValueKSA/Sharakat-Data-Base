@@ -78,6 +78,9 @@ class Child:
     failed: bool = False
 
 
+PLAIN_START_FAILURE = "تعذّر تشغيل المنصة. لم تُخدم المنصة. راجع السجل."
+
+
 class Supervisor:
     def __init__(self, layout: Layout, mode: str = MODE_DEFAULT):
         if mode not in (MODE_DEFAULT, MODE_DEV):
@@ -116,16 +119,15 @@ class Supervisor:
             self._start_all()
         except MigrationStop as stop:
             # The platform is not served on a half-migrated database: keep one plain status page until the operator stops it.
-            self.log(f"start stopped: {stop}")
-            self._stop_all()
-            # The state becomes «failed» only once the page answers, so whoever waits on the state finds the page up.
-            self._serve_status_page(str(stop), on_ready=lambda: self._set("failed", str(stop)))
+            message = str(stop)
+            self.log(f"start stopped: {message}")
+            self._serve_failed_start(message, state_message=message)
             self.layout.supervisor_pid.unlink(missing_ok=True)
             return 1
         except Exception as exc:   # noqa: BLE001 - report any startup failure to the user
+            detail = f"{type(exc).__name__}: {exc}"
             self.log(f"startup failed: {exc!r}")
-            self._set("failed", f"{type(exc).__name__}: {exc}")
-            self._stop_all()
+            self._serve_failed_start(PLAIN_START_FAILURE, state_message=detail)
             self.layout.supervisor_pid.unlink(missing_ok=True)
             return 1
         self._set("running", "")
@@ -211,6 +213,15 @@ class Supervisor:
         self._wait_http("/health/ready", timeout=180)
         for name in app_children(self.mode):
             self._set(**{name: "running"})
+
+    def _serve_failed_start(self, page_message: str, *, state_message: str) -> None:
+        """Every failed start: stop what started, then serve the plain status page. The state becomes «failed»
+        (with the technical detail) only once the page answers. Stopping the children must not prevent the page."""
+        try:
+            self._stop_all()
+        except Exception as exc:   # noqa: BLE001 - the page is what the people see; a stop error is logged, not fatal here
+            self.log(f"stopping the started parts failed: {exc!r}")
+        self._serve_status_page(page_message, on_ready=lambda: self._set("failed", state_message))
 
     def _serve_status_page(self, message: str, on_ready=None) -> None:
         """Serves ONLY the plain status page (503) on the platform port, for every path and method, until `stop`.

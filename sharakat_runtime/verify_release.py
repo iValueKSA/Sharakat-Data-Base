@@ -306,10 +306,10 @@ def _number_checks(report, fail, base, token, cookie_name) -> None:
 
 
 def write_result(report: dict) -> None:
-    from app.release_check import result_file
-    path = result_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    from app.release_check import write_state
+    report.setdefault("status", "done")
+    report["finished_epoch"] = time.time()
+    write_state(report)
 
 
 def _print(report: dict, out) -> None:

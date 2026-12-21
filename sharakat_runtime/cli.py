@@ -545,7 +545,8 @@ def cmd_migrate(args) -> int:
 def cmd_verify_release(args) -> int:
     """Read-only: never writes data, never changes settings, never sends messages."""
     from .verify_release import run
-    return 0 if run(auto=bool(getattr(args, "auto", False)), rehearsal=bool(getattr(args, "rehearsal", False)))["ok"] else 1
+    from app.release_check import run_guarded
+    return run_guarded(lambda: run(auto=bool(getattr(args, "auto", False)), rehearsal=bool(getattr(args, "rehearsal", False))))
 
 
 def cmd_verify(args) -> int:

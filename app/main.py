@@ -929,15 +929,9 @@ async def lifespan(app:FastAPI):
         except Exception as error:  # noqa: BLE001 - reported in the log; the page shows the mismatch
             print(f"managed settings sync failed: {type(error).__name__}", flush=True)
         # The release self-check runs by itself a few minutes after the start (read only; result in the logs folder).
-        import threading as _threading, subprocess as _subprocess, sys as _sys
-        def _auto_release_check():
-            try:
-                _subprocess.run([_sys.executable, "-m", "sharakat_runtime", "verify-release", "--auto"],
-                                cwd=str(Path(__file__).resolve().parents[1]), timeout=3600,
-                                stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL)
-            except Exception:  # noqa: BLE001 - the check reports itself; a failure to start it is only logged
-                print("release check could not start", flush=True)
-        _threading.Timer(180, _auto_release_check).start()
+        import threading as _threading
+        from . import release_check as _release_check
+        _threading.Timer(180, _release_check.start_in_background).start()   # the waiter ends the state (done or incomplete)
     yield
     if task: task.cancel()
 
@@ -3247,10 +3241,7 @@ def system_monitor_release_check(request: Request):
     last = release_check.load_result() or {}
     if last.get("started_at") and time.time() - float(last.get("started_epoch") or 0) < 60:
         return {"started": False, "text": "الفحص يعمل الآن، انتظر دقيقة ثم أعد المحاولة"}
-    root = str(Path(__file__).resolve().parents[1])
-    subprocess.Popen([_sys.executable, "-m", "sharakat_runtime", "verify-release", "--auto"], cwd=root,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return {"started": True, "text": "بدأ الفحص. تحدّث الصفحة بعد دقيقتين."}
+    return release_check.start_in_background()
 
 @app.get("/api/operations-weekly.pdf")
 def operations_weekly_pdf(request: Request):
