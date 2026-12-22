@@ -13,7 +13,6 @@ Thresholds (named here, documented in docs/runbooks/system-monitor-2026-12-20.md
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
@@ -24,6 +23,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select, text
 
 from .arabic_count import counted
+from . import source_status
 
 DISK_MIN_FREE_PERCENT = 10.0
 BACKUP_MAX_AGE_HOURS = 36
@@ -49,20 +49,20 @@ FALLBACK_BLOCKED_NOTE = "محجوب من الموقع المصدر"
 # ---------- pure rules (unit-tested at the boundaries)
 
 def source_window_minutes(polling_minutes: int | None) -> int:
-    return max(SOURCE_MIN_WINDOW_MINUTES, SOURCE_WINDOW_MULTIPLIER * int(polling_minutes or 0))
+    return source_status.window_minutes(polling_minutes)
 
 
 def is_late(last_success: datetime | None, polling_minutes: int | None, now: datetime) -> bool:
-    """A source is late when its last successful sync is older than its window (exactly the window is still on time)."""
+    """Late when there is no successful run, or the last one is older than the source's window (exactly the window is on time)."""
     if last_success is None:
         return True
-    last = last_success if last_success.tzinfo else last_success.replace(tzinfo=timezone.utc)
-    return now - last > timedelta(minutes=source_window_minutes(polling_minutes))
+    return source_status.as_aware(now) - source_status.as_aware(last_success) > timedelta(minutes=source_window_minutes(polling_minutes))
 
 
 def strip_status(facts: dict) -> dict:
     """The status strip from fixed checks. `facts` keys: database_ok, worker_running (True/False/None), late_sources
-    (list of names), disk_free_percent (float/None), backup_age_hours (float/None)."""
+    and failing_sources (lists of names), disk_free_percent (float/None), backup_age_hours (float/None).
+    Only «متأخر» and «يفشل» sources are counted here."""
     reasons: list[str] = []
     if not facts.get("database_ok"):
         reasons.append("قاعدة البيانات لا تستجيب")
@@ -73,7 +73,10 @@ def strip_status(facts: dict) -> dict:
         reasons.append("العامل الخلفي متوقف")
     late = facts.get("late_sources") or []
     if late:
-        reasons.append(f"متأخرة في المزامنة: {counted(len(late), 'مصدر')}")
+        reasons.append(f"مصادر متأخرة: {len(late)}")
+    failing = facts.get("failing_sources") or []
+    if failing:
+        reasons.append(f"مصادر تفشل: {len(failing)}")
     free = facts.get("disk_free_percent")
     if free is None:
         reasons.append("لا يمكن قياس المساحة الحرة على القرص")
@@ -87,20 +90,6 @@ def strip_status(facts: dict) -> dict:
     if reasons:
         return {"ok": False, "tone": "warning", "text": "يحتاج انتباه: " + " · ".join(reasons), "reasons": reasons}
     return {"ok": True, "tone": "success", "text": "النظام يعمل بشكل طبيعي", "reasons": []}
-
-
-def source_state(latest_status: str | None, latest_job_state: str | None, sync_status: str | None,
-                 open_reviews: int, success_recent: bool) -> str:
-    """One plain state per source: محجوب, بانتظار المراجعة, يعمل, متوقف."""
-    if latest_status == "BLOCKED" or sync_status == "BLOCKED":
-        return "محجوب"
-    if open_reviews > 0:
-        return "بانتظار المراجعة"
-    if latest_job_state in ACTIVE_JOB_STATES:
-        return "يعمل"
-    if success_recent:
-        return "يعمل"
-    return "متوقف"
 
 
 def success_line(successes: int, total: int) -> str:
@@ -239,33 +228,73 @@ def build_record() -> dict:
 
 # ---------- the page
 
-def _sources(db, now: datetime) -> list[dict]:
+def _sources(db, now: datetime, *, show_details: bool = False) -> list[dict]:
+    """One row per source (enabled and disabled), problems first. Facts come from each source's own runs."""
     from .models import Source, SourceReviewItem, SyncJob
+    from .source_scope import SCOPED_BY_DESIGN
+    from . import source_backoff
     since = now - timedelta(days=SOURCES_WINDOW_DAYS)
     rows = []
-    for source in db.scalars(select(Source).where(Source.enabled.is_(True)).order_by(Source.priority, Source.id)).all():
+    for source in db.scalars(select(Source).order_by(Source.priority, Source.id)).all():
         jobs = db.scalars(select(SyncJob).where(SyncJob.source_id == source.id, SyncJob.started_at >= since)
                           .order_by(SyncJob.started_at.desc(), SyncJob.id.desc())).all()
-        terminal = [j for j in jobs if j.job_state in TERMINAL_JOB_STATES]
-        successes = [j for j in terminal if j.job_state in SUCCESS_JOB_STATES and j.status != "BLOCKED"]
-        latest = jobs[0] if jobs else None
         open_reviews = db.scalar(select(func.count()).select_from(SourceReviewItem).where(
             SourceReviewItem.source_id == source.id, SourceReviewItem.status.in_(("PENDING", "OPEN")))) or 0
-        last_success = source.last_successful_sync
-        state = source_state(latest.status if latest else None, latest.job_state if latest else None,
-                             source.sync_status, int(open_reviews),
-                             success_recent=not is_late(last_success, source.polling_frequency_minutes, now))
-        note = ""
-        if state == "محجوب":
-            note = BLOCKED_NOTE.get(source.source_key, FALLBACK_BLOCKED_NOTE)
-        rows.append({"key": source.source_key, "name": source.source_name_ar, "state": state, "note": note,
-                     "success_text": success_line(len(successes), len(terminal)),
-                     "success_label": "نسبة النجاح",
-                     "success_value": success_value(len(successes), len(terminal)),
-                     "last_run": saudi_text(latest.started_at if latest else None),
-                     "successes": len(successes), "total": len(terminal),
-                     "late": is_late(last_success, source.polling_frequency_minutes, now)})
+        facts = source_status.assess(jobs, enabled=bool(source.enabled), polling_minutes=source.polling_frequency_minutes,
+                                     open_reviews=int(open_reviews), now=now)
+        latest = facts["latest"]
+        backoff = source_backoff.describe(source.polling_frequency_minutes, jobs) if source.enabled else None
+        row = {"key": source.source_key, "name": source.source_name_ar,
+               "description": SCOPED_BY_DESIGN.get(source.source_key) or source.source_name_ar,
+               "state": facts["state"], "state_rank": source_status.STATE_RANK[facts["state"]],
+               "reason": _reason_for(source.source_key, facts["reason"]), "note": facts["note"] or "",
+               "late": facts["late"], "failing": facts["failing"],
+               "success_text": success_line(facts["successes_in_window"], facts["attempts_in_window"]),
+               "success_label": "نسبة النجاح",
+               "success_value": success_value(facts["successes_in_window"], facts["attempts_in_window"]),
+               "successes": facts["successes_in_window"], "total": facts["attempts_in_window"],
+               "last_success": saudi_text(facts["last_success"]) if facts["last_success"] else "لا يوجد نجاح خلال 30 يوماً",
+               "last_run": saudi_text(facts["last_attempt"]) if facts["last_attempt"] else "لا توجد محاولة خلال 30 يوماً",
+               "read": facts["read"], "matched": facts["matched"],
+               "read_text": (f"قُرئ من الموقع {facts['read']} · منها في الأحساء {facts['matched']}"
+                             if facts["read"] is not None else ""),
+               "run_duration": run_duration_text(latest),
+               "backing_off": bool(backoff and backoff["backing_off"]),
+               "retry_gap": (f"التالية بعد {minutes_text(backoff['gap_minutes'])}" if backoff and backoff["backing_off"] else "")}
+        if show_details:
+            technical = source_status.technical_details(latest) if latest and facts["state"] in ("يفشل", "يحتاج مراجعة") else None
+            if technical is not None:
+                technical["latest_run_note"] = (latest.metrics_json or {}).get("latest_run_note") or None
+            row["technical"] = technical
+        rows.append(row)
+    rows.sort(key=lambda row: (row["state_rank"], row["name"]))
     return rows
+
+
+def _reason_for(source_key: str, reason: str | None) -> str | None:
+    """A refusal names the known cause when there is one (MODON answers only from inside Saudi Arabia)."""
+    if reason == source_status.BLOCKED_REASON and source_key in BLOCKED_NOTE:
+        return f"محجوب: {BLOCKED_NOTE[source_key]}"
+    return reason
+
+
+def run_duration_text(job) -> str:
+    """«دقيقة واحدة و31 ثانية» for the latest finished run; empty when it is not known."""
+    if job is None or job.finished_at is None or job.started_at is None:
+        return ""
+    seconds = max(0, int((source_status.as_aware(job.finished_at) - source_status.as_aware(job.started_at)).total_seconds()))
+    minutes, rest = divmod(seconds, 60)
+    if not minutes:
+        return counted(rest, "ثانية")
+    if not rest:
+        return counted(minutes, "دقيقة")
+    return f"{counted(minutes, 'دقيقة')} و{counted(rest, 'ثانية')}"
+
+
+def minutes_text(minutes: int) -> str:
+    if minutes >= 60 and minutes % 60 == 0:
+        return counted(minutes // 60, "ساعة")
+    return counted(minutes, "دقيقة")
 
 
 def _security(db) -> list[dict]:
@@ -330,7 +359,7 @@ def _storage(db) -> dict:
 
 
 def build(db, now: datetime | None = None, *, redis_facts=None, disk_free=None, backup_dir=None,
-          task_entries=None) -> dict:
+          task_entries=None, show_details: bool = False) -> dict:
     """The whole page, one dict. Probes are injectable for tests; the defaults read the platform's own records."""
     now = now or datetime.now(timezone.utc)
     redis_facts = redis_facts if redis_facts is not None else default_redis_facts()
@@ -343,13 +372,14 @@ def build(db, now: datetime | None = None, *, redis_facts=None, disk_free=None, 
         database_ok = True
     except Exception:
         database_ok = False
-    sources = _sources(db, now)
+    sources = _sources(db, now, show_details=show_details)
     late = [row["name"] for row in sources if row["late"]]
+    failing = [row["name"] for row in sources if row["failing"]]
     backup = latest_backup(backup_dir)
     backup_completed = datetime.fromisoformat(backup["completed_at"]) if backup else None
     backup_hours = age_hours(backup_completed, now) if backup else None
     strip = strip_status({"database_ok": database_ok, "worker_running": redis_facts.get("worker_running"),
-                          "late_sources": late, "disk_free_percent": free, "backup_age_hours": backup_hours})
+                          "late_sources": late, "failing_sources": failing, "disk_free_percent": free, "backup_age_hours": backup_hours})
     record = build_record()
     commit = record.get("commit") if COMMIT_PATTERN.match(str(record.get("commit") or "")) else None
     revision = record.get("alembic")

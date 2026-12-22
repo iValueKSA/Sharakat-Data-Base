@@ -148,7 +148,8 @@ def test_published_blocks_writes_to_managed_settings_with_403_and_plain_message(
     with pytest.raises(HTTPException) as caught:
         ms.assert_writable("strategy.content")
     assert caught.value.status_code == 403
-    assert caught.value.detail == "يتم التعديل من نسخة التطوير"
+    assert caught.value.detail == ms.READ_ONLY_MESSAGE
+    assert "يتم التعديل من نسخة التطوير" not in caught.value.detail
 
 
 def test_authoring_allows_writes(authoring):

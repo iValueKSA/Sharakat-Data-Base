@@ -44,7 +44,7 @@ def test_monitor_pair_helper_puts_label_and_value_in_separate_elements():
 def test_every_monitor_row_uses_the_pair_helper():
     # Card rows, the strip's «آخر فحص», source rows, and security rows all go through pair().
     assert MONITOR_JS.count("pair(") >= 8
-    assert 'pair("الحالة"' in MONITOR_JS and 'pair("آخر تشغيل"' in MONITOR_JS
+    assert 'pair("السبب"' in MONITOR_JS and 'pair("آخر محاولة"' in MONITOR_JS
     assert "row.success_label, row.success_value" in MONITOR_JS
     assert 'pair(row.at, row.text, { tag: "li", cls: "sys-pair-event" })' in MONITOR_JS
 

@@ -320,7 +320,13 @@ def build(db, conditions: list, now: datetime) -> dict:
 
 
 def nav_counts(db, perms: set[str]) -> dict:
-    """Sidebar badges: open review items (review_decide) and pending investors (investors_approve). None when hidden."""
+    """Sidebar badges: open review items (review_decide), pending investors (investors_approve) and open HIGH or
+    CRITICAL alerts (alerts_business or alerts_technical). None when the user may not see the count."""
+    from .models import AlertEvent
     review = len(open_items(db, datetime.now(timezone.utc))) if "review_decide" in perms else None
     investors = investors_pending(db) if "investors_approve" in perms else None
-    return {"review": review, "investors": investors}
+    alerts = None
+    if perms & {"alerts_business", "alerts_technical"}:
+        alerts = int(db.scalar(select(func.count(AlertEvent.id)).where(AlertEvent.status == "OPEN",
+                     AlertEvent.severity.in_(("HIGH", "CRITICAL")))) or 0)
+    return {"review": review, "investors": investors, "alerts": alerts}

@@ -63,7 +63,10 @@ def _request_once(base: str, method: str, path: str, *, cookie: tuple[str, str] 
         with urllib.request.urlopen(req, timeout=TIMEOUT) as response:
             return response.status, response.read()
     except urllib.error.HTTPError as error:
-        return error.code, b""
+        try:
+            return error.code, error.read()
+        except OSError:
+            return error.code, b""
     except (urllib.error.URLError, OSError):
         return 0, b""
 
@@ -184,6 +187,11 @@ def run(*, auto: bool = False, out=print, browser: bool = True, rehearsal: bool 
                 elif not allowed and status not in (401, 403):
                     fail(f"(د) {label}: «{page_label}» يجب أن تُمنع، والرمز {status}")
 
+        # published copy: a managed write is still refused with 403 (the editors are hidden, the server still refuses).
+        # No session cookie: a release-check session may only read (selfcheck middleware), and assert_writable runs first.
+        if server_mode.get("published"):
+            _managed_writes_refused(report, fail, base, None)
+
         # headless-browser checks per role and visitor at 1280 and 375 pixels
         if browser:
             _browser_pass(report, fail, base, SESSION_COOKIE, session_for, staff_roles, matrix, landing, permissions,
@@ -233,6 +241,28 @@ def _role_facts(role_key: str, matrix: dict, permissions) -> tuple[set, bool, st
     return perms, role_key == permissions.ADMIN_ROLE, matrix["roles"].get(role_key, {}).get("label", role_key)
 
 
+# The managed writes the published copy must refuse with 403 and the plain message (managed_settings.READ_ONLY_MESSAGE).
+MANAGED_WRITES = [("PUT", "/api/admin/permissions", {}), ("PUT", "/api/admin/role-themes", {}),
+                  ("PUT", "/api/strategy/content", {})]
+
+
+def _managed_writes_refused(report, fail, base, cookie) -> None:
+    from app import managed_settings
+    refused, problems = [], []
+    for method, path, body in MANAGED_WRITES:
+        status, payload = _request(base, method, path, cookie=cookie, body=body)
+        detail = (json.loads(payload or b"{}").get("detail") if status == 403 else None)
+        if status == 403 and detail == managed_settings.READ_ONLY_MESSAGE:
+            refused.append(path)
+        else:
+            problems.append(f"{path} أعاد {status}")
+    for item in problems:
+        fail(f"(ي) الكتابة في النسخة المنشورة يجب أن تُرفض بـ403: {item}")
+    if not problems:
+        report["checks"].append({"key": "managed-writes", "ok": True,
+                                 "text": "النسخة المنشورة ترفض كتابة الإعدادات المشتركة بـ403: " + "، ".join(refused)})
+
+
 def _browser_pass(report, fail, base, cookie_name, session_for, staff_roles, matrix, landing, permissions, *, published) -> None:
     from . import browser_check
     chrome = browser_check.find_chrome()
@@ -248,7 +278,7 @@ def _browser_pass(report, fail, base, cookie_name, session_for, staff_roles, mat
             perms, is_admin, label = _role_facts(role_key, matrix, permissions)
             expected = {page["label"] for page in landing.visible_pages(perms, is_admin)}
             pages = [dict(page) for page in landing.PAGES if page["built"]]
-            result = browser_check.check_role(browser, base, cookie_name, token, pages, expected)
+            result = browser_check.check_role(browser, base, cookie_name, token, pages, expected, published=published)
             for problem in result["problems"]:
                 fail(f"(د) {label}: {problem}")
             if result["sidebar_ok"] is False:

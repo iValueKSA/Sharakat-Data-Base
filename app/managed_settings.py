@@ -25,7 +25,7 @@ from .security import audit
 MANAGED_DIR = Path(__file__).resolve().parent / "managed"
 ORIGIN_LABEL = "مزامنة من نسخة التطوير"
 SYNC_EVENT = "MANAGED_SETTINGS_SYNCED"
-READ_ONLY_MESSAGE = "يتم التعديل من نسخة التطوير"
+READ_ONLY_MESSAGE = "لا يمكن الحفظ في هذه النسخة."
 ACTIVE_SYNC_STATES = ("RUNNING", "RETRYING")
 DEV_MARKER = "dev-mode"           # set by the runtime only when started with --dev (sharakat_runtime/supervisor.py)
 

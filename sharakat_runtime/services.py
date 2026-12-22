@@ -60,4 +60,4 @@ def legacy_import_command() -> list[str]:
 
 
 def backup_command() -> list[str]:
-    return [PYTHON, "-c", "import json; from app.backups import backup_postgres; print(json.dumps(backup_postgres()))"]
+    return [PYTHON, "-c", "import json; from app.backups import backup_postgres, MANUAL_ORIGIN; print(json.dumps(backup_postgres(origin=MANUAL_ORIGIN)))"]

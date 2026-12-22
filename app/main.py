@@ -952,8 +952,7 @@ async def selfcheck_get_only(request:Request,call_next):
 def runtime_mode_status():
     """Public and read only: whether this runtime is the published copy (managed settings are read only here)."""
     from . import managed_settings as _managed
-    return {"published": _managed.is_published(), "mode": _managed.mode_label(),
-            "message": _managed.READ_ONLY_MESSAGE if _managed.is_published() else ""}
+    return {"published": _managed.is_published(), "mode": _managed.mode_label()}
 
 @app.exception_handler(Exception)
 async def safe_unhandled_error(request:Request,exc:Exception):
@@ -3225,7 +3224,8 @@ def system_monitor(request: Request):
     from . import system_monitor
     identity = _strategy_identity(request, "system_monitor_view")  # no session or no permission is a 403
     with SessionLocal() as db:
-        data = system_monitor.build(db)
+        # Technical details (HTTP status, error type, failing step) only for the people who see the sync log.
+        data = system_monitor.build(db, show_details=role_has(identity.get("role"), "sync_log_view"))
     data["can_export"] = identity.get("role") == ADMIN_ROLE  # the change-log export is for the admin only
     data["can_recheck"] = identity.get("role") == ADMIN_ROLE and not identity.get("selfcheck")
     return data
@@ -3267,7 +3267,7 @@ def nav_badges(request: Request):
     identity = user_for_session(request.cookies.get(SESSION_COOKIE))
     if not identity: raise HTTPException(403, "Insufficient permissions")
     role = identity.get("role")
-    perms = {name for name in ("review_decide", "investors_approve") if role_has(role, name)}
+    perms = {name for name in ("review_decide", "investors_approve", "alerts_business", "alerts_technical") if role_has(role, name)}
     with SessionLocal() as db:
         return operations.nav_counts(db, perms)
 

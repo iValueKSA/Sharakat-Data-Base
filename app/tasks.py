@@ -299,7 +299,13 @@ def enqueue_due_sources():
             for source in sources:
                 if source.last_successful_sync and (current-source.last_successful_sync).total_seconds()>=24*3600:
                     emit_alert("SOURCE_FAILED","CRITICAL",{"source_key":source.source_key,"status":"NO_SUCCESSFUL_SYNC_24H"},source.id)
-            due=[source.source_key for source in sources if source.source_key and (source.last_attempted_sync is None or (current-source.last_attempted_sync).total_seconds()>=max(15,source.polling_frequency_minutes or 60)*60)]
+            # Polite back-off (app/source_backoff.py): a source that keeps failing or is refused is asked less often.
+            from . import source_backoff
+            due=[]
+            for source in sources:
+                if not source.source_key:continue
+                recent=db.scalars(select(SyncJob).where(SyncJob.source_id==source.id).order_by(SyncJob.started_at.desc(),SyncJob.id.desc()).limit(source_backoff.HISTORY_LIMIT+4)).all()
+                if source_backoff.is_due(source.last_attempted_sync,source.polling_frequency_minutes,recent,current):due.append(source.source_key)
         for source_key in due:
             if source_key=="rcu-investment-opportunities" and not flag_enabled("RCU_SCHEDULED_SYNC_ENABLED"):
                 skipped_rcu.append(source_key)

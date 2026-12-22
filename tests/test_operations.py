@@ -341,11 +341,13 @@ def test_nav_badges_show_only_what_the_user_may_see(env):
     client, people, factory = env
     _add_open_items(factory, count_dup=2)
     gm = client.get("/api/nav-badges", cookies=as_(people, "gm")).json()
-    assert gm == {"review": 2, "investors": 0}
+    assert {k: gm[k] for k in ("review", "investors")} == {"review": 2, "investors": 0}
     staff = client.get("/api/nav-badges", cookies=as_(people, "staff")).json()
-    assert staff == {"review": 2, "investors": None}, "general staff may decide reviews but not approve investors"
+    assert {k: staff[k] for k in ("review", "investors")} == {"review": 2, "investors": None}, \
+        "general staff may decide reviews but not approve investors"
     exec_user = client.get("/api/nav-badges", cookies=as_(people, "exec")).json()
-    assert exec_user == {"review": None, "investors": None}
+    assert {k: exec_user[k] for k in ("review", "investors")} == {"review": None, "investors": None}
+    assert "alerts" in exec_user, "the alert count key is always present (null when the user may not see alerts)"
 
 
 def test_nav_badges_are_hidden_at_zero_in_the_page_script():

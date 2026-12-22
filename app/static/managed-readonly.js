@@ -1,9 +1,12 @@
-// Published copy: managed settings are read only here. Shows one plain line, hides every save, restore, add and delete
-// control of a managed setting, and disables its fields. The server still refuses every write (403).
+// Published copy: managed settings are read only. This script hides the editors of managed settings and their save,
+// restore, add and delete controls, and disables their fields. The server still refuses every write (403).
+// Owner decision (2026-12-22): no sentence, banner, notice or label says so anywhere in the interface. The mode is
+// shown once only, in the version card of «مراقبة النظام».
 (function () {
   "use strict";
-  // Areas whose controls edit managed settings (strategy houses, visitor «لماذا الأحساء؟», permissions, role themes).
+  // Whole editor blocks: hidden completely, so no empty box is left behind.
   var WHOLE_AREAS = ["#strategyEditor", ".vo-why-staff"];
+  // Controls inside readable panels: the panel stays readable, its save and edit controls go.
   var CONTROL_AREAS = ["#permMatrix", "#permAddRole", "#permSave", "#roleThemeCards", "#roleThemesSave"];
   var KEEP = ["#permAuditExport"];   // read-only export of the audit log stays available
 
@@ -25,14 +28,8 @@
       .forEach(function (field) { field.disabled = true; });
   }
 
-  function start(data) {
+  function start() {
     document.body.classList.add("managed-published");
-    var note = document.createElement("p");
-    note.className = "managed-note";
-    note.setAttribute("role", "note");
-    note.textContent = data.message || "يتم التعديل من نسخة التطوير";
-    var main = document.querySelector("main.main-area");
-    if (main) main.prepend(note);
     lock();
     // The pages re-render their controls after each load; keep the locks on what they draw.
     new MutationObserver(function () { lock(); }).observe(document.body, { childList: true, subtree: true });
@@ -40,6 +37,6 @@
 
   fetch("/api/runtime-mode", { credentials: "same-origin" })
     .then(function (response) { return response.ok ? response.json() : null; })
-    .then(function (data) { if (data && data.published) start(data); })
+    .then(function (data) { if (data && data.published) start(); })
     .catch(function () { /* no lock when the mode cannot be read: the server still refuses writes */ });
 })();

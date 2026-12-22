@@ -3,7 +3,7 @@
 // Every label and value is its own element inside a row (see pair()). No text node joins a label to its value.
 (function () {
   const REFRESH_MS = 60000;
-  const STATE_TONE = { "يعمل": "success", "متوقف": "danger", "محجوب": "warning", "بانتظار المراجعة": "warning" };
+  const STATE_TONE = { "يعمل": "success", "يفشل": "danger", "متأخر": "warning", "يحتاج مراجعة": "warning", "بانتظار المراجعة": "warning", "قيد التشغيل": "info", "غير مفعّل": "info" };
   let timer = null;
 
   function el(tag, cls, text) {
@@ -83,16 +83,32 @@
     return grid;
   }
 
+  // One source: its state first, then the plain reason or note, the last successful run, the last attempt,
+  // the success rate, and what the latest run read. Technical details appear only when the server sends them.
   function sourceRow(row) {
-    const item = el("li", "sys-source-row");
+    const item = el("li", "sys-source-row sys-source-" + (STATE_TONE[row.state] || "info"));
     const head = el("div", "sys-source-head");
-    const dot = el("span", "sys-dot sys-dot-" + (STATE_TONE[row.state] || "success"));
+    const dot = el("span", "sys-dot sys-dot-" + (STATE_TONE[row.state] || "info"));
     dot.setAttribute("aria-hidden", "true");
-    head.append(dot, el("span", "sys-source-name", row.name));
+    head.append(dot, el("span", "sys-source-name", row.name), el("span", "sys-source-state", row.state));
     item.append(head);
-    item.append(pair("الحالة", row.state + (row.note ? " · " + row.note : "")));
+    item.append(el("p", "sys-source-description", row.description));
+    if (row.reason) item.append(pair("السبب", row.reason));
+    if (row.note) item.append(pair("ملاحظة", row.note));
+    if (row.backing_off) item.append(pair("إعادة المحاولة", row.retry_gap));
+    item.append(pair("آخر نجاح", row.last_success));
+    item.append(pair("آخر محاولة", row.last_run + (row.run_duration ? " · المدة: " + row.run_duration : "")));
+    if (row.read_text) item.append(pair("آخر قراءة", row.read_text));
     item.append(pair(row.success_label, row.success_value));
-    item.append(pair("آخر تشغيل", row.last_run));
+    if (row.technical) {
+      const details = el("details", "sys-technical");
+      details.append(el("summary", "", "تفاصيل للفريق التقني"));
+      const t = row.technical;
+      details.append(pair("رمز الاستجابة", t.http_status ? String(t.http_status) : "لا يوجد", { ltr: true }));
+      details.append(pair("نوع الخطأ", t.error_type || "غير مسجل", { ltr: true }));
+      details.append(pair("الخطوة المتعثرة", t.failing_step || "غير مسجلة", { ltr: true }));
+      item.append(details);
+    }
     return item;
   }
 
@@ -101,7 +117,7 @@
     box.append(el("h2", "sys-box-title", "حالة المصادر · آخر 30 يوماً"));
     const list = el("ul", "sys-list");
     data.sources.forEach(row => list.append(sourceRow(row)));
-    if (!data.sources.length) list.append(el("li", "sys-empty", "لا توجد مصادر مفعّلة"));
+    if (!data.sources.length) list.append(el("li", "sys-empty", "لا توجد مصادر"));
     box.append(list);
     return box;
   }
@@ -171,8 +187,8 @@
     root.append(el("p", "sys-eyebrow", "الإدارة التقنية"));
     root.append(el("h1", "sys-title", "مراقبة النظام"));
     root.append(strip(data));
-    root.append(cards(data));
     root.append(releaseBox(data));
+    root.append(cards(data));
     const grid = el("div", "sys-grid");
     grid.append(sources(data), storage(data), security(data, data.can_export));
     root.append(grid);

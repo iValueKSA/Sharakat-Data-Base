@@ -8,6 +8,7 @@ from sqlalchemy.engine import make_url
 
 SCHEDULED_ORIGIN="نسخة مجدولة"
 START_ORIGIN="نسخة قبل التحديث"
+MANUAL_ORIGIN="نسخة يدوية"
 
 
 def default_backup_dir() -> str:
@@ -45,7 +46,7 @@ def list_backup_records(directory) -> list[dict]:
     return sorted(records,key=lambda item:item["completed_at"],reverse=True)
 
 
-def backup_postgres() -> dict:
+def backup_postgres(origin:str=SCHEDULED_ORIGIN) -> dict:
     database_url=os.getenv("DATABASE_URL","")
     if not database_url.startswith(("postgresql://","postgresql+psycopg://")):
         raise RuntimeError("PostgreSQL backup requires a PostgreSQL DATABASE_URL")
@@ -63,7 +64,7 @@ def backup_postgres() -> dict:
     try:
         subprocess.run(args,env=env,check=True,timeout=int(os.getenv("BACKUP_TIMEOUT_SECONDS","7200")),capture_output=True,text=True)
         digest=hashlib.sha256(output.read_bytes()).hexdigest();completed=datetime.now(timezone.utc)
-        record=backup_record(backup_id=backup_id,started_at=started.isoformat(),completed_at=completed.isoformat(),size_bytes=output.stat().st_size,storage_location=str(output),sha256=digest,origin=SCHEDULED_ORIGIN)
+        record=backup_record(backup_id=backup_id,started_at=started.isoformat(),completed_at=completed.isoformat(),size_bytes=output.stat().st_size,storage_location=str(output),sha256=digest,origin=origin)
         metadata.write_text(json.dumps(record,indent=2),encoding="utf-8")
         apply_retention(directory)
         return record

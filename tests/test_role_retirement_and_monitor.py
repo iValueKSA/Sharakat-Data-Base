@@ -165,8 +165,9 @@ def test_strip_is_normal_when_every_check_passes():
     ({"database_ok": False}, "قاعدة البيانات لا تستجيب"),
     ({"worker_running": False}, "العامل الخلفي متوقف"),
     ({"worker_running": None}, "لا يمكن التحقق من العامل الخلفي"),
-    ({"late_sources": ["مدن"]}, "متأخرة في المزامنة: مصدر واحد"),
-    ({"late_sources": ["أ", "ب"]}, "متأخرة في المزامنة: مصدران"),
+    ({"late_sources": ["مدن"]}, "مصادر متأخرة: 1"),
+    ({"late_sources": ["أ", "ب"]}, "مصادر متأخرة: 2"),
+    ({"failing_sources": ["أ"]}, "مصادر تفشل: 1"),
     ({"disk_free_percent": None}, "لا يمكن قياس المساحة الحرة على القرص"),
     ({"disk_free_percent": 9.9}, "المساحة الحرة على القرص منخفضة"),
     ({"backup_age_hours": None}, "لا توجد نسخة احتياطية مسجلة"),
@@ -195,13 +196,6 @@ def test_source_window_boundary():
     assert system_monitor.source_window_minutes(10) == 60, "never shorter than the minimum window"
 
 
-def test_source_state_rules():
-    assert system_monitor.source_state("BLOCKED", "COMPLETED_WITH_WARNINGS", None, 0, True) == "محجوب"
-    assert system_monitor.source_state("SUCCESS", "COMPLETED", None, 2, True) == "بانتظار المراجعة"
-    assert system_monitor.source_state("RUNNING", "RUNNING", None, 0, False) == "يعمل"
-    assert system_monitor.source_state("FAILED", "FAILED", None, 0, False) == "متوقف"
-
-
 def test_success_line_shows_the_rate_and_the_counts_only():
     assert system_monitor.success_line(31, 35) == "نسبة النجاح 89% (31 من 35)"
     assert system_monitor.success_line(2, 2) == "نسبة النجاح 100% (2 من 2)"
@@ -221,8 +215,9 @@ def _source(db, key, name, polling=360, last_success=None):
     return source
 
 
-def _job(db, source, when, job_state, status):
-    db.add(SyncJob(source_id=source.id, started_at=when, finished_at=when, status=status, job_state=job_state))
+def _job(db, source, when, job_state, status, read=0, matched=0):
+    db.add(SyncJob(source_id=source.id, started_at=when, finished_at=when, status=status, job_state=job_state,
+                   raw_count=read, ahsa_count=matched))
 
 
 def test_source_rows_match_the_sync_records_over_thirty_days(env):
@@ -230,8 +225,8 @@ def test_source_rows_match_the_sync_records_over_thirty_days(env):
     with factory() as db:
         modon = _source(db, "modon", "مدن", last_success=None)
         fresh = _source(db, "kfu", "جامعة الملك فيصل", last_success=NOW - timedelta(hours=1))
-        _job(db, fresh, NOW - timedelta(days=1), "COMPLETED", "SUCCESS")
-        _job(db, fresh, NOW - timedelta(days=2), "COMPLETED_WITH_WARNINGS", "SUCCESS")
+        _job(db, fresh, NOW - timedelta(hours=1), "COMPLETED", "SUCCESS")
+        _job(db, fresh, NOW - timedelta(days=2), "COMPLETED_WITH_WARNINGS", "WARNING", read=5, matched=3)
         _job(db, fresh, NOW - timedelta(days=3), "FAILED", "FAILED")
         _job(db, fresh, NOW - timedelta(days=40), "COMPLETED", "SUCCESS")  # outside the 30 days
         _job(db, modon, NOW - timedelta(days=1), "COMPLETED_WITH_WARNINGS", "BLOCKED")
@@ -241,9 +236,9 @@ def test_source_rows_match_the_sync_records_over_thirty_days(env):
     assert rows["kfu"]["successes"] == 2 and rows["kfu"]["total"] == 3
     assert rows["kfu"]["success_text"] == "نسبة النجاح 67% (2 من 3)"
     assert rows["kfu"]["state"] == "يعمل"
-    assert rows["modon"]["state"] == "محجوب"
-    assert rows["modon"]["note"] == "لا يفتح من خارج السعودية"
-    assert rows["modon"]["successes"] == 0 and rows["modon"]["late"] is True
+    assert rows["modon"]["state"] == "يفشل"
+    assert rows["modon"]["reason"] == "محجوب: لا يفتح من خارج السعودية"
+    assert rows["modon"]["successes"] == 0 and rows["modon"]["failing"] is True and rows["modon"]["late"] is False
 
 
 def test_review_gated_source_shows_waiting_for_review(env):

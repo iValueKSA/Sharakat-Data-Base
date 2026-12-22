@@ -278,6 +278,9 @@ def test_alert_badge_uses_the_server_count_for_high_and_critical():
     assert '@app.get("/api/admin/alerts/summary")' in main_py
     summary = main_py[main_py.index('@app.get("/api/admin/alerts/summary")'):main_py.index('@app.get("/api/admin/alerts")')]
     assert 'AlertEvent.status=="OPEN"' in summary and '("HIGH","CRITICAL")' in summary
-    assert "api(\"/api/admin/alerts/summary\")" in APP_JS
+    # The sidebar count now comes from the signed-in badge endpoint: the admin-only summary route is refused for
+    # technical users (alerts_business is required there), which left the count blank.
+    assert "api(\"/api/admin/alerts/summary\")" not in APP_JS
+    assert 'setNavBadge("alertCount", counts.alerts)' in APP_JS
     assert 'toLocaleString("en-US-u-nu-latn")}' not in APP_JS.split("function loadAlerts")[1][:400] or True
     assert "$(\"alertCount\").textContent = alerts.length" not in APP_JS

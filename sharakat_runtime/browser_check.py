@@ -21,6 +21,30 @@ from pathlib import Path
 
 CHROME_DEFAULT = "C:/Program Files/Google/Chrome/Application/chrome.exe"
 SIZES = {"desktop": (1280, 800), "mobile": (375, 812)}
+# Owner decision (2026-12-22): this sentence appears on no page, in any mode, for any role.
+FORBIDDEN_SENTENCE = "يتم التعديل من نسخة التطوير"
+# A published page: no empty box and no empty space at the top of the main area (checked at both sizes).
+EMPTY_BOX_JS = """(() => {
+  const issues = [];
+  const visible = el => { const s = getComputedStyle(el); return s.display !== 'none' && s.visibility !== 'hidden' && el.getClientRects().length > 0; };
+  const main = document.querySelector('main.main-area') || document.querySelector('main');
+  if (main) {
+    const first = Array.from(main.children).find(el => visible(el) && el.offsetHeight > 0);
+    if (first && first.innerText.trim() === '' && !first.querySelector('svg, img, canvas, input, select, textarea, button')) issues.push('فراغ في أعلى الصفحة');
+  }
+  const boxes = document.querySelectorAll('section, article, details, .panel, .vo-block, .card, .st-editor');
+  let empty = 0; const names = [];
+  boxes.forEach(box => {
+    if (!visible(box) || box.offsetHeight === 0) return;
+    if (box.innerText.trim() !== '') return;
+    if (box.querySelector('svg, img, canvas, input, select, textarea, button, table')) return;
+    empty++;
+    if (names.length < 3) names.push(box.tagName.toLowerCase() + (box.id ? '#' + box.id : '') + (box.className && typeof box.className === 'string' ? '.' + box.className.trim().split(/\\s+/).join('.') : ''));
+  });
+  if (empty) issues.push('مربع فارغ: ' + empty + ' (' + names.join(' ؛ ') + ')');
+  return issues;
+})()"""
+
 SETTLE_SECONDS = 1.6          # time for the page's own requests after the load event
 IGNORED_RESOURCE_STATUS = ("status of 401", "status of 403", "status of 404")   # forbidden or missing: expected by design
 
@@ -269,8 +293,12 @@ def open_page(browser: Browser, url: str, size: tuple[int, int] | None = None) -
     time.sleep(SETTLE_SECONDS)
 
 
+def sentence_on_page(browser: Browser) -> bool:
+    return bool(browser.evaluate("document.body.innerText.includes(" + json.dumps(FORBIDDEN_SENTENCE) + ")"))
+
+
 def check_role(browser: Browser, base: str, cookie_name: str, token: str | None, pages: list[dict],
-               expected_sidebar: set[str], *, sizes=("desktop", "mobile")) -> dict:
+               expected_sidebar: set[str], *, sizes=("desktop", "mobile"), published: bool = False) -> dict:
     """Opens every page the role may see, at both sizes. Returns problems and the rendered sidebar."""
     result = {"pages_opened": 0, "problems": [], "sidebar": set(), "sidebar_ok": None, "visual": []}
     browser.call("Network.clearBrowserCookies")
@@ -294,6 +322,11 @@ def check_role(browser: Browser, base: str, cookie_name: str, token: str | None,
                 result["problems"].extend(f"{page['label']} ({name}): {item}" for item in text_problems)
             for issue in visual.get("issues", []):
                 result["visual"].append(f"{page['label']} ({name}): {issue}")
+            if sentence_on_page(browser):
+                result["problems"].append(f"{page['label']} ({name}): الجملة «{FORBIDDEN_SENTENCE}» ظاهرة")
+            if published:
+                for issue in browser.evaluate(EMPTY_BOX_JS) or []:
+                    result["visual"].append(f"{page['label']} ({name}): {issue}")
             if name == "desktop":
                 result["pages_opened"] += 1
     return result
@@ -322,7 +355,7 @@ _EDITOR_JS = """(() => {
   return { found: true, content: scope.querySelectorAll('*').length,
            saveButtons: saveButtons.length, buttons: buttons.length,
            fields: fields.length, enabledFields: fields.filter(f => !f.disabled).length,
-           banner: document.body.innerText.includes('يتم التعديل من نسخة التطوير'),
+           sentence: document.body.innerText.includes(__SENTENCE__),
            published: document.body.classList.contains('managed-published') };
 })()"""
 
@@ -332,7 +365,7 @@ def editor_result(browser, base: str, cookie_name: str, token: str, path: str, s
     browser.call("Network.setCookie", {"name": cookie_name, "value": token, "url": base, "path": "/",
                                        "httpOnly": True, "sameSite": "Lax"})
     open_page(browser, base + path, SIZES["desktop"])
-    expression = _EDITOR_JS.replace("__SEL__", json.dumps(selector))
+    expression = _EDITOR_JS.replace("__SEL__", json.dumps(selector)).replace("__SENTENCE__", json.dumps(FORBIDDEN_SENTENCE))
     result = {}
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:          # the editor fills in after the page's own requests
@@ -350,13 +383,13 @@ def editor_problems(result: dict, published: bool) -> list[str]:
     if published:
         if not result.get("published"):
             problems.append("الصفحة لا تعرف أنها النسخة المنشورة")
-        if not result.get("banner"):
-            problems.append("رسالة «يتم التعديل من نسخة التطوير» غير ظاهرة")
         if result.get("saveButtons"):
             problems.append(f"أزرار حفظ أو استرجاع أو إضافة أو حذف ظاهرة: {result['saveButtons']}")
         if result.get("enabledFields"):
             problems.append(f"حقول قابلة للتعديل: {result['enabledFields']}")
-    else:
+    if result.get("sentence"):
+        problems.append(f"الجملة «{FORBIDDEN_SENTENCE}» ظاهرة")
+    if not published:
         if result.get("published"):
             problems.append("الصفحة تظهر كنسخة منشورة داخل نسخة التطوير")
         if not result.get("saveButtons"):

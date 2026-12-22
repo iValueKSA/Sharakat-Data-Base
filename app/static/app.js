@@ -541,6 +541,8 @@ function setNavBadge(id, count) {
   node.textContent = shown ? formatIntegerLatin(Number(count)) : "";
 }
 async function refreshNavBadges() {
+  // The opportunities count is the same list total the opportunities page shows; it works on every page, visitors too.
+  listTotal("").then(total => setNavBadge("navCount", total)).catch(() => setNavBadge("navCount", null));
   if (!state.user) return;
   try {
     const response = await fetch("/api/nav-badges", { credentials: "same-origin" });
@@ -548,7 +550,8 @@ async function refreshNavBadges() {
     const counts = await response.json();
     setNavBadge("reviewCount", counts.review);
     setNavBadge("investorsCount", counts.investors);
-  } catch { setNavBadge("reviewCount", null); setNavBadge("investorsCount", null); }
+    setNavBadge("alertCount", counts.alerts);
+  } catch { setNavBadge("reviewCount", null); setNavBadge("investorsCount", null); setNavBadge("alertCount", null); }
 }
 
 async function loadPermissions() {
@@ -1222,7 +1225,7 @@ async function loadSources(healthOnly = false) {
 }
 
 async function loadJobs() {
-  try { const jobs = await api("/api/admin/jobs"); $("emptyJobs").classList.toggle("show", !jobs.length);     $("jobRows").innerHTML = jobs.map(job => { const elapsed = job.finished_at && job.started_at ? Math.max(0, Math.round((Date.parse(job.finished_at) - Date.parse(job.started_at)) / 1000)) : null; const elapsedText = job.job_state === "ABANDONED" ? "المدة غير متاحة" : elapsed === null ? "جارية" : elapsed < 60 ? `${elapsed} ث` : `${Math.floor(elapsed / 60)} د ${elapsed % 60} ث`; const outcome = job.job_state === "ABANDONED" ? "ABANDONED" : job.status; const stateLabel = ahdaLabel("job_status", outcome); const note = outcome === "SUCCESS" && !job.error ? "—" : ahdaLabel("job_message", outcome); return `<tr><td>${safe(job.source_label || "مصدر غير معروف")}</td><td>${date(job.started_at)}</td><td>${job.finished_at ? `${date(job.finished_at)}<small>${safe(elapsedText)}</small>` : "—"}</td><td><span class="tag ${job.status !== "SUCCESS" ? "pending" : ""}" title="${safe(ahdaLabel("trigger_type", job.trigger_type))}">${safe(stateLabel)}</span></td><td>${Number(job.attempt_number || 1).toLocaleString("en-US-u-nu-latn")}</td><td>${Number(job.pages_scanned || 0).toLocaleString("en-US-u-nu-latn")}</td><td>${Number(job.raw_count || 0).toLocaleString("en-US-u-nu-latn")}</td><td>${Number(job.ahsa_count || 0).toLocaleString("en-US-u-nu-latn")}</td><td>${Number(job.new_count || 0).toLocaleString("en-US-u-nu-latn")}</td><td>${Number(job.update_count || 0).toLocaleString("en-US-u-nu-latn")}</td><td>${safe(note)}</td></tr>`; }).join("");
+  try { const jobs = await api("/api/admin/jobs"); $("emptyJobs").classList.toggle("show", !jobs.length);     $("jobRows").innerHTML = jobs.map(job => { const elapsed = job.finished_at && job.started_at ? Math.max(0, Math.round((Date.parse(job.finished_at) - Date.parse(job.started_at)) / 1000)) : null; const elapsedText = job.job_state === "ABANDONED" ? "المدة غير متاحة" : elapsed === null ? "جارية" : durationText(elapsed); const outcome = job.job_state === "ABANDONED" ? "ABANDONED" : job.status; const stateLabel = ahdaLabel("job_status", outcome); const note = outcome === "SUCCESS" && !job.error ? "—" : ahdaLabel("job_message", outcome); return `<tr><td>${safe(job.source_label || "مصدر غير معروف")}</td><td>${date(job.started_at)}</td><td>${job.finished_at ? `${date(job.finished_at)}<small>${safe(elapsedText)}</small>` : "—"}</td><td><span class="tag ${job.status !== "SUCCESS" ? "pending" : ""}" title="${safe(ahdaLabel("trigger_type", job.trigger_type))}">${safe(stateLabel)}</span></td><td>${Number(job.attempt_number || 1).toLocaleString("en-US-u-nu-latn")}</td><td>${Number(job.pages_scanned || 0).toLocaleString("en-US-u-nu-latn")}</td><td>${Number(job.raw_count || 0).toLocaleString("en-US-u-nu-latn")}</td><td>${Number(job.ahsa_count || 0).toLocaleString("en-US-u-nu-latn")}</td><td>${Number(job.new_count || 0).toLocaleString("en-US-u-nu-latn")}</td><td>${Number(job.update_count || 0).toLocaleString("en-US-u-nu-latn")}</td><td>${safe(note)}</td></tr>`; }).join("");
   } catch (error) { toast(error.message); }
 }
 
@@ -1773,7 +1776,6 @@ async function initialize() {
   setUserLabel(); applyRoleVisibility();
   if (window.initAlertSound) window.initAlertSound();
   loadLastUpdate();
-  if (hasPerm("alerts_business")) api("/api/admin/alerts/summary").then(summary => { setNavBadge("alertCount", Number(summary.open_high_critical || 0)); }).catch(() => {});
   ["syncAll", "syncAll2", "syncAll3", "firstSync"].forEach(id => { if ($(id)) $(id).onclick = syncAll; });
   const initialView = new URLSearchParams(location.search).get("view");
   if (initialView === "executive") history.replaceState(null, "", `${location.pathname}?view=overview`);
