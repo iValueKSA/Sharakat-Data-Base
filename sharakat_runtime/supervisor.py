@@ -197,7 +197,7 @@ class Supervisor:
             # Published start: verified backup, then migrate to head before anything is served (sharakat_runtime/auto_migrate.py).
             from . import auto_migrate
             self._set(message="Checking the database before starting", migrations="checking")
-            summary = auto_migrate.run_published(settings, self.pg_bin, self.log)
+            summary = auto_migrate.run_published(settings, self.pg_bin, self.log, on_wait=self._show_wait_page)
             self._set(migrations=f"{summary.get('status')}" + (f"; backup {summary.get('backup_path')}" if summary.get("backup_path") else ""))
 
         commands = {"api": services.api_command, "worker": services.worker_command, "scheduler": services.beat_command}
@@ -214,6 +214,28 @@ class Supervisor:
         for name in app_children(self.mode):
             self._set(**{name: "running"})
 
+    def _end_worker_jobs(self, tree: list[int]) -> None:
+        """Ends the sync jobs of the worker this run stopped, only once its whole process tree is gone.
+        If any of its processes is still alive, the heartbeat rule in app/sync_recovery.py ends the jobs instead."""
+        from . import sync_jobs
+        if any(procs.pid_alive(pid) for pid in tree):
+            self.log("the worker's processes are still running; its sync jobs are left to the heartbeat rule")
+            return
+        sync_jobs.interrupt_worker(self.settings, tree, self.log)
+
+    def _show_wait_page(self):
+        """Shown while a running sync finishes before the migration. The platform is not served meanwhile.
+        Returns the function that closes the page."""
+        from . import auto_migrate
+        self._set(message=auto_migrate.WAIT_PAGE_MESSAGE)
+        server = self._open_status_server(auto_migrate.WAIT_PAGE_MESSAGE)
+
+        def close() -> None:
+            if server:
+                server.shutdown()
+                server.server_close()
+        return close
+
     def _serve_failed_start(self, page_message: str, *, state_message: str) -> None:
         """Every failed start: stop what started, then serve the plain status page. The state becomes «failed»
         (with the technical detail) only once the page answers. Stopping the children must not prevent the page."""
@@ -223,11 +245,8 @@ class Supervisor:
             self.log(f"stopping the started parts failed: {exc!r}")
         self._serve_status_page(page_message, on_ready=lambda: self._set("failed", state_message))
 
-    def _serve_status_page(self, message: str, on_ready=None) -> None:
-        """Serves ONLY the plain status page (503) on the platform port, for every path and method, until `stop`.
-
-        No app, no data, no API: the page is static. The server runs in its own thread; the loop below only waits for the stop request.
-        """
+    def _open_status_server(self, message: str):
+        """Starts the plain status server (503, every path) in its own thread and returns it (None if the port is busy)."""
         import threading
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         from . import auto_migrate
@@ -256,6 +275,14 @@ class Supervisor:
         if server:
             threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True).start()
             self.log("status page served on the platform port (503)")
+        return server
+
+    def _serve_status_page(self, message: str, on_ready=None) -> None:
+        """Serves ONLY the plain status page (503) on the platform port, for every path and method, until `stop`.
+
+        No app, no data, no API: the page is static. The server runs in its own thread; the loop below only waits for the stop request.
+        """
+        server = self._open_status_server(message)
         if on_ready:
             on_ready()
         try:
@@ -323,7 +350,9 @@ class Supervisor:
     # ---------- shutdown (reverse order) ----------
     def _stop_all(self) -> None:
         worker = self.children.get("worker")
+        worker_tree: list[int] = []
         if worker and worker.proc and worker.proc.poll() is None:
+            worker_tree = procs.descendant_pids(worker.proc.pid)   # the processes this run owns, taken before the stop
             self._set(message="Letting running jobs finish", worker="stopping")
             self._celery_warm_shutdown()
             deadline = time.monotonic() + WORKER_DRAIN_SECONDS
@@ -334,6 +363,8 @@ class Supervisor:
             if child and child.proc:
                 procs.terminate(child.proc)
                 self._set(**{name: "stopped"})
+        if worker_tree:
+            self._end_worker_jobs(worker_tree)
         redis_child = self.children.get("redis")
         if redis_child and redis_child.proc and redis_child.proc.poll() is None:
             redis_server.shutdown(self.settings)

@@ -202,6 +202,7 @@ def sync_source_task(self, source_key: str, trigger_type: str="scheduled", corre
             if prior.job_state not in {"QUEUED","RETRYING"} or not transition_sync_job(db,prior,
                     target_state="RUNNING",target_status="RUNNING",finished_at=None,allowed_from={"QUEUED","RETRYING"},
                     values={"started_at":now(),"trigger_type":trigger_type,"worker_id":f"{socket.gethostname()}:{os.getpid()}",
+                            "metrics_json":{**(prior.metrics_json or {}),"lock_token":lock_token},
                             "heartbeat_at":now(),"correlation_id":correlation_id,"attempt_number":self.request.retries+1}):
                 if reservation_token:
                     client.eval("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",1,f"source-sync-enqueued:{source_id}",reservation_token)

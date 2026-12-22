@@ -308,7 +308,9 @@ def cmd_start(args) -> int:
             say("  No worker, no scheduler, no migrations: nothing syncs, collects or runs in the background.")
         else:
             say("Starting the platform (first start can take a minute)...")
-        deadline = time.monotonic() + 600
+        # Longer than the supervisor's own wait for a running sync (15 min) plus the health check, so the supervisor's
+        # plain message is always the one shown, never this command's timeout.
+        deadline = time.monotonic() + 1500
         shown = ""
         while time.monotonic() < deadline:
             state = _read_state(layout)
@@ -353,14 +355,20 @@ def cmd_stop(args) -> int:
 
 def _cleanup_orphans(layout) -> None:
     """After a crash of the supervisor itself, stop children it left behind."""
+    worker_tree: list[int] = []
     for name in ("scheduler", "worker", "api", "redis"):
         pid_file = layout.run_dir / f"{name}.pid"
         pid = procs.read_pid(pid_file)
         if pid and procs.pid_alive(pid):
+            if name == "worker":
+                worker_tree = procs.descendant_pids(pid)   # taken before the kill: the processes this run owns
             procs.terminate(pid)
         pid_file.unlink(missing_ok=True)
     try:
         settings = load(layout)
+        if worker_tree and not any(procs.pid_alive(p) for p in worker_tree):
+            from . import sync_jobs
+            sync_jobs.interrupt_worker(settings, worker_tree, print)
         pg_bin = postgres.locate(settings)
         if pg_bin and settings.manages_postgres:
             postgres.stop(settings, pg_bin)

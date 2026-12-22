@@ -12,11 +12,12 @@ stops the start: the platform is not served on a half-migrated database; the bac
 from __future__ import annotations
 
 import json
+import json
 import time
 from datetime import datetime
 from pathlib import Path
 
-from . import migrate, postgres
+from . import migrate, postgres, sync_jobs
 from .config import Settings
 from .home import PROJECT_ROOT
 
@@ -40,10 +41,65 @@ def is_authoring(environ=None) -> bool:
     return env.get("SHARAKAT_WORKER_DISABLED") == "dev-mode"
 
 
+def _wait_for_sync_jobs(settings: Settings, log, *, wait_seconds, poll_seconds, sleep, helper, on_wait, clock) -> None:
+    """Before the migration: silent jobs are recovered first; only a job whose heartbeat keeps moving is waited for.
+    While it waits, a plain page is shown (on_wait returns a function that closes it)."""
+    started = clock()
+    watched: dict = {}
+    closer = None
+    try:
+        while _sync_jobs_active(settings):
+            _watch_and_recover(settings, log, watched, clock(), helper)
+            if not _sync_jobs_active(settings):
+                break
+            if clock() - started >= wait_seconds:
+                _stop(BUSY_STOP_MESSAGE)
+            if closer is None and on_wait is not None:
+                closer = on_wait()
+            log("A sync job is running; waiting before migrating")
+            sleep(poll_seconds)
+    finally:
+        if closer is not None:
+            closer()
+
+
 def _sync_jobs_active(settings: Settings) -> int:
     with postgres._connect_app(settings) as conn:   # noqa: SLF001 - same package
         row = conn.execute("SELECT COUNT(*) FROM source_sync_jobs WHERE job_state IN ('RUNNING','RETRYING')").fetchone()
     return int(row[0] if row else 0)
+
+
+WAIT_PAGE_MESSAGE = "المنصة تنتظر انتهاء مزامنة جارية. ستبدأ تلقائياً بعد انتهائها. لا حاجة لأي إجراء."
+BUSY_STOP_MESSAGE = "تعذّر تحديث قاعدة البيانات: مهمة مزامنة ما زالت تعمل. أعد التشغيل بعد انتهائها. لم تُشغَّل المنصة."
+
+
+def _watch_and_recover(settings: Settings, log, watched: dict, now: float, helper) -> None:
+    """Rule (b) of app/sync_recovery.py: a job whose heartbeat did not move for the watch period is recovered.
+    Never raises: if the helper cannot run, the start keeps waiting and stops at its limit with a plain message."""
+    try:
+        state = helper(settings, ["snapshot"])
+    except Exception as exc:   # noqa: BLE001 - reported in the log; the start waits, then stops plainly
+        log(f"could not read the running sync jobs: {exc}")
+        return
+    jobs = state.get("jobs", {})
+    watch = int(state.get("watch_seconds", 180))
+    for job_id in list(watched):
+        if job_id not in jobs:
+            del watched[job_id]
+    expected = {}
+    for job_id, beat in jobs.items():
+        seen = watched.get(job_id)
+        if seen is None or seen[0] != beat:
+            watched[job_id] = (beat, now)
+        elif now - seen[1] >= watch:
+            expected[job_id] = beat
+    if not expected:
+        return
+    try:
+        result = helper(settings, ["recover", "--expect", json.dumps(expected)])
+        log(f"sync jobs with no heartbeat recovered: {len(result.get('ended', []))}")
+    except Exception as exc:   # noqa: BLE001
+        log(f"could not recover the silent sync jobs: {exc}")
 
 
 def _known_revisions(settings: Settings) -> set[str]:
@@ -79,7 +135,8 @@ def _audit(settings: Settings, event: str, details: dict) -> bool:
 
 
 def run_published(settings: Settings, pg_bin, log=print, *, wait_seconds: int = SYNC_WAIT_SECONDS,
-                  poll_seconds: int = SYNC_POLL_SECONDS, sleep=time.sleep) -> dict:
+                  poll_seconds: int = SYNC_POLL_SECONDS, sleep=time.sleep, helper=None, on_wait=None,
+                  clock=time.monotonic) -> dict:
     """Returns a summary. Raises MigrationStop with the plain message when the start must stop."""
     if is_authoring():
         return {"status": "skipped: نسخة التطوير لا تُحدَّث تلقائياً"}
@@ -89,13 +146,8 @@ def run_published(settings: Settings, pg_bin, log=print, *, wait_seconds: int = 
         _stop("تعذّر تحديث قاعدة البيانات: تعذّر قراءة تحديثات المخطط من الكود. لم تُشغَّل المنصة. راجع السجل.")
     if len(heads) != 1:
         _stop(f"تعذّر تحديث قاعدة البيانات: الكود فيه {len(heads)} تحديثات للمخطط بدلاً من واحد. لم تُشغَّل المنصة.")
-    waited = 0
-    while _sync_jobs_active(settings):
-        if waited >= wait_seconds:
-            _stop("تعذّر تحديث قاعدة البيانات: مهمة مزامنة ما زالت تعمل. أعد التشغيل بعد انتهائها. لم تُشغَّل المنصة.")
-        log("A sync job is running; waiting before migrating")
-        sleep(poll_seconds)
-        waited += poll_seconds
+    _wait_for_sync_jobs(settings, log, wait_seconds=wait_seconds, poll_seconds=poll_seconds, sleep=sleep,
+                        helper=helper or sync_jobs.run_helper, on_wait=on_wait, clock=clock)
     current = migrate.current_revisions(settings)
     known = _known_revisions(settings)
     unknown = [rev for rev in current if rev not in known]

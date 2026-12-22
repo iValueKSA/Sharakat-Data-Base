@@ -113,6 +113,36 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
+def descendant_pids(root: int) -> list[int]:
+    """The process `root` and every process started below it. Used before a stop, so the runtime knows
+    exactly which worker processes it owns. If the process list cannot be read, only `root` is returned."""
+    if root <= 0:
+        return []
+    try:
+        if IS_WINDOWS:
+            listing = subprocess.run(
+                ["powershell", "-NoProfile", "-Command",
+                 "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId)\" }"],
+                capture_output=True, text=True, timeout=60, creationflags=CREATE_NO_WINDOW).stdout
+        else:
+            listing = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "ppid="],
+                                     capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return [root]
+    children: dict[int, list[int]] = {}
+    for line in listing.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            children.setdefault(int(parts[1]), []).append(int(parts[0]))
+    found, queue = [root], [root]
+    while queue:
+        for child in children.get(queue.pop(), []):
+            if child not in found:
+                found.append(child)
+                queue.append(child)
+    return found
+
+
 def terminate(proc_or_pid, timeout: float = 20.0) -> None:
     """Stop a process (and, on POSIX, its process group); escalate to kill."""
     pid = proc_or_pid.pid if isinstance(proc_or_pid, subprocess.Popen) else int(proc_or_pid)
