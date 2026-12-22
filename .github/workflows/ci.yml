@@ -37,7 +37,16 @@ jobs:
       - name: JavaScript syntax check
         run: node --check app/static/app.js
       - name: Security dependency scan
-        run: pip-audit
+        # One exception only: CVE-2026-137940 (pillow 13.0.0, crash in PIL.ImageMath). This project and every installed
+        # package were checked on 2026-12-22: nothing calls PIL.ImageMath, so the crash cannot be reached here.
+        # Remove this exception when pillow 13.1.0 is on PyPI and requirements.txt is upgraded (see the release runbook).
+        # The exception expires after 2027-01-31: from then on the step runs without it. Every other vulnerability fails the build.
+        run: |
+          if [[ "$(date -u +%Y-%m-%d)" > "2027-01-31" ]]; then
+            pip-audit
+          else
+            pip-audit --ignore-vuln CVE-2026-137940
+          fi
       - name: Clean PostgreSQL migration and single-head check
         env:
           DATABASE_URL: &ci_database_url postgresql+psycopg://ci@localhost:5432/alahsa_ci
